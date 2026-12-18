@@ -10,9 +10,8 @@ on:
   workflow_dispatch:
 
 env:
-  FLUTTER_VERSION: '3.29.3'
   JAVA_VERSION: '17'
-  NDK_VERSION: '26.3.11579264'
+  NDK_VERSION: '27.0.12077973'
 
 jobs:
   build:
@@ -42,10 +41,9 @@ jobs:
           distribution: 'temurin'
           java-version: ${{ env.JAVA_VERSION }}
 
-      - name: 配置 Flutter ${{ env.FLUTTER_VERSION }}
+      - name: 配置 Flutter (stable)
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: 'stable'
           cache: true
 
@@ -192,25 +190,33 @@ jobs:
       contents: write
 
     steps:
+      - name: 读取 CHANGELOG 生成发布说明
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: CHANGELOG.md
+
       - name: 下载所有产物
         uses: actions/download-artifact@v4
         with:
           path: release-assets
           merge-multiple: false
 
-      - name: 整理发布目录
+      - name: 整理发布目录与中文更新日志
         run: |
           set -euo pipefail
           mkdir -p staging
           find release-assets -type f \( -name '*.apk' -o -name '*.zip' \) -exec cp {} staging/ \;
           ls -la staging/
+          awk '/^---$/{exit} {print}' CHANGELOG.md > release-notes.md
+          cat release-notes.md
 
       - name: 创建 GitHub Release 并上传资产
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           name: VNora ${{ github.ref_name }}
-          generate_release_notes: true
+          body_path: release-notes.md
+          generate_release_notes: false
           draft: false
           prerelease: false
           files: staging/*

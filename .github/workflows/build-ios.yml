@@ -69,7 +69,7 @@ jobs:
             remove_alpha_ios: true
           EOF
 
-          flutter pub add --dev flutter_launcher_icons
+          flutter pub add --dev "flutter_launcher_icons:^0.14.3"
           dart run flutter_launcher_icons -f flutter_launcher_icons.yaml
           echo "=== iOS 图标生成完成 ==="
           ls -la ios/Runner/Assets.xcassets/AppIcon.appiconset/ | head -20
