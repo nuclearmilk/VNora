@@ -8,6 +8,18 @@
 
 ---
 
+## 📱 界面预览与交互演示
+
+<p align="center">
+  <img src="docs/showcase/vnora-demo.gif" alt="VNora 实机交互演示动画" width="280" />
+</p>
+
+| 晴空莫奈 · 首页 | 搜索与 Gemini 流光 | 列表滑动胶囊 | 深色 · 极光光晕 | 0% 透明度无边框 |
+| :---: | :---: | :---: | :---: | :---: |
+| <img src="docs/showcase/showcase-home-light.png" alt="晴空莫奈首页" width="180" /> | <img src="docs/showcase/showcase-search-glow.png" alt="搜索与 Gemini 流光" width="180" /> | <img src="docs/showcase/showcase-list-capsule.png" alt="列表与同步滑动胶囊" width="180" /> | <img src="docs/showcase/showcase-settings-dark-aurora.png" alt="深色极光光晕模式" width="180" /> | <img src="docs/showcase/showcase-settings-zero-opacity.png" alt="0% 透明去边框模式" width="180" /> |
+
+---
+
 ## ✨ 功能特性
 
 ### 1. 视觉小说（VN）详情与浏览

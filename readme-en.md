@@ -8,6 +8,18 @@
 
 ---
 
+## 📱 UI Showcase & Demo
+
+<p align="center">
+  <img src="docs/showcase/vnora-demo.gif" alt="VNora Live Demo" width="280" />
+</p>
+
+| Daylight Monet · Home | Search & Gemini Glow | List & Sliding Capsule | Luminous Aurora · Dark | 0% Glass Borderless |
+| :---: | :---: | :---: | :---: | :---: |
+| <img src="docs/showcase/showcase-home-light.png" alt="Daylight Monet Home" width="180" /> | <img src="docs/showcase/showcase-search-glow.png" alt="Search with Gemini Glow" width="180" /> | <img src="docs/showcase/showcase-list-capsule.png" alt="User List with Sliding Capsule" width="180" /> | <img src="docs/showcase/showcase-settings-dark-aurora.png" alt="Dark Mode Luminous Aurora" width="180" /> | <img src="docs/showcase/showcase-settings-zero-opacity.png" alt="0% Opacity Borderless Cards" width="180" /> |
+
+---
+
 ## ✨ Features
 
 ### 1. Visual Novel Details & Browsing
