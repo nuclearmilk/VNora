@@ -1,5 +1,5 @@
 
-# VNora v2.0.1 Changelog
+# VNora v2.0.2 Changelog
 
 ## 独立演进与视觉重构（Google Material 3 Expressive）
 
