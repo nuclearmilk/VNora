@@ -1,7 +1,7 @@
-name: vndb_app
-description: A Flutter client for VNDB (Visual Novel Database) replicating the website functionality.
+name: vnora
+description: VNora — An independent, modern Material 3 Expressive Flutter client for VNDB (evolved from VNclient).
 publish_to: 'none'
-version: 1.3.11+16
+version: 2.0.0+17
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -32,7 +32,7 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - assets/images/bg/
+    - assets/appicon.png
     - assets/images/lang/
     - assets/images/plat/
     - assets/images/list/

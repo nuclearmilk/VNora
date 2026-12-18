@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/providers/detail_providers.dart';
 import '../../core/providers/endpoints_provider.dart';
+import '../../widgets/glass_surface.dart';
 
 /// 编辑/新增列表条目对话框。打开时会预填当前 VN 已有的 vote /
 /// notes / started / finished / labels，并在标题处显示已有的评分与标签。
@@ -213,14 +214,11 @@ class _ListEditDialogState extends ConsumerState<ListEditDialog> {
                                   spacing: 4,
                                   children: entry.labels
                                       .where((l) => l.id != 0)
-                                      .map((l) => Chip(
-                                            materialTapTargetSize:
-                                                MaterialTapTargetSize
-                                                    .shrinkWrap,
-                                            padding: EdgeInsets.zero,
-                                            label: Text(l.label,
-                                                style: const TextStyle(
-                                                    fontSize: 10)),
+                                      .map((l) => GlassChip(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 8, vertical: 3),
+                                            fontSize: 10,
+                                            label: l.label,
                                           ))
                                       .toList(),
                                 ),
@@ -286,11 +284,12 @@ class _ListEditDialogState extends ConsumerState<ListEditDialog> {
                       .where((l) => l.id != 0 && l.id != AppConstants.labelVoted)
                       .map((l) {
                     final selected = _selectedLabels.contains(l.id);
-                    return FilterChip(
-                      label: Text(l.label),
+                    return GlassChip(
+                      label: l.label,
                       selected: selected,
-                      onSelected: (v) => setState(() {
-                        if (v) {
+                      showCheckmark: true,
+                      onTap: () => setState(() {
+                        if (!selected) {
                           _selectedLabels.add(l.id);
                         } else {
                           _selectedLabels.remove(l.id);

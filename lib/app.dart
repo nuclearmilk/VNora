@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -9,9 +10,54 @@ import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
 import 'widgets/themed_background.dart';
 
+/// Cache key avoiding repeated [ColorScheme.fromSeed] computation on
+/// unrelated auth/locale rebuilds.
+typedef _ThemeCacheKey = ({
+  int seedArgb,
+  String backgroundId,
+  bool isDark,
+  double glassOpacity,
+});
+
 /// The root widget of the application.
 class VndbApp extends ConsumerWidget {
   const VndbApp({super.key});
+
+  static final Map<_ThemeCacheKey, ThemeData> _themeCache = {};
+
+  static ThemeData _resolveTheme(
+    ThemeSettings theme, {
+    required Brightness brightness,
+  }) {
+    final hasBg = theme.backgroundId != 'none';
+    final bg = theme.background;
+    final effectiveDark = hasBg ? bg.isDark : brightness == Brightness.dark;
+    final key = (
+      seedArgb: theme.effectiveSeedColor.toARGB32(),
+      backgroundId: theme.backgroundId,
+      isDark: effectiveDark,
+      glassOpacity: theme.glassOpacity,
+    );
+    return _themeCache.putIfAbsent(key, () {
+      if (_themeCache.length > 8) _themeCache.clear();
+      if (hasBg) {
+        return AppTheme.forBackground(
+          bg,
+          seedColor: theme.effectiveSeedColor,
+          glassOpacity: theme.glassOpacity,
+        );
+      }
+      return effectiveDark
+          ? AppTheme.dark(
+              seedColor: theme.effectiveSeedColor,
+              glassOpacity: theme.glassOpacity,
+            )
+          : AppTheme.light(
+              seedColor: theme.effectiveSeedColor,
+              glassOpacity: theme.glassOpacity,
+            );
+    });
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -22,24 +68,40 @@ class VndbApp extends ConsumerWidget {
 
     final hasBg = theme.backgroundId != 'none';
     final bg = theme.background;
-    final darkTheme = hasBg
-        ? AppTheme.forBackground(bg, seedColor: theme.effectiveSeedColor)
-        : AppTheme.dark(seedColor: theme.effectiveSeedColor);
-    final lightTheme = hasBg
-        ? AppTheme.forBackground(bg, seedColor: theme.effectiveSeedColor)
-        : AppTheme.light(seedColor: theme.effectiveSeedColor);
     // When a background is active, force the theme mode to match the
     // background's brightness so text colors are correct.
     final effectiveMode = hasBg
         ? (bg.isDark ? ThemeMode.dark : ThemeMode.light)
         : theme.mode;
 
+    final darkTheme = effectiveMode == ThemeMode.light
+        ? null
+        : _resolveTheme(theme, brightness: Brightness.dark);
+    final lightTheme = effectiveMode == ThemeMode.dark
+        ? null
+        : _resolveTheme(theme, brightness: Brightness.light);
+    final resolvedBrightness = switch (effectiveMode) {
+      ThemeMode.dark => Brightness.dark,
+      ThemeMode.light => Brightness.light,
+      ThemeMode.system => MediaQuery.platformBrightnessOf(context),
+    };
+    final overlayStyle = AppTheme.systemOverlayStyle(resolvedBrightness);
+
+    Widget wrapBackdrop(Widget? child) {
+      return AnnotatedRegion<SystemUiOverlayStyle>(
+        value: overlayStyle,
+        child: ThemedBackground(child: child ?? const SizedBox.shrink()),
+      );
+    }
+
     // Only block with a splash if auth state is genuinely unknown.
     if (authStatus == AuthStatus.unknown) {
+      final fallbackTheme = darkTheme ?? lightTheme!;
       return MaterialApp(
         debugShowCheckedModeBanner: false,
-        theme: darkTheme,
-        darkTheme: darkTheme,
+        scrollBehavior: const _AppScrollBehavior(),
+        theme: fallbackTheme,
+        darkTheme: fallbackTheme,
         themeMode: effectiveMode,
         locale: locale,
         supportedLocales: supportedLocales,
@@ -48,9 +110,7 @@ class VndbApp extends ConsumerWidget {
           GlobalWidgetsLocalizations.delegate,
           GlobalCupertinoLocalizations.delegate,
         ],
-        builder: (context, child) {
-          return ThemedBackground(child: child ?? const SizedBox.shrink());
-        },
+        builder: (context, child) => wrapBackdrop(child),
         home: const Scaffold(
           backgroundColor: Colors.transparent,
           body: Center(child: CircularProgressIndicator()),
@@ -60,9 +120,10 @@ class VndbApp extends ConsumerWidget {
 
     return MaterialApp.router(
       debugShowCheckedModeBanner: false,
-      title: 'VNDB Client',
-      theme: lightTheme,
-      darkTheme: darkTheme,
+      scrollBehavior: const _AppScrollBehavior(),
+      title: 'VNora',
+      theme: lightTheme ?? darkTheme!,
+      darkTheme: darkTheme ?? lightTheme!,
       themeMode: effectiveMode,
       locale: locale,
       supportedLocales: supportedLocales,
@@ -72,9 +133,27 @@ class VndbApp extends ConsumerWidget {
         GlobalCupertinoLocalizations.delegate,
       ],
       routerConfig: router,
-      builder: (context, child) {
-        return ThemedBackground(child: child ?? const SizedBox.shrink());
-      },
+      builder: (context, child) => wrapBackdrop(child),
+    );
+  }
+}
+
+/// Replaces Android 12+'s [StretchingOverscrollIndicator] with
+/// [GlowingOverscrollIndicator] so `BackdropFilter` frosted-glass surfaces
+/// never drop out or flicker transparent during fast scrolling or overscroll.
+class _AppScrollBehavior extends MaterialScrollBehavior {
+  const _AppScrollBehavior();
+
+  @override
+  Widget buildOverscrollIndicator(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) {
+    return GlowingOverscrollIndicator(
+      axisDirection: details.direction,
+      color: Theme.of(context).colorScheme.primary,
+      child: child,
     );
   }
 }

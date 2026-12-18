@@ -20,7 +20,7 @@ class VoteDialog extends ConsumerStatefulWidget {
 }
 
 class _VoteDialogState extends ConsumerState<VoteDialog> {
-  double _vote = 7.0;
+  double _vote = 0.0;
   double? _myVote;
   bool _saving = false;
 
@@ -113,7 +113,7 @@ class _VoteDialogState extends ConsumerState<VoteDialog> {
             const SizedBox(height: 12),
             Center(
               child: Text(
-                _vote.toStringAsFixed(1),
+                _vote <= 0 ? '0' : _vote.toStringAsFixed(1),
                 style: const TextStyle(
                   fontSize: 32,
                   fontWeight: FontWeight.bold,
@@ -131,22 +131,34 @@ class _VoteDialogState extends ConsumerState<VoteDialog> {
             ),
             Slider(
               value: _vote,
-              min: 1,
+              min: 0,
               max: 10,
-              divisions: 90,
-              label: _vote.toStringAsFixed(1),
-              onChanged: (v) => setState(() => _vote = v),
+              divisions: 100,
+              label: _vote <= 0 ? '0' : _vote.toStringAsFixed(1),
+              onChanged: (v) {
+                setState(() {
+                  if (v < 0.5) {
+                    _vote = 0.0;
+                  } else if (v < 1.0) {
+                    _vote = 1.0;
+                  } else {
+                    _vote = v;
+                  }
+                });
+              },
             ),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text('1', style: Theme.of(context).textTheme.bodySmall),
+                Text('0', style: Theme.of(context).textTheme.bodySmall),
                 Text('10', style: Theme.of(context).textTheme.bodySmall),
               ],
             ),
             const SizedBox(height: 8),
             Text(
-              '投票会将该作品加入你的列表并自动添加「已投票」标签。',
+              _vote < 1.0
+                  ? '请滑动选择 1.0 ~ 10.0 分后提交投票。'
+                  : '投票会将该作品加入你的列表并自动添加「已投票」标签。',
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
@@ -162,7 +174,7 @@ class _VoteDialogState extends ConsumerState<VoteDialog> {
           child: const Text('取消'),
         ),
         FilledButton(
-          onPressed: _saving ? null : _submit,
+          onPressed: (_saving || _vote < 1.0) ? null : _submit,
           child: _saving
               ? const SizedBox(
                   height: 18,

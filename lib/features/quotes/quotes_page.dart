@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/models/quote.dart';
 import '../../core/providers/endpoints_provider.dart';
 import '../../widgets/async_value_widget.dart';
+import '../../widgets/glass_surface.dart';
 
 /// Page that displays a random quote (like the VNDB footer) and lets the user
 /// fetch another.
@@ -44,38 +45,53 @@ class _QuoteCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const Icon(Icons.format_quote, size: 48),
-          const SizedBox(height: 16),
-          Text(
-            '"${quote.quote}"',
-            style: Theme.of(context).textTheme.titleMedium,
-            textAlign: TextAlign.center,
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: GlassCard(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ScallopedBadge(
+                size: 56,
+                child: Icon(
+                  Icons.format_quote_rounded,
+                  size: 26,
+                  color: Theme.of(context).colorScheme.onPrimary,
+                ),
+              ),
+              const SizedBox(height: 18),
+              Text(
+                '"${quote.quote}"',
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      height: 1.5,
+                    ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 18),
+              if (quote.character != null || quote.vn != null)
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    if (quote.character != null)
+                      GlassChip(
+                        label: '— ${quote.character!.name}',
+                        onTap: () =>
+                            context.push('/character/${quote.character!.id}'),
+                      ),
+                    if (quote.vn != null)
+                      GlassChip(
+                        label: quote.vn!.title,
+                        onTap: () => context.push('/vn/${quote.vn!.id}'),
+                      ),
+                  ],
+                ),
+            ],
           ),
-          const SizedBox(height: 16),
-          if (quote.character != null || quote.vn != null)
-            Wrap(
-              spacing: 8,
-              alignment: WrapAlignment.center,
-              children: [
-                if (quote.character != null)
-                  ActionChip(
-                    label: Text('— ${quote.character!.name}'),
-                    onPressed: () =>
-                        context.push('/character/${quote.character!.id}'),
-                  ),
-                if (quote.vn != null)
-                  ActionChip(
-                    label: Text(quote.vn!.title),
-                    onPressed: () => context.push('/vn/${quote.vn!.id}'),
-                  ),
-              ],
-            ),
-        ],
+        ),
       ),
     );
   }

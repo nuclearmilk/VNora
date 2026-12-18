@@ -77,7 +77,7 @@ class UpdateChecker {
         options: Options(
           headers: {
             'Accept': 'application/vnd.github+json',
-            'User-Agent': 'VNclient-mod/$current',
+            'User-Agent': 'VNora/$current',
           },
           sendTimeout: const Duration(seconds: 10),
           receiveTimeout: const Duration(seconds: 10),

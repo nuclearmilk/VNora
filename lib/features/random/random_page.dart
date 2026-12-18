@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/providers/endpoints_provider.dart';
+import '../../widgets/glass_surface.dart';
 
 /// 随机 VN 页面 — 参照 VNDB 轮盘 HTML 实现。
 ///
@@ -245,12 +246,14 @@ class _RandomPageState extends ConsumerState<RandomPage> {
               spacing: 6,
               runSpacing: 4,
               children: _languages.map((o) {
-                return FilterChip(
-                  label: Text(o.label),
-                  selected: _incLangs.contains(o.value),
-                  onSelected: (sel) {
+                final sel = _incLangs.contains(o.value);
+                return GlassChip(
+                  label: o.label,
+                  selected: sel,
+                  showCheckmark: true,
+                  onTap: () {
                     setState(() {
-                      if (sel) {
+                      if (!sel) {
                         _incLangs.add(o.value);
                       } else {
                         // 至少保留一项
@@ -274,12 +277,14 @@ class _RandomPageState extends ConsumerState<RandomPage> {
               spacing: 6,
               runSpacing: 4,
               children: _languages.map((o) {
-                return FilterChip(
-                  label: Text(o.label),
-                  selected: _excLangs.contains(o.value),
-                  onSelected: (sel) {
+                final sel = _excLangs.contains(o.value);
+                return GlassChip(
+                  label: o.label,
+                  selected: sel,
+                  showCheckmark: true,
+                  onTap: () {
                     setState(() {
-                      if (sel) {
+                      if (!sel) {
                         _excLangs.add(o.value);
                       } else {
                         _excLangs.remove(o.value);
@@ -299,15 +304,17 @@ class _RandomPageState extends ConsumerState<RandomPage> {
               spacing: 6,
               runSpacing: 4,
               children: [
-                ChoiceChip(
-                  label: const Text('全部'),
+                GlassChip(
+                  label: '全部',
                   selected: _platform == null,
-                  onSelected: (_) => setState(() => _platform = null),
+                  showCheckmark: true,
+                  onTap: () => setState(() => _platform = null),
                 ),
-                ..._platforms.map((o) => ChoiceChip(
-                      label: Text(o.label),
+                ..._platforms.map((o) => GlassChip(
+                      label: o.label,
                       selected: _platform == o.value,
-                      onSelected: (_) => setState(() => _platform = o.value),
+                      showCheckmark: true,
+                      onTap: () => setState(() => _platform = o.value),
                     )),
               ],
             ),
@@ -519,10 +526,11 @@ class _SegmentedBar extends StatelessWidget {
     return Wrap(
       spacing: 6,
       children: options.map((o) {
-        return ChoiceChip(
-          label: Text(o.label),
+        return GlassChip(
+          label: o.label,
           selected: value == o.value,
-          onSelected: (_) => onChanged(o.value),
+          showCheckmark: true,
+          onTap: () => onChanged(o.value),
         );
       }).toList(),
     );

@@ -19,7 +19,7 @@ class AppBackground {
   /// Stable identifier persisted in SharedPreferences.
   final String id;
 
-  /// Asset path, e.g. `assets/images/bg/angel-bg-stars.jpg`.
+  /// Asset path, e.g. empty when no wallpaper is active.
   /// Empty when a [customPath] (file on disk) is used instead.
   final String asset;
 
@@ -63,28 +63,19 @@ class AppBackground {
 class AppBackgrounds {
   AppBackgrounds._();
 
-  /// Sentinel meaning "no background image" — falls back to a plain
-  /// scaffold color with no wallpaper.
+  /// Sentinel meaning "no background image" — falls back to a Daylight Monet
+  /// light frosted canvas with flowing aurora orbs.
   static const AppBackground none = AppBackground(
     id: 'none',
     asset: '',
-    seedColor: Color(0xFFf59e0b),
-    brightness: Brightness.dark,
+    seedColor: Color(0xFF3B82F6),
+    brightness: Brightness.light,
     displayName: '默认',
-  );
-
-  /// The single bundled background image (angel-bg-stars.jpg).
-  static const AppBackground angel = AppBackground(
-    id: 'angel',
-    asset: 'assets/images/bg/angel-bg-stars.jpg',
-    seedColor: Color(0xFF325064),
-    brightness: Brightness.dark,
-    displayName: 'Angel Stars',
   );
 
   /// All built-in background themes. Custom (user-picked) backgrounds are
   /// constructed dynamically via [custom].
-  static const List<AppBackground> all = [none, angel];
+  static const List<AppBackground> all = [none];
 
   /// Constructs a custom background descriptor backed by a file on disk.
   static AppBackground custom(String path) => AppBackground(

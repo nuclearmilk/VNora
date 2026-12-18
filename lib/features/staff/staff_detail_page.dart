@@ -8,6 +8,7 @@ import '../../core/models/character.dart';
 import '../../core/providers/detail_providers.dart';
 import '../../core/providers/endpoints_provider.dart';
 import '../../widgets/async_value_widget.dart';
+import '../../widgets/glass_surface.dart';
 import '../../widgets/section_header.dart';
 
 final _staffProvider =
@@ -75,9 +76,9 @@ class _StaffBody extends ConsumerWidget {
           spacing: 8,
           runSpacing: 4,
           children: [
-            if (staff.lang != null) Chip(label: Text(staff.lang!)),
-            Chip(label: Text(staff.genderLabel)),
-            if (staff.ismain) const Chip(label: Text('Main alias')),
+            if (staff.lang != null) GlassChip(label: staff.lang!),
+            GlassChip(label: staff.genderLabel),
+            if (staff.ismain) const GlassChip(label: 'Main alias'),
           ],
         ),
         // Aliases
@@ -92,7 +93,7 @@ class _StaffBody extends ConsumerWidget {
               contentPadding: EdgeInsets.zero,
               title: Text(a.name),
               subtitle: Text(a.latin ?? ''),
-              trailing: a.ismain ? const Chip(label: Text('main')) : null,
+              trailing: a.ismain ? const GlassChip(label: 'main') : null,
             ),
         ],
         // Description

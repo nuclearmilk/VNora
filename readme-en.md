@@ -1,10 +1,10 @@
-# VNclient-mod
+# VNora
 
 [中文](./README.md)
 
-A third-party Flutter client for [VNDB](https://vndb.org/) (Visual Novel Database), maintained and customized based on [sunxibing114514/VNclient](https://github.com/sunxibing114514/VNclient), featuring a modern Material Design 3 interface with enhanced localization and usability improvements.
+**VNora** is an independent third-party Flutter client for [VNDB](https://vndb.org/) (Visual Novel Database), crafted with Google Material 3 Expressive frosted glass & aurora visuals and comprehensive mobile enhancements.
 
-> Note: Parts of this codebase were generated and refactored with AI assistance.
+> Evolution Note: VNora originally evolved from [sunxibing114514/VNclient](https://github.com/sunxibing114514/VNclient) and now operates as an independent project after extensive UI, architecture, and performance overhauls. Parts of this codebase were generated and refactored with AI assistance.
 
 ---
 
@@ -40,7 +40,7 @@ A third-party Flutter client for [VNDB](https://vndb.org/) (Visual Novel Databas
 - **Standardized Date Picker**: Uses Flutter's native date picker (`YYYY-MM-DD`) for start and finish dates when editing list entries.
 
 ### 6. Theming & Updates
-- **Material Design 3 & Custom Wallpapers**: Supports light/dark/system themes, built-in VN wallpapers, and **custom local background images** with full support for custom accent color overrides.
+- **Google Material 3 Expressive (Daylight Monet / Luminous Aurora)**: Defaults to a crisp light frosted theme with light/dark/system switching, seamless aurora ambient glow, **0%–90% section glass opacity**, expanded high-chroma pink & accent palettes, plus **custom local wallpapers and profile avatars**.
 - **Dynamic Version Metadata**: Reads app version directly from package metadata (`package_info_plus`) and supports checking for updates via GitHub Releases.
 
 ---
@@ -57,8 +57,8 @@ A third-party Flutter client for [VNDB](https://vndb.org/) (Visual Novel Databas
 
 ```bash
 # Clone the repository
-git clone https://github.com/nuclearmilk/VNclient-mod.git
-cd VNclient-mod
+git clone https://github.com/nuclearmilk/VNora.git
+cd VNora
 
 # Install dependencies
 flutter pub get

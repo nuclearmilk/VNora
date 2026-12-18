@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/constants/app_constants.dart';
 import '../../core/services/update_checker.dart';
+import '../../widgets/glass_surface.dart';
 
 /// About page with client info, version, update check, and links.
 class AboutPage extends ConsumerStatefulWidget {
@@ -86,72 +87,93 @@ class _AboutPageState extends ConsumerState<AboutPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('关于')),
       body: ListView(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.all(16),
         children: [
-          const Icon(Icons.book, size: 72),
-          const SizedBox(height: 16),
-          Text(
-            'VNDB Client',
-            style: Theme.of(context).textTheme.headlineSmall,
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 4),
-          appVersion.when(
-            data: (version) => Text(
-              '版本 v$version',
-              style: Theme.of(context).textTheme.bodySmall,
-              textAlign: TextAlign.center,
+          GlassCard(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              children: [
+                ScallopedBadge(
+                  size: 68,
+                  child: Icon(
+                    Icons.menu_book_rounded,
+                    size: 32,
+                    color: Theme.of(context).colorScheme.onPrimary,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  'VNora',
+                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 4),
+                appVersion.when(
+                  data: (version) => Text(
+                    '版本 v$version',
+                    style: Theme.of(context).textTheme.bodySmall,
+                    textAlign: TextAlign.center,
+                  ),
+                  loading: () => const Text('版本读取中…'),
+                  error: (_, __) => const Text('版本未知'),
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  '一个采用 Material 3 Expressive 磨砂极光设计的独立非官方 VNDB 客户端。\n'
+                  '早期基础架构分叉自 VNclient（sunxibing114514/VNclient），现已作为独立项目持续演进，提供全量界面重构与深度功能扩展。',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(height: 1.5),
+                ),
+                const SizedBox(height: 16),
+                FilledButton.tonalIcon(
+                  onPressed: _checkingUpdate ? null : _checkForUpdates,
+                  icon: _checkingUpdate
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.system_update_outlined),
+                  label: const Text('检查更新'),
+                ),
+              ],
             ),
-            loading: () => const Text('版本读取中…'),
-            error: (_, __) => const Text('版本未知'),
           ),
           const SizedBox(height: 16),
-          FilledButton.tonalIcon(
-            onPressed: _checkingUpdate ? null : _checkForUpdates,
-            icon: _checkingUpdate
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.system_update),
-            label: const Text('检查更新'),
+          const GlassGroupCard(
+            children: [
+              _AboutTile(
+                icon: Icons.code_rounded,
+                title: 'GitHub',
+                subtitle: 'nuclearmilk/VNora',
+                url: AppLinks.github,
+              ),
+              _AboutTile(
+                icon: Icons.public_rounded,
+                title: 'VNDB 官网',
+                subtitle: 'vndb.org',
+                url: AppConstants.siteBaseUrl,
+              ),
+              _AboutTile(
+                icon: Icons.api_rounded,
+                title: 'API 文档',
+                subtitle: 'VNDB Kana API',
+                url: AppLinks.apiDocs,
+              ),
+              _AboutTile(
+                icon: Icons.new_releases_outlined,
+                title: '最新发布',
+                subtitle: 'GitHub Releases',
+                url: AppLinks.latestReleaseUrl,
+              ),
+            ],
           ),
-          const SizedBox(height: 24),
-          const Text(
-            '一个非官方的 VNDB (Visual Novel Database) Flutter 客户端，'
-            '基于 VNDB Kana API v2 实现，并通过内嵌 WebView 衔接 API 暂未支持的社交与编辑功能。',
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 24),
-          const _AboutTile(
-            icon: Icons.code,
-            title: 'GitHub',
-            subtitle: 'nuclearmilk/VNclient-mod',
-            url: AppLinks.github,
-          ),
-          const _AboutTile(
-            icon: Icons.public,
-            title: 'VNDB 官网',
-            subtitle: 'vndb.org',
-            url: AppConstants.siteBaseUrl,
-          ),
-          const _AboutTile(
-            icon: Icons.api,
-            title: 'API 文档',
-            subtitle: 'VNDB Kana API',
-            url: AppLinks.apiDocs,
-          ),
-          const _AboutTile(
-            icon: Icons.new_releases_outlined,
-            title: '最新发布',
-            subtitle: 'GitHub Releases',
-            url: AppLinks.latestReleaseUrl,
-          ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 20),
           Text(
-            '数据来源: VNDB.org · 数据许可见官网\n'
-            '本客户端不附属于 VNDB，所有数据版权归原网站及贡献者所有。',
+            '数据来源: VNDB.org · 原早期架构致谢: sunxibing114514/VNclient\n'
+            '本客户端为独立项目，不附属于 VNDB，所有数据版权归原网站及贡献者所有。',
             style: Theme.of(context).textTheme.bodySmall,
             textAlign: TextAlign.center,
           ),

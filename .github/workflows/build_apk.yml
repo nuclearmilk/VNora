@@ -13,7 +13,6 @@ env:
   FLUTTER_VERSION: '3.29.3'
   JAVA_VERSION: '17'
   NDK_VERSION: '26.3.11579264'
-  APP_VERSION: '1.3.11'
 
 jobs:
   build:
@@ -26,15 +25,12 @@ jobs:
           - abi: armeabi-v7a
             apk-abi: armeabi-v7a
             target-platform: android-arm
-            artifact-name: VNclient-v1.3.11-android-armeabi-v7a.apk
           - abi: arm64-v8a
             apk-abi: arm64-v8a
             target-platform: android-arm64
-            artifact-name: VNclient-v1.3.11-android-arm64-v8a.apk
           - abi: x86-64
             apk-abi: x86_64
             target-platform: android-x64
-            artifact-name: VNclient-v1.3.11-android-x86-64.apk
 
     steps:
       - name: 拉取仓库代码
@@ -96,9 +92,11 @@ jobs:
             --target-platform ${{ matrix.target-platform }} \
             --split-per-abi
 
-      - name: 重命名 APK 输出
+      - name: 读取应用版本号并重命名 APK 输出
         run: |
           set -euo pipefail
+          VERSION=$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)
+          echo "APP_VERSION=${VERSION}" >> "$GITHUB_ENV"
           mkdir -p output
           SRC="build/app/outputs/flutter-apk/app-${{ matrix.apk-abi }}-release.apk"
           if [ ! -f "$SRC" ]; then
@@ -106,14 +104,15 @@ jobs:
             ls -la build/app/outputs/flutter-apk/ || true
             exit 1
           fi
-          cp "$SRC" "output/${{ matrix.artifact-name }}"
+          DEST="VNora-v${VERSION}-android-${{ matrix.abi }}.apk"
+          cp "$SRC" "output/${DEST}"
           ls -la output/
 
       - name: 上传 APK 到工作流产物
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact-name }}
-          path: output/${{ matrix.artifact-name }}
+          name: VNora-v${{ env.APP_VERSION }}-android-${{ matrix.abi }}.apk
+          path: output/VNora-*.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -122,32 +121,37 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - name: 读取 pubspec.yaml 版本号
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: pubspec.yaml
+
       - name: 下载所有 APK 产物
         uses: actions/download-artifact@v4
         with:
           path: apks
           merge-multiple: false
 
-      - name: 整理 APK 并打包到 zip
+      - name: 打包 APK 产物
         run: |
           set -euo pipefail
+          VERSION=$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)
+          echo "APP_VERSION=${VERSION}" >> "$GITHUB_ENV"
           mkdir -p staging
           find apks -type f -name '*.apk' -exec cp {} staging/ \;
           ls -la staging/
           cd staging
-          zip -j "../VNclient-v1.3.11-android-apks.zip" \
-            VNclient-v1.3.11-android-armeabi-v7a.apk \
-            VNclient-v1.3.11-android-arm64-v8a.apk \
-            VNclient-v1.3.11-android-x86-64.apk
+          ZIP_NAME="VNora-v${VERSION}-android-apks.zip"
+          zip -j "../${ZIP_NAME}" VNora-v${VERSION}-android-*.apk
           cd ..
-          ls -la VNclient-v1.3.11-android-apks.zip
-          unzip -l VNclient-v1.3.11-android-apks.zip
+          ls -la "${ZIP_NAME}"
+          unzip -l "${ZIP_NAME}"
 
       - name: 上传 APK 合并 zip 到工作流产物
         uses: actions/upload-artifact@v4
         with:
-          name: VNclient-v1.3.11-android-apks
-          path: VNclient-v1.3.11-android-apks.zip
+          name: VNora-v${{ env.APP_VERSION }}-android-apks
+          path: VNora-v*-android-apks.zip
           if-no-files-found: error
           retention-days: 30
 
@@ -163,17 +167,19 @@ jobs:
       - name: 打包源码 zip (排除构建产物与缓存)
         run: |
           set -euo pipefail
+          VERSION=$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)
+          echo "APP_VERSION=${VERSION}" >> "$GITHUB_ENV"
           mkdir -p output
-          git archive --format=zip --prefix=VNclient-v1.3.11-src/ -o output/VNclient-v1.3.11-src.zip HEAD
+          git archive --format=zip --prefix="VNora-v${VERSION}-src/" -o "output/VNora-v${VERSION}-src.zip" HEAD
           cp CHANGELOG.md output/CHANGELOG.md || true
           ls -la output/
-          unzip -l output/VNclient-v1.3.11-src.zip | head -20
+          unzip -l "output/VNora-v${VERSION}-src.zip" | head -20
 
       - name: 上传源码 zip 到工作流产物
         uses: actions/upload-artifact@v4
         with:
-          name: VNclient-v1.3.11-src
-          path: output/VNclient-v1.3.11-src.zip
+          name: VNora-v${{ env.APP_VERSION }}-src
+          path: output/VNora-v*-src.zip
           if-no-files-found: error
           retention-days: 30
 
@@ -203,7 +209,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          name: VNclient ${{ github.ref_name }}
+          name: VNora ${{ github.ref_name }}
           generate_release_notes: true
           draft: false
           prerelease: false

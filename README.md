@@ -1,10 +1,10 @@
-# VNclient-mod
+# VNora
 
 [English](./readme-en.md)
 
-一款用于 [VNDB](https://vndb.org/)（Visual Novel Database，视觉小说数据库）的第三方 Flutter 客户端，基于 [sunxibing114514/VNclient](https://github.com/sunxibing114514/VNclient) 维护与深度定制，采用现代 Material Design 3 界面复刻并增强网站核心功能。
+**VNora** 是一款采用 Google Material 3 Expressive（莫奈晴空磨砂 / 极光光晕流光）设计语言的独立第三方 [VNDB](https://vndb.org/)（Visual Novel Database，视觉小说数据库）Flutter 客户端。
 
-> 注：本项目部分代码由 AI 辅助生成与重构。
+> 注：本项目早期基础架构源于开源项目 [sunxibing114514/VNclient](https://github.com/sunxibing114514/VNclient)，在长期深度重构、UI 全面革新及大量独占功能迭代后，现作为独立项目 **VNora** 继续演进。部分代码由 AI 辅助生成与重构。
 
 ---
 
@@ -42,7 +42,7 @@
 - **规范化日期选择器**：编辑列表条目的「开始日期」与「完成日期」采用原生日期选择器（统一保存为 `YYYY-MM-DD`），避免手动输入格式错误。
 
 ### 6. 个性化主题与版本更新
-- **Material Design 3 与自定义背景**：支持深色/浅色/跟随系统模式，内置多款经典视觉小说壁纸，并支持从相册选取**自定义背景图**；在启用自定义背景图时依然可自由切换主题强调色。
+- **Google Material 3 Expressive（晴空莫奈 / 极光光晕）**：默认浅色磨砂主题，支持深色/浅色/跟随系统模式、动态弥散流光、**0%–90% 区块透明度滑块**、高纯度粉色等 20 种莫奈主题色，以及从相册选取**自定义背景图与本地头像**。
 - **动态版本管理与更新检查**：应用版本号自动从安装包元数据（`package_info_plus`）读取，支持在设置页一键检查 GitHub Release 最新版本。
 
 ---
@@ -71,8 +71,8 @@
 
 ```bash
 # 克隆仓库
-git clone https://github.com/nuclearmilk/VNclient-mod.git
-cd VNclient-mod
+git clone https://github.com/nuclearmilk/VNora.git
+cd VNora
 
 # 安装依赖
 flutter pub get
@@ -140,7 +140,7 @@ lib/
 
 ## 🙏 致谢
 
-- 原项目基础架构来自 [sunxibing114514/VNclient](https://github.com/sunxibing114514/VNclient)
+- 早期基础架构致谢原开源项目：[sunxibing114514/VNclient](https://github.com/sunxibing114514/VNclient)
 - 数据接口与文档由 [VNDB Kana API](https://api.vndb.org/kana) 提供
 - 人工汉化简介数据源来自 `vndbtran` 社区项目
 - 部分早期背景图资源来自 [daniel-c-j/vndb-lite](https://github.com/daniel-c-j/vndb-lite)

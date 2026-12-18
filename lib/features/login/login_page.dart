@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/constants/app_constants.dart';
 import '../../core/providers/auth_provider.dart';
+import '../../widgets/glass_surface.dart';
 
 /// Page where the user pastes an API token to authenticate.
 class LoginPage extends ConsumerStatefulWidget {
@@ -44,11 +45,21 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('登录')),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Icon(Icons.vpn_key, size: 56),
+            const SizedBox(height: 12),
+            Center(
+              child: ScallopedBadge(
+                size: 72,
+                child: Icon(
+                  Icons.vpn_key_rounded,
+                  size: 32,
+                  color: Theme.of(context).colorScheme.onPrimary,
+                ),
+              ),
+            ),
             const SizedBox(height: 16),
             Text(
               '使用 VNDB API Token 登录',
@@ -63,33 +74,41 @@ class _LoginPageState extends ConsumerState<LoginPage> {
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 20),
-            TextField(
-              controller: _controller,
-              decoration: const InputDecoration(
-                labelText: 'API Token',
-                hintText: 'xxxx-xxxxx-xxxxx-xxxx-xxxxx-xxxxx-xxxx',
-                prefixIcon: Icon(Icons.token),
-              ),
-              onSubmitted: (_) => _submit(),
-            ),
-            const SizedBox(height: 16),
-            FilledButton(
-              onPressed: _busy ? null : _submit,
-              child: _busy
-                  ? const SizedBox(
-                      height: 20,
-                      width: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Text('保存 Token'),
-            ),
-            const SizedBox(height: 8),
-            TextButton.icon(
-              icon: const Icon(Icons.open_in_new),
-              label: const Text('前往创建 Token 页面'),
-              onPressed: () => launchUrl(
-                Uri.parse(AppLinks.tokens),
-                mode: LaunchMode.externalApplication,
+            GlassCard(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: _controller,
+                    decoration: const InputDecoration(
+                      labelText: 'API Token',
+                      hintText: 'xxxx-xxxxx-xxxxx-xxxx-xxxxx-xxxxx-xxxx',
+                      prefixIcon: Icon(Icons.token_outlined),
+                    ),
+                    onSubmitted: (_) => _submit(),
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    onPressed: _busy ? null : _submit,
+                    child: _busy
+                        ? const SizedBox(
+                            height: 20,
+                            width: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Text('保存 Token'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextButton.icon(
+                    icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                    label: const Text('前往创建 Token 页面'),
+                    onPressed: () => launchUrl(
+                      Uri.parse(AppLinks.tokens),
+                      mode: LaunchMode.externalApplication,
+                    ),
+                  ),
+                ],
               ),
             ),
             if (auth.status == AuthStatus.error && auth.error != null) ...[
@@ -97,7 +116,8 @@ class _LoginPageState extends ConsumerState<LoginPage> {
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.error.withOpacity(0.1),
+                  color:
+                      Theme.of(context).colorScheme.error.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Row(

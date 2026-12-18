@@ -1,5 +1,6 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -9,6 +10,9 @@ import '../../core/i18n/vndb_zh.dart';
 import '../../core/l10n/app_localizations.dart';
 import '../../core/models/vn.dart';
 import '../../core/providers/endpoints_provider.dart';
+import '../../core/providers/theme_provider.dart';
+import '../../core/theme/app_theme.dart';
+import '../../widgets/glass_surface.dart';
 import '../../widgets/vn_card.dart';
 
 /// 搜索目标类型。每种目标有独立的字段筛选与排序选项。
@@ -57,6 +61,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   int _page = 1;
   Object? _activeFilters;
   bool _showAdvanced = false;
+  bool _headerCollapsed = false;
 
   // ---- VN 高级筛选状态 ----
   String? _language;
@@ -198,9 +203,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   void initState() {
     super.initState();
     _scrollController.addListener(_onScroll);
-    _termController.addListener(() {
-      if (mounted) setState(() {});
-    });
     if (widget.initialDeveloperId != null) {
       _target = SearchTarget.vn;
       _termController.clear();
@@ -242,7 +244,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   void _onScroll() {
     if (_scrollController.position.pixels >=
-            _scrollController.position.maxScrollExtent - 200 &&
+            _scrollController.position.maxScrollExtent - 650 &&
         !_loading &&
         _hasMore) {
       _loadMore();
@@ -260,6 +262,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       _activeFilters = null;
       _page = 1;
       _showAdvanced = false;
+      _headerCollapsed = false;
     });
   }
 
@@ -540,50 +543,152 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   @override
   Widget build(BuildContext context) {
     final l10n = ref.watch(l10nProvider);
+    final scheme = Theme.of(context).colorScheme;
+    final glass = AppGlassTheme.of(context);
+    final auroraFlow =
+        ref.watch(themeNotifierProvider.select((s) => s.auroraFlow));
+    final autoCollapse =
+        ref.watch(themeNotifierProvider.select((s) => s.autoCollapseTopBar));
+    final collapsed = autoCollapse && _headerCollapsed && !_showAdvanced;
+
     return Scaffold(
       appBar: AppBar(title: Text(l10n.tr('search'))),
       body: Column(
         children: [
-          // 目标选择器
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-            child: _buildTargetSelector(),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: TextField(
-              controller: _termController,
-              decoration: InputDecoration(
-                hintText: _searchHint(),
-                prefixIcon: _targetHasAdvanced()
-                    ? IconButton(
-                        icon: Icon(
-                          _showAdvanced ? Icons.expand_less : Icons.expand_more,
+          CollapsibleHeader(
+            collapsed: collapsed,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: _buildTargetSelector(),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+                  child: GeminiGlowPill(
+                    animate: auroraFlow,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    child: Row(
+                      children: [
+                        if (_targetHasAdvanced())
+                          InkWell(
+                            borderRadius: BorderRadius.circular(999),
+                            onTap: () =>
+                                setState(() => _showAdvanced = !_showAdvanced),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: _showAdvanced
+                                    ? scheme.primary
+                                    : glass.pillBg,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    _showAdvanced
+                                        ? Icons.expand_less_rounded
+                                        : Icons.tune_rounded,
+                                    size: 16,
+                                    color: _showAdvanced
+                                        ? scheme.onPrimary
+                                        : scheme.primary,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    '筛选',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: _showAdvanced
+                                          ? scheme.onPrimary
+                                          : scheme.primary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          )
+                        else
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            child: Icon(Icons.auto_awesome,
+                                size: 18, color: scheme.primary),
+                          ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: TextField(
+                            controller: _termController,
+                            style: const TextStyle(fontSize: 14),
+                            decoration: InputDecoration(
+                              hintText: _searchHint(),
+                              border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                              filled: false,
+                              isDense: true,
+                              contentPadding:
+                                  const EdgeInsets.symmetric(vertical: 10),
+                            ),
+                            textInputAction: TextInputAction.search,
+                            onSubmitted: (_) => _runSearch(),
+                          ),
                         ),
-                        tooltip: '高级筛选',
-                        onPressed: () =>
-                            setState(() => _showAdvanced = !_showAdvanced),
-                      )
-                    : const Icon(Icons.search),
-                suffixIcon: _termController.text.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.clear),
-                        tooltip: '清空',
-                        onPressed: () {
-                          _termController.clear();
-                          setState(() => _items.clear());
-                        },
-                      )
-                    : null,
-              ),
-              onSubmitted: (_) => _runSearch(),
+                        ValueListenableBuilder<TextEditingValue>(
+                          valueListenable: _termController,
+                          builder: (context, value, _) {
+                            if (value.text.isEmpty) {
+                              return const SizedBox.shrink();
+                            }
+                            return IconButton(
+                              icon: const Icon(Icons.close_rounded, size: 18),
+                              tooltip: '清空',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () {
+                                _termController.clear();
+                                setState(() => _items.clear());
+                              },
+                            );
+                          },
+                        ),
+                        IconButton(
+                          icon: Icon(Icons.search_rounded,
+                              size: 20, color: scheme.primary),
+                          tooltip: '搜索',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: _runSearch,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
           if (_showAdvanced && _target == SearchTarget.vn)
             Flexible(child: _buildVnAdvancedFilters()),
           if (_showAdvanced && _target == SearchTarget.character)
             Flexible(child: _buildCharacterAdvancedFilters()),
-          Expanded(child: _buildList()),
+          Expanded(
+            child: NotificationListener<ScrollNotification>(
+              onNotification: (n) {
+                final next = resolveHeaderCollapsedOnScroll(
+                  n,
+                  currentCollapsed: _headerCollapsed,
+                  autoCollapse: autoCollapse,
+                );
+                if (next != null && next != _headerCollapsed) {
+                  setState(() => _headerCollapsed = next);
+                }
+                return false;
+              },
+              child: _buildList(),
+            ),
+          ),
         ],
       ),
     );
@@ -609,31 +714,22 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   Widget _buildTargetSelector() {
-    return SizedBox(
-      height: 40,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: SearchTarget.values.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 8),
-        itemBuilder: (context, i) {
-          final t = SearchTarget.values[i];
-          final selected = t == _target;
-          return FilterChip(
-            avatar: Icon(t.icon, size: 16),
-            label: Text(t.label),
-            selected: selected,
-            onSelected: (_) => _switchTarget(t),
-          );
-        },
-      ),
+    return SlidingPillTabStrip(
+      items: [
+        for (final t in SearchTarget.values)
+          SlidingPillTabItem(label: t.label, icon: t.icon),
+      ],
+      selectedIndex: SearchTarget.values.indexOf(_target),
+      onSelected: (i) => _switchTarget(SearchTarget.values[i]),
     );
   }
 
   Widget _buildVnAdvancedFilters() {
-    return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 12),
+    return GlassCard(
+      margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      borderRadius: 24,
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -777,10 +873,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   Widget _buildCharacterAdvancedFilters() {
-    return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 12),
+    return GlassCard(
+      margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      borderRadius: 24,
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1050,8 +1147,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         ),
       );
     }
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
     return ListView.builder(
       controller: _scrollController,
+      scrollCacheExtent: const ScrollCacheExtent.pixels(600),
+      padding: EdgeInsets.only(top: 4, bottom: bottomInset + 104),
       itemCount: _items.length + (_hasMore ? 1 : 0),
       itemBuilder: (context, i) {
         if (i >= _items.length) {
@@ -1083,6 +1183,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                     imageUrl: item.image!.url!,
                     width: 48,
                     height: 64,
+                    memCacheWidth: 144,
+                    filterQuality: FilterQuality.medium,
+                    fadeInDuration: const Duration(milliseconds: 120),
                     fit: BoxFit.cover,
                     errorWidget: (_, __, ___) => Container(
                       width: 48,
@@ -1174,7 +1277,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 }
 
-/// A generic list tile used for non-VN search results.
+/// A generic frosted-glass list tile used for non-VN search results.
 class _GenericResultTile extends StatelessWidget {
   const _GenericResultTile({
     this.leading,
@@ -1190,12 +1293,18 @@ class _GenericResultTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
+    final glass = AppGlassTheme.of(context);
+    return GlassCard(
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+      borderRadius: 20,
+      enableBlur: false,
+      onTap: onTap,
       child: ListTile(
-        contentPadding: const EdgeInsets.all(8),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
         leading: leading ??
             CircleAvatar(
-              backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+              backgroundColor: glass.pillBg,
               child: Icon(Icons.tag,
                   color: Theme.of(context).colorScheme.primary),
             ),
@@ -1213,8 +1322,7 @@ class _GenericResultTile extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.bodySmall,
               ),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: onTap,
+        trailing: const Icon(Icons.chevron_right_rounded),
       ),
     );
   }

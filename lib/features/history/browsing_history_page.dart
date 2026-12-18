@@ -10,6 +10,7 @@ import '../../core/providers/endpoints_provider.dart';
 import '../../core/providers/theme_provider.dart';
 import '../../core/services/browsing_history_service.dart';
 import '../../core/theme/title_resolver.dart';
+import '../../widgets/glass_surface.dart';
 import '../../widgets/vndb_icons.dart';
 
 /// Displays the user's recently-viewed VNs, most-recent first.
@@ -261,66 +262,83 @@ class _HistoryTile extends ConsumerWidget {
         );
       },
       onDismissed: (_) => onRemove(),
-      child: Card(
-        child: ListTile(
-          contentPadding: const EdgeInsets.all(8),
-          leading: vn.image?.thumbnail != null
-              ? ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: CachedNetworkImage(
-                    imageUrl: vn.image!.thumbnail!,
-                    width: 48,
-                    height: 70,
-                    fit: BoxFit.cover,
-                    placeholder: (_, __) => Container(
-                      width: 48,
-                      height: 70,
-                      color: Theme.of(context).colorScheme.surface,
+      child: GlassCard(
+        margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        padding: const EdgeInsets.all(10),
+        borderRadius: 20,
+        onTap: () => context.push('/vn/${vn.id}'),
+        child: Row(
+          children: [
+            vn.image?.thumbnail != null
+                ? ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: CachedNetworkImage(
+                      imageUrl: vn.image!.thumbnail!,
+                      width: 52,
+                      height: 74,
+                      fit: BoxFit.cover,
+                      placeholder: (_, __) => Container(
+                        width: 52,
+                        height: 74,
+                        color: Theme.of(context)
+                            .colorScheme
+                            .surfaceContainerHighest,
+                      ),
+                      errorWidget: (_, __, ___) => Container(
+                        width: 52,
+                        height: 74,
+                        color: Theme.of(context)
+                            .colorScheme
+                            .surfaceContainerHighest,
+                        child: const Icon(Icons.broken_image_outlined, size: 20),
+                      ),
                     ),
-                    errorWidget: (_, __, ___) => Container(
-                      width: 48,
-                      height: 70,
-                      color: Theme.of(context).colorScheme.surface,
-                      child: const Icon(Icons.broken_image, size: 20),
+                  )
+                : ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      width: 52,
+                      height: 74,
+                      color: Theme.of(context)
+                          .colorScheme
+                          .surfaceContainerHighest,
+                      child: const Icon(Icons.book_outlined),
                     ),
                   ),
-                )
-              : Container(
-                  width: 48,
-                  height: 70,
-                  color: Theme.of(context).colorScheme.surface,
-                  child: const Icon(Icons.book),
-                ),
-          title: Text(
-            title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontWeight: FontWeight.w600),
-          ),
-          subtitle: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SizedBox(height: 4),
-              if (vn.languages.isNotEmpty || vn.platforms.isNotEmpty)
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    if (vn.languages.isNotEmpty)
-                      VndbIcons.langRow(vn.languages),
-                    if (vn.platforms.isNotEmpty)
-                      VndbIcons.platRow(vn.platforms),
-                  ],
-                ),
-              const SizedBox(height: 4),
-              Text(
-                _formatViewedAt(viewedAt),
-                style: Theme.of(context).textTheme.bodySmall,
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 5),
+                  if (vn.languages.isNotEmpty || vn.platforms.isNotEmpty)
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (vn.languages.isNotEmpty)
+                          VndbIcons.langRow(vn.languages),
+                        if (vn.platforms.isNotEmpty)
+                          VndbIcons.platRow(vn.platforms),
+                      ],
+                    ),
+                  const SizedBox(height: 4),
+                  Text(
+                    _formatViewedAt(viewedAt),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
               ),
-            ],
-          ),
-          onTap: () => context.push('/vn/${vn.id}'),
+            ),
+            const Icon(Icons.chevron_right_rounded),
+          ],
         ),
       ),
     );

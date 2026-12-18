@@ -8,6 +8,7 @@ import '../../core/providers/cache_utils.dart';
 import '../../core/providers/endpoints_provider.dart';
 import '../../core/services/follow_service.dart';
 import '../../widgets/async_value_widget.dart';
+import '../../widgets/glass_surface.dart';
 import '../../widgets/section_header.dart';
 import '../../widgets/vn_card.dart';
 
@@ -132,8 +133,8 @@ class _ProducerBodyState extends ConsumerState<_ProducerBody> {
                 spacing: 8,
                 runSpacing: 4,
                 children: [
-                  if (producer.lang != null) Chip(label: Text(producer.lang!)),
-                  Chip(label: Text(producer.typeLabel)),
+                  if (producer.lang != null) GlassChip(label: producer.lang!),
+                  GlassChip(label: producer.typeLabel),
                 ],
               ),
               const SizedBox(height: 12),

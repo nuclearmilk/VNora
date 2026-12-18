@@ -4,11 +4,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/models/vn.dart';
 import '../core/providers/theme_provider.dart';
+import '../core/theme/app_theme.dart';
 import '../core/theme/title_resolver.dart';
+import 'glass_surface.dart';
 import 'rating_bar.dart';
 import 'vndb_icons.dart';
 
-/// A card representing a single visual novel, used in lists and grids.
+/// A single-layer frosted-glass card representing a single visual novel.
 class VnCard extends ConsumerWidget {
   const VnCard({super.key, required this.vn, this.onTap});
 
@@ -17,71 +19,115 @@ class VnCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final titleMode = ref.watch(
-        themeNotifierProvider.select((s) => s.titleDisplay));
+    final titleMode =
+        ref.watch(themeNotifierProvider.select((s) => s.titleDisplay));
     final title = TitleResolver.resolve(vn, titleMode);
     final subtitle = TitleResolver.secondary(vn, titleMode);
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(8),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _Cover(url: vn.image?.displayUrl),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
+    final glass = AppGlassTheme.of(context);
+    final scheme = Theme.of(context).colorScheme;
+
+    return GlassCard(
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      padding: const EdgeInsets.all(12),
+      borderRadius: 22,
+      enableBlur: false,
+      onTap: onTap,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _Cover(url: vn.image?.displayUrl),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
-                    ),
-                    if (subtitle != null && subtitle != title) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        subtitle,
-                        maxLines: 1,
+                    Expanded(
+                      child: Text(
+                        title,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall,
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              height: 1.25,
+                            ),
                       ),
-                    ],
-                    const SizedBox(height: 4),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        if (vn.released != null)
-                          _InfoChip(icon: Icons.calendar_today, label: vn.released!),
-                        if (vn.languages.isNotEmpty)
-                          VndbIcons.langRow(vn.languages),
-                        if (vn.platforms.isNotEmpty)
-                          VndbIcons.platRow(vn.platforms),
-                      ],
                     ),
-                    const SizedBox(height: 6),
-                    RatingBar(rating: vn.rating, votes: vn.votecount),
-                    if (vn.lengthMinutes != null) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        '约 ${(vn.lengthMinutes! / 60).toStringAsFixed(1)} 小时',
-                        style: Theme.of(context).textTheme.bodySmall,
+                    if (vn.rating != null) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: glass.pillBg,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '★ ${(vn.rating! / 10).toStringAsFixed(1)}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: scheme.primary,
+                          ),
+                        ),
                       ),
                     ],
                   ],
                 ),
-              ),
-            ],
+                if (subtitle != null && subtitle != title) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (vn.released != null)
+                      _InfoChip(
+                        icon: Icons.calendar_today_outlined,
+                        label: vn.released!,
+                      ),
+                    if (vn.languages.isNotEmpty)
+                      VndbIcons.langRow(vn.languages),
+                    if (vn.platforms.isNotEmpty)
+                      VndbIcons.platRow(vn.platforms),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: RatingBar(
+                        rating: vn.rating,
+                        votes: vn.votecount,
+                        starSize: 14,
+                        showValue: vn.rating == null || vn.votecount > 0,
+                      ),
+                    ),
+                    if (vn.lengthMinutes != null)
+                      Text(
+                        '约 ${(vn.lengthMinutes! / 60).toStringAsFixed(1)}h',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              fontWeight: FontWeight.w500,
+                            ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -93,31 +139,38 @@ class _Cover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final fallbackBg = Theme.of(context).colorScheme.surfaceContainerHighest;
     if (url == null || url!.isEmpty) {
-      return Container(
-        width: 56,
-        height: 80,
-        color: Theme.of(context).colorScheme.surface,
-        child: const Icon(Icons.image, size: 28),
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          width: 62,
+          height: 88,
+          color: fallbackBg,
+          child: const Icon(Icons.image_outlined, size: 26),
+        ),
       );
     }
     return ClipRRect(
-      borderRadius: BorderRadius.circular(4),
+      borderRadius: BorderRadius.circular(14),
       child: CachedNetworkImage(
         imageUrl: url!,
-        width: 56,
-        height: 80,
+        width: 62,
+        height: 88,
+        memCacheWidth: 186,
+        filterQuality: FilterQuality.medium,
+        fadeInDuration: const Duration(milliseconds: 120),
         fit: BoxFit.cover,
         placeholder: (_, __) => Container(
-          color: Theme.of(context).colorScheme.surface,
-          width: 56,
-          height: 80,
+          color: fallbackBg,
+          width: 62,
+          height: 88,
         ),
         errorWidget: (_, __, ___) => Container(
-          color: Theme.of(context).colorScheme.surface,
-          width: 56,
-          height: 80,
-          child: const Icon(Icons.broken_image, size: 24),
+          color: fallbackBg,
+          width: 62,
+          height: 88,
+          child: const Icon(Icons.broken_image_outlined, size: 22),
         ),
       ),
     );

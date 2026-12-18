@@ -9,6 +9,7 @@ import '../../core/models/character.dart';
 import '../../core/providers/endpoints_provider.dart';
 import '../../core/providers/detail_providers.dart';
 import '../../widgets/async_value_widget.dart';
+import '../../widgets/glass_surface.dart';
 import '../../widgets/section_header.dart';
 
 final _characterProvider =
@@ -117,30 +118,19 @@ class _CharacterBody extends ConsumerWidget {
                               runSpacing: 6,
                               children: [
                                 for (final va in list)
-                                  ActionChip(
-                                    avatar: const Icon(Icons.mic, size: 16),
-                                    label: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        GestureDetector(
-                                          onLongPress: () =>
-                                              _copyVoiceActorName(
-                                            context,
-                                            va.original?.isNotEmpty == true
-                                                ? va.original!
-                                                : va.name,
-                                          ),
-                                          child: Text(
-                                            '声优：${va.original?.isNotEmpty == true ? va.original! : va.name}',
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    onPressed: va.id.isEmpty
+                                  GlassChip(
+                                    leading: const Icon(Icons.mic, size: 14),
+                                    label:
+                                        '声优：${va.original?.isNotEmpty == true ? va.original! : va.name}',
+                                    onTap: va.id.isEmpty
                                         ? null
                                         : () => context.push('/staff/${va.id}'),
+                                    onLongPress: () => _copyVoiceActorName(
+                                      context,
+                                      va.original?.isNotEmpty == true
+                                          ? va.original!
+                                          : va.name,
+                                    ),
                                   ),
                               ],
                             ),
@@ -153,7 +143,7 @@ class _CharacterBody extends ConsumerWidget {
                     Text('别名: ${character.aliases.join(", ")}',
                         style: Theme.of(context).textTheme.bodySmall),
                   const SizedBox(height: 8),
-                  Chip(label: Text(character.roleLabel)),
+                  GlassChip(label: character.roleLabel),
                 ],
               ),
             ),
@@ -184,10 +174,9 @@ class _CharacterBody extends ConsumerWidget {
               final group = t.groupName == null
                   ? ''
                   : ' (${VndbZh.traitGroup(t.groupName)})';
-              return ActionChip(
-                label: Text(
-                    VndbZh.traitShort(t.id, t.name) + group),
-                onPressed: () => context.push('/trait/${t.id}'),
+              return GlassChip(
+                label: VndbZh.traitShort(t.id, t.name) + group,
+                onTap: () => context.push('/trait/${t.id}'),
               );
             }).toList(),
           ),

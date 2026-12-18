@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/services/follow_service.dart';
+import '../../core/theme/app_theme.dart';
+import '../../widgets/glass_surface.dart';
 
 /// Lists producer new-work notifications. Tapping a notification opens the
 /// VN detail page; entries can be dismissed individually or all at once.
@@ -35,16 +37,18 @@ class NotificationsPage extends ConsumerWidget {
       ),
       body: notifs.isEmpty
           ? _buildEmpty(context, ref)
-          : ListView.separated(
+          : ListView.builder(
+              padding: const EdgeInsets.symmetric(vertical: 8),
               itemCount: notifs.length,
-              separatorBuilder: (_, __) => const Divider(height: 1),
               itemBuilder: (context, i) {
                 final n = notifs[i];
+                final glass = AppGlassTheme.of(context);
+                final scheme = Theme.of(context).colorScheme;
                 return Dismissible(
                   key: ValueKey(n.id),
                   direction: DismissDirection.endToStart,
                   background: Container(
-                    color: Theme.of(context).colorScheme.error,
+                    color: scheme.error,
                     alignment: Alignment.centerRight,
                     padding: const EdgeInsets.only(right: 16),
                     child: const Icon(Icons.delete, color: Colors.white),
@@ -52,37 +56,47 @@ class NotificationsPage extends ConsumerWidget {
                   onDismissed: (_) => ref
                       .read(followServiceProvider.notifier)
                       .dismissNotification(n.id),
-                  child: ListTile(
-                    leading: CircleAvatar(
-                      backgroundColor: n.read
-                          ? Theme.of(context).colorScheme.surfaceVariant
-                          : Theme.of(context).colorScheme.primaryContainer,
-                      child: const Icon(Icons.notifications),
-                    ),
-                    title: Text(
-                      n.vnTitle,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontWeight:
-                            n.read ? FontWeight.normal : FontWeight.bold,
-                      ),
-                    ),
-                    subtitle: Text(
-                      [
-                        n.producerName,
-                        if (n.released != null) n.released,
-                      ].join(' · '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: const Icon(Icons.chevron_right),
+                  child: GlassCard(
+                    margin:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                    borderRadius: 20,
                     onTap: () {
                       ref
                           .read(followServiceProvider.notifier)
                           .markAllRead();
                       context.push('/vn/${n.vnId}');
                     },
+                    child: ListTile(
+                      leading: CircleAvatar(
+                        backgroundColor: n.read
+                            ? glass.hairlineDivider
+                            : glass.pillBg,
+                        child: Icon(
+                          Icons.notifications_rounded,
+                          color: n.read
+                              ? scheme.onSurfaceVariant
+                              : scheme.primary,
+                        ),
+                      ),
+                      title: Text(
+                        n.vnTitle,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontWeight:
+                              n.read ? FontWeight.normal : FontWeight.w700,
+                        ),
+                      ),
+                      subtitle: Text(
+                        [
+                          n.producerName,
+                          if (n.released != null) n.released,
+                        ].join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                    ),
                   ),
                 );
               },

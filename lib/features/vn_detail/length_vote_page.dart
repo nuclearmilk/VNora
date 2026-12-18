@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/router/app_router.dart';
 import '../../core/services/vndb_web_length_service.dart';
+import '../../widgets/glass_surface.dart';
 import '../../widgets/vndb_icons.dart';
 
 enum _VoteType { counted, uncounted, private }
@@ -795,32 +796,36 @@ class _LengthVotePageState extends ConsumerState<LengthVotePage> {
               if (availLangs.isEmpty)
                 const Text('所选版本未标注语言', style: TextStyle(fontSize: 12))
               else if (availLangs.length == 1)
-                Chip(
-                  avatar: VndbIcons.langImage(availLangs.first, size: 16),
-                  label: Text(vndbLanguageLabel(availLangs.first)),
+                GlassChip(
+                  leading: VndbIcons.langImage(availLangs.first, size: 16),
+                  label: vndbLanguageLabel(availLangs.first),
                 )
               else ...[
                 Wrap(
                   spacing: 6,
                   runSpacing: 6,
                   children: [
-                    for (final code in availLangs)
-                      FilterChip(
-                        avatar: VndbIcons.langImage(code, size: 16),
-                        label: Text(vndbLanguageLabel(code)),
-                        selected: item.lang.contains(code),
-                        onSelected: (selected) {
-                          setState(() {
-                            if (selected) {
-                              if (!item.lang.contains(code)) {
-                                item.lang.add(code);
+                    for (final code in availLangs) ...[
+                      Builder(builder: (context) {
+                        final selected = item.lang.contains(code);
+                        return GlassChip(
+                          leading: VndbIcons.langImage(code, size: 16),
+                          label: vndbLanguageLabel(code),
+                          selected: selected,
+                          onTap: () {
+                            setState(() {
+                              if (!selected) {
+                                if (!item.lang.contains(code)) {
+                                  item.lang.add(code);
+                                }
+                              } else {
+                                item.lang.remove(code);
                               }
-                            } else {
-                              item.lang.remove(code);
-                            }
-                          });
-                        },
-                      ),
+                            });
+                          },
+                        );
+                      }),
+                    ],
                   ],
                 ),
                 if (item.lang.isEmpty)

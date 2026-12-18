@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/models/release.dart';
 import '../../core/providers/endpoints_provider.dart';
 import '../../widgets/async_value_widget.dart';
+import '../../widgets/glass_surface.dart';
 import '../../widgets/section_header.dart';
 
 final _releaseProvider =
@@ -51,11 +52,11 @@ class _ReleaseBody extends StatelessWidget {
           spacing: 8,
           runSpacing: 4,
           children: [
-            if (release.released != null) Chip(label: Text(release.released!)),
-            Chip(label: Text(release.official ? 'Official' : 'Unofficial')),
-            Chip(label: Text(release.freeware ? '免费' : '收费')),
-            if (release.patch) const Chip(label: Text('Patch')),
-            if (release.minage != null) Chip(label: Text('${release.minage}+')),
+            if (release.released != null) GlassChip(label: release.released!),
+            GlassChip(label: release.official ? 'Official' : 'Unofficial'),
+            GlassChip(label: release.freeware ? '免费' : '收费'),
+            if (release.patch) const GlassChip(label: 'Patch'),
+            if (release.minage != null) GlassChip(label: '${release.minage}+'),
           ],
         ),
         const SizedBox(height: 12),
@@ -90,10 +91,10 @@ class _ReleaseBody extends StatelessWidget {
             spacing: 6,
             runSpacing: 6,
             children: release.languages
-                .map((l) => Chip(
-                      label: Text(l.lang +
+                .map((l) => GlassChip(
+                      label: l.lang +
                           (l.mtl ? ' (MTL)' : '') +
-                          (l.main ? ' · main' : '')),
+                          (l.main ? ' · main' : ''),
                     ))
                 .toList(),
           ),

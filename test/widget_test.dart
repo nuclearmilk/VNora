@@ -1,18 +1,22 @@
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:vndb_app/core/api/vndb_client.dart';
-import 'package:vndb_app/core/models/user_info.dart';
-import 'package:vndb_app/core/models/vn.dart';
-import 'package:vndb_app/core/providers/auth_provider.dart';
-import 'package:vndb_app/core/providers/cache_utils.dart';
-import 'package:vndb_app/core/providers/prefs_provider.dart';
-import 'package:vndb_app/core/providers/theme_provider.dart';
-import 'package:vndb_app/core/services/update_checker.dart';
-import 'package:vndb_app/core/services/vndb_web_length_service.dart';
-import 'package:vndb_app/core/theme/title_resolver.dart';
+import 'package:vnora/core/api/vndb_client.dart';
+import 'package:vnora/core/models/user_info.dart';
+import 'package:vnora/core/models/vn.dart';
+import 'package:vnora/core/providers/auth_provider.dart';
+import 'package:vnora/core/providers/cache_utils.dart';
+import 'package:vnora/core/providers/prefs_provider.dart';
+import 'package:vnora/core/providers/theme_provider.dart';
+import 'package:vnora/core/services/update_checker.dart';
+import 'package:vnora/core/services/vndb_web_length_service.dart';
+import 'package:vnora/core/theme/app_theme.dart';
+import 'package:vnora/core/theme/title_resolver.dart';
+import 'package:vnora/widgets/glass_surface.dart';
+import 'package:vnora/widgets/themed_background.dart';
 
 class _FakeVndbClient extends VndbClient {
   _FakeVndbClient(this._handler);
@@ -249,6 +253,310 @@ void main() {
       );
       expect(UpdateChecker.compareVersions('1.3.11', 'v1.3.11+16'), 0);
       expect(UpdateChecker.compareVersions('1.3.9', '1.3.10'), lessThan(0));
+    });
+  });
+
+  group('MD3 Expressive theme & glass widgets', () {
+    test('AppTheme exposes AppGlassTheme for light and dark modes', () {
+      final light = AppTheme.light(seedColor: const Color(0xFF3B82F6));
+      final dark = AppTheme.dark(seedColor: const Color(0xFF06B6D4));
+
+      final lightGlass = light.extension<AppGlassTheme>();
+      final darkGlass = dark.extension<AppGlassTheme>();
+
+      expect(lightGlass, isNotNull);
+      expect(darkGlass, isNotNull);
+      expect(lightGlass!.isLight, isTrue);
+      expect(darkGlass!.isLight, isFalse);
+      expect(light.scaffoldBackgroundColor, Colors.transparent);
+      expect(dark.scaffoldBackgroundColor, Colors.transparent);
+
+      final zeroGlass = AppTheme.light(
+        seedColor: const Color(0xFF3B82F6),
+        glassOpacity: 0.0,
+      ).extension<AppGlassTheme>()!;
+      expect(zeroGlass.glassSurface, Colors.transparent);
+      expect(zeroGlass.glassBorder, Colors.transparent);
+      expect(zeroGlass.hairlineDivider, Colors.transparent);
+    });
+
+    test('ThemeNotifier persists auroraFlow and glassOpacity preferences',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final notifier = ThemeNotifier(prefs);
+
+      expect(notifier.state.auroraFlow, isTrue);
+      expect(notifier.state.glassOpacity, closeTo(0.54, 0.001));
+
+      await notifier.setAuroraFlow(false);
+      expect(notifier.state.auroraFlow, isFalse);
+      expect(prefs.getBool('theme_aurora_flow'), isFalse);
+
+      await notifier.setGlassOpacity(0.35);
+      expect(notifier.state.glassOpacity, closeTo(0.35, 0.001));
+      expect(prefs.getDouble('theme_glass_opacity'), closeTo(0.35, 0.001));
+
+      await notifier.setGlassOpacity(0.0); // 0% fully transparent allowed
+      expect(notifier.state.glassOpacity, closeTo(0.0, 0.001));
+
+      expect(notifier.state.showAvatar, isTrue);
+      await notifier.setShowAvatar(false);
+      expect(notifier.state.showAvatar, isFalse);
+      expect(prefs.getBool('theme_show_avatar'), isFalse);
+
+      final customOrder = [
+        HomeModule.stats,
+        HomeModule.menuGrid,
+        HomeModule.recentChanges,
+      ];
+      await notifier.setHomeModuleOrder(customOrder);
+      expect(notifier.state.homeModuleOrder.first, HomeModule.stats);
+      expect(notifier.state.homeModuleOrder[1], HomeModule.menuGrid);
+      expect(
+        notifier.state.homeModuleOrder.length,
+        HomeModule.values.length,
+      );
+
+      await notifier.resetHomeModuleOrder();
+      expect(notifier.state.homeModuleOrder, HomeModule.values);
+      notifier.dispose();
+    });
+
+    testWidgets('GlassCard, GlassGroupCard, GeminiGlowPill, and ScallopedBadge render cleanly',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'theme_background': 'none',
+        'theme_mode': 'light',
+      });
+      final prefs = await SharedPreferences.getInstance();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            sharedPreferencesProvider.overrideWithValue(prefs),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(seedColor: const Color(0xFF3B82F6)),
+            home: const ThemedBackground(
+              child: Scaffold(
+                body: SingleChildScrollView(
+                  child: Column(
+                    children: [
+                      GeminiGlowPill(
+                        animate: false,
+                        child: Text('搜索视觉小说'),
+                      ),
+                      GlassCard(
+                        child: Text('单层磨砂卡片'),
+                      ),
+                      GlassGroupCard(
+                        children: [
+                          ListTile(title: Text('设置项 A')),
+                          ListTile(title: Text('设置项 B')),
+                        ],
+                      ),
+                      ScallopedBadge(
+                        child: Text('9.0'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('搜索视觉小说'), findsOneWidget);
+      expect(find.text('单层磨砂卡片'), findsOneWidget);
+      expect(find.text('设置项 A'), findsOneWidget);
+      expect(find.text('设置项 B'), findsOneWidget);
+      expect(find.text('9.0'), findsOneWidget);
+    });
+
+    testWidgets(
+        'GlassChip is transparent when unselected at 0% opacity and uses theme primary when selected',
+        (tester) async {
+      final theme = AppTheme.dark(
+        seedColor: const Color(0xFF10B981),
+        glassOpacity: 0.0,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          home: Scaffold(
+            body: Wrap(
+              children: [
+                GlassChip(
+                  key: const ValueKey('unselected_chip'),
+                  label: '未选中标签',
+                  onTap: () {},
+                ),
+                GlassChip(
+                  key: const ValueKey('selected_chip'),
+                  label: '已选中标签',
+                  selected: true,
+                  showCheckmark: true,
+                  onTap: () {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      final unselectedContainer = tester.widget<Container>(
+        find.descendant(
+          of: find.byKey(const ValueKey('unselected_chip')),
+          matching: find.byType(Container),
+        ),
+      );
+      final unselectedDeco =
+          unselectedContainer.decoration! as BoxDecoration;
+      expect(unselectedDeco.color, Colors.transparent);
+      expect(unselectedDeco.border, isNull);
+
+      final selectedContainer = tester.widget<AnimatedContainer>(
+        find.descendant(
+          of: find.byKey(const ValueKey('selected_chip')),
+          matching: find.byType(AnimatedContainer),
+        ),
+      );
+      final selectedDeco = selectedContainer.decoration! as BoxDecoration;
+      expect(selectedDeco.color, theme.colorScheme.primary);
+      expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    });
+
+    test(
+        'ThemeNotifier persists swipe mode, autoCollapse, list tab order, and per-sort directions',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final notifier = ThemeNotifier(prefs);
+
+      expect(notifier.state.horizontalSwipeMode, HorizontalSwipeMode.innerTabs);
+      expect(notifier.state.mode, ThemeMode.light);
+      expect(notifier.state.backgroundId, 'none');
+      expect(notifier.state.autoCollapseTopBar, false);
+      expect(notifier.state.listTabOrder, ListTabDef.defaultKeys);
+      expect(notifier.state.listSortField, 'vote');
+      expect(notifier.state.isListSortReverse('vote'), true);
+
+      await notifier.setHorizontalSwipeMode(HorizontalSwipeMode.mainPages);
+      await notifier.setAutoCollapseTopBar(true);
+      await notifier.setListTabOrder(['5', '1', 'all']);
+      await notifier.setListSort('finished', reverse: false);
+      await notifier.setListSort('rating', reverse: true);
+
+      final reloaded = ThemeNotifier(prefs);
+      expect(reloaded.state.horizontalSwipeMode, HorizontalSwipeMode.mainPages);
+      expect(reloaded.state.autoCollapseTopBar, true);
+      expect(reloaded.state.listTabOrder.take(3).toList(), ['5', '1', 'all']);
+      expect(
+        reloaded.state.listTabOrder.length,
+        ListTabDef.defaultKeys.length,
+      );
+      expect(reloaded.state.listSortField, 'rating');
+      expect(reloaded.state.isListSortReverse('finished'), false);
+      expect(reloaded.state.isListSortReverse('rating'), true);
+
+      await reloaded.resetListTabOrder();
+      expect(reloaded.state.listTabOrder, ListTabDef.defaultKeys);
+
+      notifier.dispose();
+      reloaded.dispose();
+    });
+
+    testWidgets('SlidingPillTabStrip renders and switches tabs smoothly',
+        (tester) async {
+      int selected = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.dark(seedColor: const Color(0xFF3B82F6)),
+          home: StatefulBuilder(
+            builder: (context, setState) => Scaffold(
+              body: SlidingPillTabStrip(
+                items: const [
+                  SlidingPillTabItem(label: '全部'),
+                  SlidingPillTabItem(label: '在玩'),
+                  SlidingPillTabItem(label: '已完成'),
+                ],
+                selectedIndex: selected,
+                onSelected: (i) => setState(() => selected = i),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('在玩'));
+      await tester.pumpAndSettle();
+      expect(selected, 1);
+
+      await tester.tap(find.text('已完成'));
+      await tester.pumpAndSettle();
+      expect(selected, 2);
+    });
+
+    testWidgets(
+        'SlidingPillTabStrip interpolates capsule synchronously with TabController animation',
+        (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(seedColor: const Color(0xFFFF5C9E)),
+          home: DefaultTabController(
+            length: 3,
+            child: Builder(
+              builder: (context) {
+                final controller = DefaultTabController.of(context);
+                return Scaffold(
+                  body: Column(
+                    children: [
+                      SlidingPillTabStrip(
+                        items: const [
+                          SlidingPillTabItem(label: '全部'),
+                          SlidingPillTabItem(label: '在玩'),
+                          SlidingPillTabItem(label: '已完成'),
+                        ],
+                        selectedIndex: controller.index,
+                        positionAnimation: controller.animation,
+                        onSelected: controller.animateTo,
+                      ),
+                      Expanded(
+                        child: TabBarView(
+                          controller: controller,
+                          children: const [
+                            Center(child: Text('A')),
+                            Center(child: Text('B')),
+                            Center(child: Text('C')),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Simulate mid-swipe fractional offset on TabController (halfway 0 -> 1).
+      final tabCtx = tester.element(find.byType(TabBarView));
+      final controller = DefaultTabController.of(tabCtx);
+      final initialLeft = tester
+          .widget<Positioned>(find.byType(Positioned).first)
+          .left!;
+      controller.offset = 0.5;
+      await tester.pump();
+      final midLeft = tester
+          .widget<Positioned>(find.byType(Positioned).first)
+          .left!;
+      expect(midLeft, greaterThan(initialLeft));
     });
   });
 }

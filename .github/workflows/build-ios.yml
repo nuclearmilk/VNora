@@ -24,13 +24,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Normalize project name
-        # pubspec 里 name 是 vndb_app，但下方 flutter create 用 --project-name=vnclient，
-        # 两者必须一致，否则 Flutter 会报 "Project name mismatch"。这里统一改成 vnclient。
+      - name: Verify project name
         # 注意：不要降级 intl。代码用到了 Color.withValues / toARGB32 / CardThemeData 等
         # Flutter 3.27+ API，flutter_localizations 3.27+ 也要求 intl 0.20.x，保留原版本。
         run: |
-          sed -i '' 's/^name: .*/name: vnclient/' pubspec.yaml
           echo "=== pubspec.yaml 关键字段 ==="
           grep -E "^(name|intl):" pubspec.yaml
 
@@ -53,9 +50,7 @@ jobs:
 
       - name: Generate iOS platform files
         run: |
-          flutter create --platforms=ios --org=com.hjy --project-name=vnclient .
-          # flutter create 可能把 name 改回去，再统一一次
-          sed -i '' 's/^name: .*/name: vnclient/' pubspec.yaml
+          flutter create --platforms=ios --org=io.github.nuclearmilk --project-name=vnora .
 
       - name: Generate iOS app icon
         # 仅生成 iOS 图标，Android 维持仓库现有 ic_launcher。
@@ -82,7 +77,7 @@ jobs:
       - name: Configure Xcode project (bundle id, signing, deployment target)
         run: |
           # Flutter 3.44 要求最低 iOS 13，统一部署目标到 13.0。
-          sed -i '' 's/PRODUCT_BUNDLE_IDENTIFIER = .*/PRODUCT_BUNDLE_IDENTIFIER = com.hjy.vnclient;/g' ios/Runner.xcodeproj/project.pbxproj
+          sed -i '' 's/PRODUCT_BUNDLE_IDENTIFIER = .*/PRODUCT_BUNDLE_IDENTIFIER = io.github.nuclearmilk.vnora;/g' ios/Runner.xcodeproj/project.pbxproj
           sed -i '' 's/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]*/IPHONEOS_DEPLOYMENT_TARGET = 13.0/g' ios/Runner.xcodeproj/project.pbxproj
 
           # Manual + 空 team + CODE_SIGNING_ALLOWED=NO，xcodebuild 不会尝试自动签名解析。
@@ -161,7 +156,7 @@ jobs:
           fi
 
           # 从仓库根目录压缩 Payload 目录，保证 zip 内含 Payload/ 顶层
-          IPA_NAME="VNclient_ios_$(date +%Y%m%d_%H%M%S).ipa"
+          IPA_NAME="VNora_ios_$(date +%Y%m%d_%H%M%S).ipa"
           zip -qry "${IPA_NAME}" Payload
           echo "=== IPA 打包完成 ==="
           ls -lh "${IPA_NAME}"
@@ -171,14 +166,14 @@ jobs:
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VNclient-ipa
-          path: VNclient_ios_*.ipa
+          name: VNora-ipa
+          path: VNora_ios_*.ipa
           if-no-files-found: error
           retention-days: 30
 
       - name: Upload .app artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VNclient-app
+          name: VNora-app
           path: build/ios/iphoneos/Runner.app
           retention-days: 7

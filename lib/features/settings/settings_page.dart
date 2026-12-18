@@ -9,11 +9,16 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/constants/app_constants.dart';
 import '../../core/l10n/app_localizations.dart';
+import '../../core/models/list_entry.dart';
 import '../../core/providers/auth_provider.dart';
+import '../../core/providers/detail_providers.dart';
 import '../../core/providers/locale_provider.dart';
 import '../../core/providers/theme_provider.dart';
 import '../../core/services/update_checker.dart';
 import '../../core/theme/app_backgrounds.dart';
+import '../../widgets/avatar_picker_sheet.dart';
+import '../../widgets/glass_surface.dart';
+import '../../widgets/section_header.dart';
 
 /// Settings page: token management, appearance, language, WebView login, links.
 class SettingsPage extends ConsumerStatefulWidget {
@@ -143,184 +148,435 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
     return Scaffold(
       appBar: AppBar(title: Text(l10n.tr('settings'))),
-      body: ListView(
-        children: [
-          _SectionTitle(l10n.tr('account')),
-          ListTile(
-            leading: const Icon(Icons.home_work_outlined),
-            title: const Text('默认打开页面'),
-            trailing: DropdownButton<StartupPage>(
-              value: theme.startupPage,
-              underline: const SizedBox(),
-              items: const [
-                DropdownMenuItem(value: StartupPage.home, child: Text('首页')),
-                DropdownMenuItem(value: StartupPage.search, child: Text('搜索')),
-                DropdownMenuItem(value: StartupPage.list, child: Text('列表')),
-                DropdownMenuItem(value: StartupPage.profile, child: Text('我的')),
-              ],
-              onChanged: (p) {
-                if (p != null)
-                  ref.read(themeNotifierProvider.notifier).setStartupPage(p);
-              },
-            ),
+      body: SingleChildScrollView(
+        padding: EdgeInsets.only(
+          top: 4,
+          bottom: MediaQuery.paddingOf(context).bottom + 32,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+          _SectionTitle(l10n.tr('account'), icon: Icons.manage_accounts_outlined),
+          GlassGroupCard(
+            margin: const EdgeInsets.symmetric(horizontal: 12),
+            children: [
+              ListTile(
+                leading: const Icon(Icons.home_work_outlined),
+                title: const Text('默认打开页面'),
+                trailing: DropdownButton<StartupPage>(
+                  value: theme.startupPage,
+                  underline: const SizedBox(),
+                  items: const [
+                    DropdownMenuItem(value: StartupPage.home, child: Text('首页')),
+                    DropdownMenuItem(value: StartupPage.search, child: Text('搜索')),
+                    DropdownMenuItem(value: StartupPage.list, child: Text('列表')),
+                    DropdownMenuItem(value: StartupPage.profile, child: Text('我的')),
+                  ],
+                  onChanged: (p) {
+                    if (p != null) {
+                      ref.read(themeNotifierProvider.notifier).setStartupPage(p);
+                    }
+                  },
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.vpn_key_outlined),
+                title: Text(l10n.tr('apiToken')),
+                subtitle: Text(auth.isAuthenticated
+                    ? '${l10n.tr("loggedIn")}: ${auth.user?.username} (${auth.user?.id})'
+                    : l10n.tr('notLoggedIn')),
+                trailing: auth.isAuthenticated
+                    ? TextButton(
+                        onPressed: () async {
+                          await ref
+                              .read(authNotifierProvider.notifier)
+                              .logout();
+                          if (context.mounted) context.go('/home');
+                        },
+                        child: Text(l10n.tr('logout')),
+                      )
+                    : TextButton(
+                        onPressed: () => context.push('/login'),
+                        child: Text(l10n.tr('signIn')),
+                      ),
+              ),
+              ListTile(
+                leading: ProfileAvatar(
+                  initial: (auth.user?.username ?? 'V')
+                      .substring(0, 1)
+                      .toUpperCase(),
+                  customAvatarPath: theme.customAvatarPath,
+                  size: 32,
+                ),
+                title: const Text('本地头像'),
+                subtitle: Text(
+                  theme.customAvatarPath != null &&
+                          theme.customAvatarPath!.isNotEmpty
+                      ? '已设置自定义头像'
+                      : '使用默认文字头像',
+                  style: const TextStyle(fontSize: 11),
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => showAvatarOptionsSheet(context, ref),
+              ),
+              SwitchListTile(
+                secondary: Icon(
+                  theme.showAvatar
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined,
+                ),
+                title: const Text('在「我的」页面显示头像'),
+                subtitle: const Text(
+                  '关闭后「我的」页面不显示头像圆圈',
+                  style: TextStyle(fontSize: 11),
+                ),
+                value: theme.showAvatar,
+                onChanged: (v) =>
+                    ref.read(themeNotifierProvider.notifier).setShowAvatar(v),
+              ),
+            ],
           ),
-          ListTile(
-            leading: const Icon(Icons.vpn_key),
-            title: Text(l10n.tr('apiToken')),
-            subtitle: Text(auth.isAuthenticated
-                ? '${l10n.tr("loggedIn")}: ${auth.user?.username} (${auth.user?.id})'
-                : l10n.tr('notLoggedIn')),
-            trailing: auth.isAuthenticated
-                ? TextButton(
-                    onPressed: () async {
-                      await ref.read(authNotifierProvider.notifier).logout();
-                      if (context.mounted) context.go('/home');
-                    },
-                    child: Text(l10n.tr('logout')),
-                  )
-                : TextButton(
-                    onPressed: () => context.push('/login'),
-                    child: Text(l10n.tr('signIn')),
+          _SectionTitle(l10n.tr('appearance'), icon: Icons.palette_outlined),
+          GlassGroupCard(
+            margin: const EdgeInsets.symmetric(horizontal: 12),
+            children: [
+              ListTile(
+                leading: const Icon(Icons.palette_outlined),
+                title: Text(l10n.tr('seedColor')),
+                subtitle: theme.useCustomSeedColor
+                    ? const Text('自定义莫奈主题色', style: TextStyle(fontSize: 11))
+                    : theme.backgroundId != 'none'
+                        ? const Text('跟随背景主题', style: TextStyle(fontSize: 11))
+                        : null,
+                trailing: _ColorIndicator(
+                  color: theme.effectiveSeedColor,
+                  onTap: () => _pickColor(context, theme.effectiveSeedColor),
+                ),
+                onTap: () => _pickColor(context, theme.effectiveSeedColor),
+              ),
+              ListTile(
+                leading: const Icon(Icons.brightness_6_outlined),
+                title: Text(l10n.tr('themeMode')),
+                subtitle: Text(
+                  theme.mode == ThemeMode.light
+                      ? '晴空莫奈（浅色磨砂）'
+                      : theme.mode == ThemeMode.dark
+                          ? '极光光晕（深色流光）'
+                          : '跟随系统深浅切换',
+                  style: const TextStyle(fontSize: 11),
+                ),
+                trailing: DropdownButton<ThemeMode>(
+                  value: theme.mode,
+                  underline: const SizedBox(),
+                  items: [
+                    DropdownMenuItem(
+                      value: ThemeMode.dark,
+                      child: Text(l10n.tr('dark')),
+                    ),
+                    DropdownMenuItem(
+                      value: ThemeMode.light,
+                      child: Text(l10n.tr('light')),
+                    ),
+                    DropdownMenuItem(
+                      value: ThemeMode.system,
+                      child: Text(l10n.tr('system')),
+                    ),
+                  ],
+                  onChanged: (m) {
+                    if (m != null) {
+                      ref.read(themeNotifierProvider.notifier).setMode(m);
+                    }
+                  },
+                ),
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.auto_awesome_outlined),
+                title: const Text('弥散光与背景流光'),
+                subtitle: const Text(
+                  '在磨砂玻璃卡片底层呈现动态弥散光晕',
+                  style: TextStyle(fontSize: 11),
+                ),
+                value: theme.auroraFlow,
+                onChanged: (v) =>
+                    ref.read(themeNotifierProvider.notifier).setAuroraFlow(v),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.opacity_rounded,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                        const SizedBox(width: 16),
+                        const Expanded(
+                          child: Text(
+                            '区块背景透明度',
+                            style: TextStyle(fontSize: 16),
+                          ),
+                        ),
+                        Text(
+                          '${(theme.glassOpacity * 100).round()}%',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                        ),
+                      ],
+                    ),
+                    Slider(
+                      value: theme.glassOpacity.clamp(0.0, 0.90),
+                      min: 0.0,
+                      max: 0.90,
+                      divisions: 90,
+                      label: '${(theme.glassOpacity * 100).round()}%',
+                      onChanged: (v) => ref
+                          .read(themeNotifierProvider.notifier)
+                          .setGlassOpacity(v),
+                    ),
+                  ],
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.wallpaper_outlined),
+                title: const Text('背景主题'),
+                subtitle: Text(theme.background.displayName),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => _pickBackground(context, theme.backgroundId),
+              ),
+              ListTile(
+                leading: const Icon(Icons.reorder_rounded),
+                title: const Text('首页模块排序'),
+                subtitle: const Text(
+                  '自定义首页各区块的显示顺序',
+                  style: TextStyle(fontSize: 11),
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const _HomeLayoutOrderPage(),
                   ),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.title_rounded),
+                title: const Text('作品名显示'),
+                subtitle: Text(theme.titleDisplay == TitleDisplayMode.chinese
+                    ? '优先中文'
+                    : theme.titleDisplay == TitleDisplayMode.japanese
+                        ? '日文/原名'
+                        : '罗马音'),
+                trailing: DropdownButton<TitleDisplayMode>(
+                  value: theme.titleDisplay,
+                  underline: const SizedBox(),
+                  items: const [
+                    DropdownMenuItem(
+                      value: TitleDisplayMode.romanized,
+                      child: Text('罗马音'),
+                    ),
+                    DropdownMenuItem(
+                      value: TitleDisplayMode.japanese,
+                      child: Text('日文/原名'),
+                    ),
+                    DropdownMenuItem(
+                      value: TitleDisplayMode.chinese,
+                      child: Text('优先中文'),
+                    ),
+                  ],
+                  onChanged: (m) {
+                    if (m != null) {
+                      ref.read(themeNotifierProvider.notifier).setTitleDisplay(m);
+                    }
+                  },
+                ),
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.blur_on_rounded),
+                title: const Text('模糊色情图片'),
+                subtitle: const Text('默认对色情/暴力图片进行模糊处理'),
+                value: theme.blurNsfw,
+                onChanged: (v) =>
+                    ref.read(themeNotifierProvider.notifier).setBlurNsfw(v),
+              ),
+            ],
           ),
-          const Divider(),
-          _SectionTitle(l10n.tr('appearance')),
-          ListTile(
-            leading: const Icon(Icons.palette),
-            title: Text(l10n.tr('seedColor')),
-            subtitle: theme.useCustomSeedColor
-                ? const Text('自定义颜色', style: TextStyle(fontSize: 11))
-                : theme.backgroundId != 'none'
-                    ? const Text('跟随背景主题',
-                        style: TextStyle(fontSize: 11))
-                    : null,
-            trailing: _ColorIndicator(
-              color: theme.effectiveSeedColor,
-              onTap: () => _pickColor(context, theme.effectiveSeedColor),
-            ),
-            onTap: () => _pickColor(context, theme.effectiveSeedColor),
+          const _SectionTitle('交互与列表', icon: Icons.tune_rounded),
+          GlassGroupCard(
+            margin: const EdgeInsets.symmetric(horizontal: 12),
+            children: [
+              ListTile(
+                leading: const Icon(Icons.swipe_rounded),
+                title: const Text('页面左右滑动切换'),
+                subtitle: Text(
+                  theme.horizontalSwipeMode == HorizontalSwipeMode.mainPages
+                      ? '直接切换「首页 / 搜索 / 列表 / 我的」'
+                      : '优先切换页内列表（如 全部 / 在玩 / 已完成）',
+                  style: const TextStyle(fontSize: 11),
+                ),
+                trailing: DropdownButton<HorizontalSwipeMode>(
+                  value: theme.horizontalSwipeMode,
+                  underline: const SizedBox(),
+                  items: const [
+                    DropdownMenuItem(
+                      value: HorizontalSwipeMode.innerTabs,
+                      child: Text('页内列表'),
+                    ),
+                    DropdownMenuItem(
+                      value: HorizontalSwipeMode.mainPages,
+                      child: Text('底部主页面'),
+                    ),
+                  ],
+                  onChanged: (m) {
+                    if (m != null) {
+                      ref
+                          .read(themeNotifierProvider.notifier)
+                          .setHorizontalSwipeMode(m);
+                    }
+                  },
+                ),
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.vertical_align_top_rounded),
+                title: const Text('下滑自动收起搜索与分类栏'),
+                subtitle: const Text(
+                  '在搜索页和列表页向下滑动时自动收入顶栏',
+                  style: TextStyle(fontSize: 11),
+                ),
+                value: theme.autoCollapseTopBar,
+                onChanged: (v) => ref
+                    .read(themeNotifierProvider.notifier)
+                    .setAutoCollapseTopBar(v),
+              ),
+              ListTile(
+                leading: const Icon(Icons.view_week_outlined),
+                title: const Text('列表标签排序'),
+                subtitle: const Text(
+                  '自定义「全部 / 在玩 / 已完成 / 愿望单」等显示顺序',
+                  style: TextStyle(fontSize: 11),
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const _ListTabOrderPage(),
+                  ),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.sort_rounded),
+                title: const Text('列表内默认排序'),
+                subtitle: Text(
+                  _sortFieldDescription(
+                    theme.listSortField,
+                    theme.listSortReverse,
+                  ),
+                  style: const TextStyle(fontSize: 11),
+                ),
+                trailing: DropdownButton<String>(
+                  value: _sortFieldValues.contains(theme.listSortField)
+                      ? theme.listSortField
+                      : 'vote',
+                  underline: const SizedBox(),
+                  items: const [
+                    DropdownMenuItem(value: 'vote', child: Text('我的投票分数')),
+                    DropdownMenuItem(value: 'finished', child: Text('游玩结束时间')),
+                    DropdownMenuItem(value: 'rating', child: Text('VNDB 平均分')),
+                    DropdownMenuItem(value: 'started', child: Text('开始游玩时间')),
+                    DropdownMenuItem(value: 'added', child: Text('添加时间')),
+                    DropdownMenuItem(value: 'lastmod', child: Text('修改时间')),
+                    DropdownMenuItem(value: 'released', child: Text('发行日期')),
+                    DropdownMenuItem(value: 'votecount', child: Text('投票人数')),
+                    DropdownMenuItem(value: 'title', child: Text('作品标题')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) {
+                      ref.read(themeNotifierProvider.notifier).setListSort(v);
+                    }
+                  },
+                ),
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.swap_vert_rounded),
+                title: Text(_directionSwitchTitle(theme.listSortField)),
+                subtitle: Text(
+                  _directionSwitchSubtitle(
+                    theme.listSortField,
+                    theme.listSortReverse,
+                  ),
+                  style: const TextStyle(fontSize: 11),
+                ),
+                value: theme.listSortReverse,
+                onChanged: (v) => ref
+                    .read(themeNotifierProvider.notifier)
+                    .setListSortDirection(theme.listSortField, v),
+              ),
+              ListTile(
+                leading: const Icon(Icons.tune_rounded),
+                title: const Text('分别设置各排序方向'),
+                subtitle: Text(
+                  '投票:${theme.isListSortReverse('vote') ? '高→低' : '低→高'} · '
+                  '结束:${theme.isListSortReverse('finished') ? '新→旧' : '旧→新'} · '
+                  '均分:${theme.isListSortReverse('rating') ? '高→低' : '低→高'}',
+                  style: const TextStyle(fontSize: 11),
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => _pickListSortDirections(context),
+              ),
+            ],
           ),
-          ListTile(
-            leading: const Icon(Icons.brightness_6),
-            title: Text(l10n.tr('themeMode')),
-            trailing: DropdownButton<ThemeMode>(
-              value: theme.mode,
-              underline: const SizedBox(),
-              items: [
-                DropdownMenuItem(
-                  value: ThemeMode.dark,
-                  child: Text(l10n.tr('dark')),
+          _SectionTitle(l10n.tr('language'), icon: Icons.language_outlined),
+          GlassGroupCard(
+            margin: const EdgeInsets.symmetric(horizontal: 12),
+            children: [
+              ListTile(
+                leading: const Icon(Icons.language_rounded),
+                title: Text(l10n.tr('language')),
+                trailing: DropdownButton<Locale>(
+                  value: locale,
+                  underline: const SizedBox(),
+                  items: [
+                    DropdownMenuItem(
+                      value: const Locale('zh'),
+                      child: Text(l10n.tr('chinese')),
+                    ),
+                    DropdownMenuItem(
+                      value: const Locale('en'),
+                      child: Text(l10n.tr('english')),
+                    ),
+                    DropdownMenuItem(
+                      value: const Locale('ja'),
+                      child: Text(l10n.tr('japanese')),
+                    ),
+                  ],
+                  onChanged: (l) {
+                    if (l != null) {
+                      ref.read(localeNotifierProvider.notifier).setLocale(l);
+                    }
+                  },
                 ),
-                DropdownMenuItem(
-                  value: ThemeMode.light,
-                  child: Text(l10n.tr('light')),
-                ),
-                DropdownMenuItem(
-                  value: ThemeMode.system,
-                  child: Text(l10n.tr('system')),
-                ),
-              ],
-              onChanged: (m) {
-                if (m != null) {
-                  ref.read(themeNotifierProvider.notifier).setMode(m);
-                }
-              },
-            ),
+              ),
+            ],
           ),
-          ListTile(
-            leading: const Icon(Icons.wallpaper),
-            title: const Text('背景主题'),
-            subtitle: Text(theme.background.displayName),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => _pickBackground(context, theme.backgroundId),
-          ),
-          ListTile(
-            leading: const Icon(Icons.title),
-            title: const Text('作品名显示'),
-            subtitle: Text(theme.titleDisplay == TitleDisplayMode.chinese
-                ? '优先中文'
-                : theme.titleDisplay == TitleDisplayMode.japanese
-                    ? '日文/原名'
-                    : '罗马音'),
-            trailing: DropdownButton<TitleDisplayMode>(
-              value: theme.titleDisplay,
-              underline: const SizedBox(),
-              items: const [
-                DropdownMenuItem(
-                  value: TitleDisplayMode.romanized,
-                  child: Text('罗马音'),
-                ),
-                DropdownMenuItem(
-                  value: TitleDisplayMode.japanese,
-                  child: Text('日文/原名'),
-                ),
-                DropdownMenuItem(
-                  value: TitleDisplayMode.chinese,
-                  child: Text('优先中文'),
-                ),
-              ],
-              onChanged: (m) {
-                if (m != null) {
-                  ref.read(themeNotifierProvider.notifier).setTitleDisplay(m);
-                }
-              },
-            ),
-          ),
-          SwitchListTile(
-            secondary: const Icon(Icons.blur_on),
-            title: const Text('模糊色情图片'),
-            subtitle: const Text('默认对色情/暴力图片进行模糊处理'),
-            value: theme.blurNsfw,
-            onChanged: (v) =>
-                ref.read(themeNotifierProvider.notifier).setBlurNsfw(v),
-          ),
-          const Divider(),
-          _SectionTitle(l10n.tr('language')),
-          ListTile(
-            leading: const Icon(Icons.language),
-            title: Text(l10n.tr('language')),
-            trailing: DropdownButton<Locale>(
-              value: locale,
-              underline: const SizedBox(),
-              items: [
-                DropdownMenuItem(
-                  value: const Locale('zh'),
-                  child: Text(l10n.tr('chinese')),
-                ),
-                DropdownMenuItem(
-                  value: const Locale('en'),
-                  child: Text(l10n.tr('english')),
-                ),
-                DropdownMenuItem(
-                  value: const Locale('ja'),
-                  child: Text(l10n.tr('japanese')),
-                ),
-              ],
-              onChanged: (l) {
-                if (l != null) {
-                  ref.read(localeNotifierProvider.notifier).setLocale(l);
-                }
-              },
-            ),
-          ),
-          const Divider(),
-          _SectionTitle(l10n.tr('webViewLogin')),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Text(
-              l10n.tr('webViewLoginDesc'),
-              style: const TextStyle(fontSize: 12),
-            ),
-          ),
-          Padding(
+          _SectionTitle(l10n.tr('webViewLogin'), icon: Icons.public_outlined),
+          GlassCard(
+            margin: const EdgeInsets.symmetric(horizontal: 12),
             padding: const EdgeInsets.all(16),
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Text(
+                  l10n.tr('webViewLoginDesc'),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 14),
                 TextField(
                   controller: _userController,
                   decoration: InputDecoration(
                     labelText: l10n.tr('username'),
-                    prefixIcon: const Icon(Icons.person),
+                    prefixIcon: const Icon(Icons.person_outline_rounded),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -328,21 +584,21 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   controller: _passController,
                   decoration: InputDecoration(
                     labelText: l10n.tr('password'),
-                    prefixIcon: const Icon(Icons.lock),
+                    prefixIcon: const Icon(Icons.lock_outline_rounded),
                   ),
                   obscureText: true,
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
                 Row(
                   children: [
                     FilledButton.icon(
-                      icon: const Icon(Icons.save),
+                      icon: const Icon(Icons.save_outlined, size: 18),
                       label: Text(l10n.tr('saveCredentials')),
                       onPressed: _saveCredentials,
                     ),
-                    const SizedBox(width: 12),
+                    const SizedBox(width: 10),
                     OutlinedButton.icon(
-                      icon: const Icon(Icons.open_in_browser),
+                      icon: const Icon(Icons.open_in_browser_rounded, size: 18),
                       label: Text(l10n.tr('openWebLogin')),
                       onPressed: () => context.push(
                           '/webview?url=${Uri.encodeComponent("https://vndb.org/u/login")}&title=${Uri.encodeComponent(l10n.tr("signIn"))}'),
@@ -352,63 +608,70 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ],
             ),
           ),
-          const Divider(),
-          _SectionTitle(l10n.tr('about')),
-          ListTile(
-            leading: const Icon(Icons.info_outline),
-            title: const Text('当前版本'),
-            subtitle: appVersion.when(
-              data: (version) => Text('v$version'),
-              loading: () => const Text('读取中…'),
-              error: (_, __) => const Text('未知'),
-            ),
-          ),
-          ListTile(
-            leading: _checkingUpdate
-                ? const SizedBox(
-                    width: 24,
-                    height: 24,
-                    child: Padding(
-                      padding: EdgeInsets.all(2),
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                  )
-                : const Icon(Icons.system_update),
-            title: const Text('检查更新'),
-            subtitle: _updateResult == null || _updateResult!.isError
-                ? null
-                : _updateResult!.hasUpdate
-                    ? Text(
-                        '新版本可用: v${_updateResult!.latestVersion}',
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.primary,
+          _SectionTitle(l10n.tr('about'), icon: Icons.info_outline_rounded),
+          GlassGroupCard(
+            margin: const EdgeInsets.symmetric(horizontal: 12),
+            children: [
+              ListTile(
+                leading: const Icon(Icons.info_outline_rounded),
+                title: const Text('当前版本'),
+                subtitle: appVersion.when(
+                  data: (version) => Text('v$version'),
+                  loading: () => const Text('读取中…'),
+                  error: (_, __) => const Text('未知'),
+                ),
+              ),
+              ListTile(
+                leading: _checkingUpdate
+                    ? const SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: Padding(
+                          padding: EdgeInsets.all(2),
+                          child: CircularProgressIndicator(strokeWidth: 2),
                         ),
                       )
-                    : Text('已是最新版本 (v${_updateResult!.currentVersion})'),
-            trailing: _checkingUpdate ? null : const Icon(Icons.chevron_right),
-            onTap: _checkingUpdate ? null : _checkForUpdates,
+                    : const Icon(Icons.system_update_outlined),
+                title: const Text('检查更新'),
+                subtitle: _updateResult == null || _updateResult!.isError
+                    ? null
+                    : _updateResult!.hasUpdate
+                        ? Text(
+                            '新版本可用: v${_updateResult!.latestVersion}',
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                          )
+                        : Text('已是最新版本 (v${_updateResult!.currentVersion})'),
+                trailing:
+                    _checkingUpdate ? null : const Icon(Icons.chevron_right_rounded),
+                onTap: _checkingUpdate ? null : _checkForUpdates,
+              ),
+              ListTile(
+                leading: const Icon(Icons.info_rounded),
+                title: Text(l10n.tr('aboutClient')),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => context.push('/about'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.code_rounded),
+                title: const Text('GitHub'),
+                subtitle: const Text('nuclearmilk/VNora'),
+                trailing: const Icon(Icons.open_in_new_rounded, size: 18),
+                onTap: () => launchUrl(Uri.parse(AppLinks.github),
+                    mode: LaunchMode.externalApplication),
+              ),
+              ListTile(
+                leading: const Icon(Icons.book_outlined),
+                title: Text(l10n.tr('apiDocs')),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => context.push(
+                    '/webview?url=${Uri.encodeComponent(AppLinks.apiDocs)}&title=${Uri.encodeComponent(l10n.tr("apiDocs"))}'),
+              ),
+            ],
           ),
-          ListTile(
-            leading: const Icon(Icons.info),
-            title: Text(l10n.tr('aboutClient')),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => context.push('/about'),
-          ),
-          ListTile(
-            leading: const Icon(Icons.code),
-            title: const Text('GitHub'),
-            subtitle: const Text('nuclearmilk/VNclient-mod'),
-            onTap: () => launchUrl(Uri.parse(AppLinks.github),
-                mode: LaunchMode.externalApplication),
-          ),
-          ListTile(
-            leading: const Icon(Icons.book),
-            title: Text(l10n.tr('apiDocs')),
-            onTap: () => context.push(
-                '/webview?url=${Uri.encodeComponent(AppLinks.apiDocs)}&title=${Uri.encodeComponent(l10n.tr("apiDocs"))}'),
-          ),
-          const SizedBox(height: 24),
         ],
+      ),
       ),
     );
   }
@@ -416,18 +679,26 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   Future<void> _pickColor(BuildContext context, Color current) async {
     final l10n = ref.read(l10nProvider);
     final presets = <Color>[
-      const Color(0xFFf59e0b), // VNDB orange
-      const Color(0xFF6366f1), // Indigo
-      const Color(0xFFec4899), // Pink
-      const Color(0xFF10b981), // Emerald
-      const Color(0xFF3b82f6), // Blue
-      const Color(0xFFef4444), // Red
-      const Color(0xFF8b5cf6), // Violet
-      const Color(0xFF14b8a6), // Teal
-      const Color(0xFFf97316), // Orange
-      const Color(0xFF84cc16), // Lime
-      const Color(0xFF06b6d4), // Cyan
-      const Color(0xFFeab308), // Yellow
+      const Color(0xFFFF85B3), // Sakura Pink
+      const Color(0xFFFF5C9E), // Sweet Pink
+      const Color(0xFFFF2E7E), // Berry Rose Pink
+      const Color(0xFFF472B6), // Pastel Pink
+      const Color(0xFFEC4899), // Vivid Pink
+      const Color(0xFFFB7185), // Coral Pink
+      const Color(0xFFEF4444), // Crimson Red
+      const Color(0xFFF97316), // Tangerine Orange
+      const Color(0xFFF59E0B), // VNDB Amber
+      const Color(0xFFEAB308), // Sunny Yellow
+      const Color(0xFF84CC16), // Lime Green
+      const Color(0xFF10B981), // Emerald Mint
+      const Color(0xFF2DD4BF), // Aqua Mint
+      const Color(0xFF14B8A6), // Teal
+      const Color(0xFF06B6D4), // Cyan
+      const Color(0xFF38BDF8), // Sky Blue
+      const Color(0xFF3B82F6), // Cobalt Blue
+      const Color(0xFF6366F1), // Indigo
+      const Color(0xFF8B5CF6), // Violet
+      const Color(0xFFA855F7), // Lavender Purple
     ];
 
     await showDialog<void>(
@@ -631,6 +902,123 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }
 
   String _brightnessLabel(Brightness b) => b == Brightness.dark ? '黑暗' : '明亮';
+
+  static const _sortFieldValues = <String>{
+    'vote',
+    'finished',
+    'rating',
+    'started',
+    'added',
+    'lastmod',
+    'released',
+    'votecount',
+    'title',
+  };
+
+  String _sortFieldLabel(String field) => switch (field) {
+        'vote' => '我的投票分数',
+        'finished' => '游玩结束时间',
+        'rating' => 'VNDB 平均分',
+        'started' => '开始游玩时间',
+        'added' => '添加时间',
+        'lastmod' => '修改时间',
+        'released' => '发行日期',
+        'votecount' => '投票人数',
+        'title' => '作品标题',
+        _ => field,
+      };
+
+  bool _isDateSort(String field) =>
+      field == 'finished' ||
+      field == 'started' ||
+      field == 'added' ||
+      field == 'lastmod' ||
+      field == 'released';
+
+  String _directionLabel(String field, bool reverse) {
+    if (_isDateSort(field)) {
+      return reverse ? '从高到低（最新优先）' : '从低到高（最早优先）';
+    }
+    return reverse ? '从高到低' : '从低到高';
+  }
+
+  String _sortFieldDescription(String field, bool reverse) =>
+      '${_sortFieldLabel(field)} · ${_directionLabel(field, reverse)}';
+
+  String _directionSwitchTitle(String field) =>
+      '${_sortFieldLabel(field)}：${_isDateSort(field) ? '最新优先' : '从高到低'}';
+
+  String _directionSwitchSubtitle(String field, bool reverse) =>
+      '当前为 ${_directionLabel(field, reverse)}（可按排序方式分别记忆）';
+
+  Future<void> _pickListSortDirections(BuildContext context) async {
+    const configurableFields = <String>[
+      'vote',
+      'finished',
+      'rating',
+      'started',
+      'added',
+      'lastmod',
+      'released',
+    ];
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => Consumer(
+        builder: (ctx, dialogRef, _) {
+          final settings = dialogRef.watch(themeNotifierProvider);
+          final notifier = dialogRef.read(themeNotifierProvider.notifier);
+          return AlertDialog(
+            title: const Text('分别设置列表排序方向'),
+            content: SizedBox(
+              width: 340,
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final field in configurableFields)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(_sortFieldLabel(field)),
+                      subtitle: Text(
+                        _directionLabel(
+                          field,
+                          settings.isListSortReverse(field),
+                        ),
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                      trailing: DropdownButton<bool>(
+                        value: settings.isListSortReverse(field),
+                        underline: const SizedBox(),
+                        items: [
+                          DropdownMenuItem(
+                            value: true,
+                            child: Text(_isDateSort(field) ? '从新到旧' : '从高到低'),
+                          ),
+                          DropdownMenuItem(
+                            value: false,
+                            child: Text(_isDateSort(field) ? '从旧到新' : '从低到高'),
+                          ),
+                        ],
+                        onChanged: (val) {
+                          if (val != null) {
+                            notifier.setListSortDirection(field, val);
+                          }
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('完成'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
 }
 
 class _ColorIndicator extends StatelessWidget {
@@ -658,20 +1046,307 @@ class _ColorIndicator extends StatelessWidget {
 }
 
 class _SectionTitle extends StatelessWidget {
-  const _SectionTitle(this.text);
+  const _SectionTitle(this.text, {this.icon});
   final String text;
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-      child: Text(
-        text,
-        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-              color: Theme.of(context).colorScheme.primary,
-              fontWeight: FontWeight.bold,
-            ),
+    return SectionHeader(
+      title: text,
+      icon: icon,
+      padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
+    );
+  }
+}
+
+class _OrderItemData {
+  const _OrderItemData({
+    required this.key,
+    required this.label,
+    required this.icon,
+  });
+  final String key;
+  final String label;
+  final IconData icon;
+}
+
+class _CustomOrderScaffold extends StatelessWidget {
+  const _CustomOrderScaffold({
+    required this.title,
+    required this.description,
+    required this.items,
+    required this.onMove,
+    required this.onReorderItem,
+    required this.onReset,
+  });
+
+  final String title;
+  final String description;
+  final List<_OrderItemData> items;
+  final void Function(int from, int to) onMove;
+  final void Function(int oldIndex, int newIndex) onReorderItem;
+  final VoidCallback onReset;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(title),
+        actions: [
+          TextButton.icon(
+            icon: const Icon(Icons.restart_alt_rounded, size: 18),
+            label: const Text('恢复默认'),
+            onPressed: onReset,
+          ),
+          const SizedBox(width: 6),
+        ],
       ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+            child: Text(
+              description,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+          Expanded(
+            child: ReorderableListView.builder(
+              padding: EdgeInsets.fromLTRB(
+                12,
+                4,
+                12,
+                MediaQuery.paddingOf(context).bottom + 24,
+              ),
+              buildDefaultDragHandles: false,
+              itemCount: items.length,
+              onReorderItem: onReorderItem,
+              itemBuilder: (context, index) {
+                final item = items[index];
+                return Padding(
+                  key: ValueKey(item.key),
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: GlassCard(
+                    borderRadius: 18,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: scheme.primary.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child:
+                              Icon(item.icon, size: 18, color: scheme.primary),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                item.label,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 14,
+                                ),
+                              ),
+                              Text(
+                                '第 ${index + 1} 位',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(fontSize: 11),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.arrow_upward_rounded, size: 18),
+                          tooltip: '上移',
+                          onPressed:
+                              index > 0 ? () => onMove(index, index - 1) : null,
+                        ),
+                        IconButton(
+                          icon:
+                              const Icon(Icons.arrow_downward_rounded, size: 18),
+                          tooltip: '下移',
+                          onPressed: index < items.length - 1
+                              ? () => onMove(index, index + 1)
+                              : null,
+                        ),
+                        ReorderableDragStartListener(
+                          index: index,
+                          child: const Padding(
+                            padding: EdgeInsets.all(8),
+                            child: Icon(Icons.drag_handle_rounded),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Page allowing the user to customize the display order of Home modules
+/// via drag-and-drop or up/down buttons.
+class _HomeLayoutOrderPage extends ConsumerStatefulWidget {
+  const _HomeLayoutOrderPage();
+
+  @override
+  ConsumerState<_HomeLayoutOrderPage> createState() =>
+      _HomeLayoutOrderPageState();
+}
+
+class _HomeLayoutOrderPageState extends ConsumerState<_HomeLayoutOrderPage> {
+  late List<HomeModule> _order;
+
+  @override
+  void initState() {
+    super.initState();
+    _order = List<HomeModule>.from(
+      ref.read(themeNotifierProvider).homeModuleOrder,
+    );
+  }
+
+  void _save() {
+    ref.read(themeNotifierProvider.notifier).setHomeModuleOrder(_order);
+  }
+
+  void _move(int from, int to) {
+    if (to < 0 || to >= _order.length || from == to) return;
+    setState(() {
+      final item = _order.removeAt(from);
+      _order.insert(to, item);
+    });
+    _save();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _CustomOrderScaffold(
+      title: '首页模块排序',
+      description: '长按右侧把手拖动，或点击上下箭头调整首页各模块的排列顺序（实时保存）。',
+      items: [
+        for (final m in _order)
+          _OrderItemData(key: m.id, label: m.label, icon: m.icon),
+      ],
+      onMove: _move,
+      onReorderItem: (oldIndex, newIndex) {
+        setState(() {
+          final item = _order.removeAt(oldIndex);
+          _order.insert(newIndex, item);
+        });
+        _save();
+      },
+      onReset: () {
+        setState(() {
+          _order = List<HomeModule>.from(HomeModule.values);
+        });
+        ref.read(themeNotifierProvider.notifier).resetHomeModuleOrder();
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('已恢复默认首页模块顺序')),
+        );
+      },
+    );
+  }
+}
+
+/// Page allowing the user to customize the display order of tabs on UserListPage.
+class _ListTabOrderPage extends ConsumerStatefulWidget {
+  const _ListTabOrderPage();
+
+  @override
+  ConsumerState<_ListTabOrderPage> createState() => _ListTabOrderPageState();
+}
+
+class _ListTabOrderPageState extends ConsumerState<_ListTabOrderPage> {
+  late List<String> _orderKeys;
+
+  @override
+  void initState() {
+    super.initState();
+    _orderKeys = List<String>.from(
+      ref.read(themeNotifierProvider).listTabOrder,
+    );
+  }
+
+  void _save(List<String> next) {
+    ref.read(themeNotifierProvider.notifier).setListTabOrder(next);
+  }
+
+  List<_OrderItemData> _buildItems() {
+    final labelsAsync = ref.watch(userLabelsProvider);
+    final apiLabels = labelsAsync.valueOrNull ?? const <UlistLabelDef>[];
+    final byKey = <String, _OrderItemData>{
+      for (final d in ListTabDef.defaults)
+        d.key: _OrderItemData(key: d.key, label: d.label, icon: d.icon),
+    };
+    for (final l in apiLabels) {
+      if (l.id == 0) continue;
+      final key = l.id.toString();
+      if (byKey.containsKey(key)) continue;
+      byKey[key] = _OrderItemData(
+        key: key,
+        label: '${l.label}（自定义）',
+        icon: Icons.label_outline_rounded,
+      );
+    }
+
+    final result = <_OrderItemData>[];
+    for (final key in _orderKeys) {
+      final item = byKey.remove(key);
+      if (item != null) result.add(item);
+    }
+    result.addAll(byKey.values);
+    return result;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final items = _buildItems();
+    final visibleKeys = items.map((e) => e.key).toList();
+
+    return _CustomOrderScaffold(
+      title: '列表标签排序',
+      description: '长按右侧把手拖动，或点击上下箭头调整「全部 / 在玩 / 已完成」等标签的显示顺序（实时保存）。',
+      items: items,
+      onMove: (from, to) {
+        if (to < 0 || to >= visibleKeys.length || from == to) return;
+        final next = List<String>.from(visibleKeys);
+        final moved = next.removeAt(from);
+        next.insert(to, moved);
+        setState(() => _orderKeys = next);
+        _save(next);
+      },
+      onReorderItem: (oldIndex, newIndex) {
+        final next = List<String>.from(visibleKeys);
+        final moved = next.removeAt(oldIndex);
+        next.insert(newIndex, moved);
+        setState(() => _orderKeys = next);
+        _save(next);
+      },
+      onReset: () {
+        setState(() {
+          _orderKeys = List<String>.from(ListTabDef.defaultKeys);
+        });
+        ref.read(themeNotifierProvider.notifier).resetListTabOrder();
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('已恢复默认列表标签顺序')),
+        );
+      },
     );
   }
 }

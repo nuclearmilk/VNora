@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/i18n/vndb_zh.dart';
 import '../../core/models/tag.dart';
 import '../../core/providers/endpoints_provider.dart';
+import '../../widgets/glass_surface.dart';
 import 'tag_detail_page.dart';
 
 /// A searchable, paginated list of all tags with category filtering and
@@ -136,10 +137,11 @@ class _TagListPageState extends ConsumerState<TagListPage> {
                   child: Row(
                     children: [
                       for (final cat in _categories) ...[
-                        ChoiceChip(
-                          label: Text(cat.label),
+                        GlassChip(
+                          label: cat.label,
                           selected: _category == cat.value,
-                          onSelected: (_) {
+                          showCheckmark: true,
+                          onTap: () {
                             setState(() => _category = cat.value);
                             _fetch(reset: true);
                           },
@@ -155,10 +157,11 @@ class _TagListPageState extends ConsumerState<TagListPage> {
                   children: [
                     const Text('排序: ', style: TextStyle(fontSize: 12)),
                     for (final s in _sorts) ...[
-                      ChoiceChip(
-                        label: Text(s.label),
+                      GlassChip(
+                        label: s.label,
                         selected: _sort == s.value,
-                        onSelected: (_) {
+                        showCheckmark: true,
+                        onTap: () {
                           setState(() => _sort = s.value);
                           _fetch(reset: true);
                         },

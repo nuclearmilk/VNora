@@ -7,6 +7,7 @@ import '../../core/models/tag.dart';
 import '../../core/models/vn.dart';
 import '../../core/providers/endpoints_provider.dart';
 import '../../widgets/async_value_widget.dart';
+import '../../widgets/glass_surface.dart';
 import '../../widgets/section_header.dart';
 import '../../widgets/vn_card.dart';
 
@@ -115,12 +116,10 @@ class _TagBodyState extends ConsumerState<_TagBody> {
             spacing: 8,
             runSpacing: 4,
             children: [
-              Chip(
-                  label: Text(
-                      VndbZh.tagCategory(widget.tag.category))),
-              Chip(label: Text('${widget.tag.vnCount} VN')),
+              GlassChip(label: VndbZh.tagCategory(widget.tag.category)),
+              GlassChip(label: '${widget.tag.vnCount} VN'),
               if (!widget.tag.applicable)
-                const Chip(label: Text('Not applicable')),
+                const GlassChip(label: 'Not applicable'),
             ],
           ),
           const SizedBox(height: 12),

@@ -419,6 +419,11 @@ class VndbWebLengthService {
       if (response.statusCode == 429) {
         throw VndbLengthVoteException('登录请求过于频繁，请稍后再试');
       }
+      if (response.statusCode == 503) {
+        throw VndbLengthVoteException(
+          'VNDB 网页端拦截了直连账号密码请求 (HTTP 503：站点反爬虫保护)。请点击下方「使用内嵌浏览器登录」。',
+        );
+      }
       if (response.statusCode != 200) {
         throw VndbLengthVoteException('登录失败 (HTTP ${response.statusCode})');
       }
@@ -449,6 +454,11 @@ class VndbWebLengthService {
         ]);
       }
     } on DioException catch (e) {
+      if (e.response?.statusCode == 503) {
+        throw VndbLengthVoteException(
+          'VNDB 网页端拦截了直连账号密码请求 (HTTP 503：站点反爬虫保护)。请点击下方「使用内嵌浏览器登录」。',
+        );
+      }
       throw VndbLengthVoteException('网络错误: ${e.message ?? e.type.name}');
     }
   }
@@ -518,16 +528,29 @@ class VndbWebLengthService {
     }
   }
 
+  Future<String> _buildCookieHeader(String authCookie) async {
+    try {
+      final raw = await _storage.read(key: _cookieKey);
+      if (raw != null && raw.contains('vndb_auth=')) {
+        return raw.contains('vndb_samesite=') ? raw : '$raw; vndb_samesite=1';
+      }
+    } catch (_) {
+      // Fallback to minimal auth cookie header.
+    }
+    return 'vndb_auth=$authCookie; vndb_samesite=1';
+  }
+
   Future<Response<String>> _requestLengthVotePage(
     String vnId,
     String authCookie,
-  ) {
+  ) async {
+    final cookieHeader = await _buildCookieHeader(authCookie);
     return _dio.get<String>(
       '/$vnId/lengthvote',
       options: Options(
         responseType: ResponseType.plain,
         headers: {
-          'Cookie': 'vndb_auth=$authCookie; vndb_samesite=1',
+          'Cookie': cookieHeader,
           'Accept': 'text/html',
           'Referer': '${AppConstants.siteBaseUrl}/$vnId',
           'Sec-Fetch-Site': 'same-origin',
@@ -548,6 +571,7 @@ class VndbWebLengthService {
     }
 
     try {
+      final cookieHeader = await _buildCookieHeader(authCookie);
       final response = await _dio.post<dynamic>(
         '/js/VNLengthVote.json',
         data: {
@@ -558,7 +582,7 @@ class VndbWebLengthService {
           headers: {
             'Content-Type': 'application/json',
             'Accept': 'application/json',
-            'Cookie': 'vndb_auth=$authCookie; vndb_samesite=1',
+            'Cookie': cookieHeader,
             'Origin': AppConstants.siteBaseUrl,
             'Referer': '${AppConstants.siteBaseUrl}/$vnId/lengthvote',
             'Sec-Fetch-Site': 'same-origin',
@@ -581,6 +605,11 @@ class VndbWebLengthService {
         throw VndbLengthVoteException(data['_err'].toString());
       }
     } on DioException catch (e) {
+      if (e.response?.statusCode == 503) {
+        throw VndbLengthVoteException(
+          'VNDB 网页端拦截了直连请求 (HTTP 503)，请尝试使用内嵌浏览器登录刷新会话。',
+        );
+      }
       throw VndbLengthVoteException('网络错误: ${e.message ?? e.type.name}');
     }
   }

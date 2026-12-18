@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/services/follow_service.dart';
+import '../../core/theme/app_theme.dart';
+import '../../widgets/glass_surface.dart';
 
 /// Lists all producers the user follows. Tapping an entry opens the producer
 /// detail page; entries can be unfollowed by swiping or via the trailing icon.
@@ -37,16 +39,18 @@ class FollowListPage extends ConsumerWidget {
       ),
       body: followed.isEmpty
           ? _buildEmpty(context)
-          : ListView.separated(
+          : ListView.builder(
+              padding: const EdgeInsets.symmetric(vertical: 8),
               itemCount: followed.length,
-              separatorBuilder: (_, __) => const Divider(height: 1),
               itemBuilder: (context, i) {
                 final p = followed[i];
+                final glass = AppGlassTheme.of(context);
+                final scheme = Theme.of(context).colorScheme;
                 return Dismissible(
                   key: ValueKey(p.id),
                   direction: DismissDirection.endToStart,
                   background: Container(
-                    color: Theme.of(context).colorScheme.error,
+                    color: scheme.error,
                     alignment: Alignment.centerRight,
                     padding: const EdgeInsets.only(right: 16),
                     child: const Icon(Icons.person_remove, color: Colors.white),
@@ -60,40 +64,45 @@ class FollowListPage extends ConsumerWidget {
                       ),
                     );
                   },
-                  child: ListTile(
-                    leading: CircleAvatar(
-                      backgroundColor:
-                          Theme.of(context).colorScheme.primaryContainer,
-                      child: const Icon(Icons.domain),
-                    ),
-                    title: Text(
-                      p.name,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    subtitle: Text(
-                      p.lastSeenAt == 0
-                          ? '尚未检查新作'
-                          : '上次检查: ${formatLastSeenAt(p.lastSeenAt)}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.person_remove, size: 20),
-                      tooltip: '取消关注',
-                      onPressed: () {
-                        ref
-                            .read(followServiceProvider.notifier)
-                            .unfollow(p.id);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text('已取消关注 ${p.name}'),
-                            duration: const Duration(seconds: 2),
-                          ),
-                        );
-                      },
-                    ),
+                  child: GlassCard(
+                    margin:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                    borderRadius: 20,
                     onTap: () => context.push('/producer/${p.id}'),
+                    child: ListTile(
+                      leading: CircleAvatar(
+                        backgroundColor: glass.pillBg,
+                        child: Icon(Icons.domain_rounded, color: scheme.primary),
+                      ),
+                      title: Text(
+                        p.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: Text(
+                        p.lastSeenAt == 0
+                            ? '尚未检查新作'
+                            : '上次检查: ${formatLastSeenAt(p.lastSeenAt)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: IconButton(
+                        icon: const Icon(Icons.person_remove_outlined, size: 20),
+                        tooltip: '取消关注',
+                        onPressed: () {
+                          ref
+                              .read(followServiceProvider.notifier)
+                              .unfollow(p.id);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('已取消关注 ${p.name}'),
+                              duration: const Duration(seconds: 2),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
                   ),
                 );
               },

@@ -2,17 +2,20 @@ import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/constants/app_constants.dart';
 import '../../core/l10n/app_localizations.dart';
 import '../../core/models/list_entry.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/providers/detail_providers.dart';
 import '../../core/providers/endpoints_provider.dart';
 import '../../core/providers/theme_provider.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/theme/title_resolver.dart';
+import '../../widgets/avatar_picker_sheet.dart';
+import '../../widgets/glass_surface.dart';
 import '../../widgets/section_header.dart';
 import '../../widgets/vndb_icons.dart';
 import '../vn_detail/list_edit_dialog.dart';
@@ -20,7 +23,7 @@ import '../vn_detail/list_edit_dialog.dart';
 /// A tabbed view of the user's VN list. The top bar shows all available
 /// labels (Playing, Finished, Stalled, Dropped, Wishlist, Voted, Blacklist,
 /// plus any custom labels) fetched from the API.
-class UserListPage extends ConsumerWidget {
+class UserListPage extends ConsumerStatefulWidget {
   const UserListPage({super.key, this.initialTab});
 
   /// `'votes'`, `'wishlist'`, `'playing'`, `'finished'`, `'stalled'`,
@@ -28,26 +31,77 @@ class UserListPage extends ConsumerWidget {
   final String? initialTab;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<UserListPage> createState() => _UserListPageState();
+}
+
+class _UserListPageState extends ConsumerState<UserListPage> {
+  bool _headerCollapsed = false;
+
+  @override
+  Widget build(BuildContext context) {
     final auth = ref.watch(authNotifierProvider);
     final l10n = ref.watch(l10nProvider);
+    final theme = ref.watch(themeNotifierProvider);
     if (!auth.isAuthenticated) {
+      final scheme = Theme.of(context).colorScheme;
+      final bottomInset = MediaQuery.paddingOf(context).bottom;
       return Scaffold(
         appBar: AppBar(title: Text(l10n.tr('myList'))),
-        body: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.lock_outline, size: 48),
-              const SizedBox(height: 12),
-              Text(l10n.tr('pleaseLogin')),
-              const SizedBox(height: 12),
-              FilledButton(
-                onPressed: () => context.push('/login'),
-                child: Text(l10n.tr('signIn')),
+        body: ListView(
+          padding: EdgeInsets.fromLTRB(12, 16, 12, bottomInset + 104),
+          children: [
+            GlassCard(
+              padding: const EdgeInsets.all(22),
+              child: Column(
+                children: [
+                  ScallopedBadge(
+                    size: 62,
+                    child: Icon(
+                      Icons.bookmarks_rounded,
+                      size: 28,
+                      color: scheme.onPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    '个人列表与本地收藏',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '无需登录也可使用浏览历史与制作商关注；登录 VNDB API Token 后可同步在玩、已完成与愿望单列表。',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                    onPressed: () => context.push('/login'),
+                    icon: const Icon(Icons.login_rounded, size: 18),
+                    label: Text(l10n.tr('signIn')),
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+            const SectionHeader(title: '本地功能', icon: Icons.folder_open_rounded),
+            GlassGroupCard(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.history_rounded),
+                  title: const Text('浏览历史'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => context.push('/history'),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.favorite_outline_rounded),
+                  title: const Text('关注列表'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => context.push('/followed-producers'),
+                ),
+              ],
+            ),
+          ],
         ),
       );
     }
@@ -56,30 +110,6 @@ class UserListPage extends ConsumerWidget {
     final apiLabels = labelsAsync.valueOrNull ?? const <UlistLabelDef>[];
     final totalCount = ref.watch(userListTotalCountProvider).valueOrNull;
 
-    // Build the tab list immediately using predefined tabs (+ any cached or
-    // freshly fetched labels) so TabBarView starts loading without waiting for
-    // /ulist_labels to return first.
-    final tabs = <_ListTab>[const _ListTab(label: '全部', labelId: null)];
-
-    const predefined = <int>[
-      AppConstants.labelPlaying,
-      AppConstants.labelFinished,
-      AppConstants.labelStalled,
-      AppConstants.labelDropped,
-      AppConstants.labelWishlist,
-      AppConstants.labelVoted,
-      6, // Blacklist
-    ];
-    const predefinedNames = <int, String>{
-      AppConstants.labelPlaying: '在玩',
-      AppConstants.labelFinished: '已完成',
-      AppConstants.labelStalled: '搁置',
-      AppConstants.labelDropped: '弃坑',
-      AppConstants.labelWishlist: '愿望单',
-      AppConstants.labelVoted: '已投票',
-      6: '黑名单',
-    };
-
     final countById = <int, int>{
       for (final l in apiLabels) l.id: l.count,
     };
@@ -87,66 +117,125 @@ class UserListPage extends ConsumerWidget {
     String tabLabel(String label, int? count) =>
         count == null ? label : '$label ($count)';
 
-    for (final id in predefined) {
-      tabs.add(_ListTab(
-        label: tabLabel(predefinedNames[id] ?? 'Label $id', countById[id]),
+    final tabsByKey = <String, _ListTab>{
+      'all': _ListTab(
+        key: 'all',
+        label: tabLabel('全部', totalCount),
+        labelId: null,
+      ),
+    };
+
+    for (final def in ListTabDef.defaults) {
+      if (def.key == 'all') continue;
+      final id = def.labelId;
+      tabsByKey[def.key] = _ListTab(
+        key: def.key,
+        label: tabLabel(def.label, id == null ? null : countById[id]),
         labelId: id,
-      ));
+      );
     }
 
     // Custom labels (id >= 10, excluding predefined ones).
     for (final l in apiLabels) {
-      if (predefined.contains(l.id)) continue;
-      if (l.id == 0) continue; // skip "no label"
-      tabs.add(_ListTab(
+      if (l.id == 0) continue;
+      final key = l.id.toString();
+      if (tabsByKey.containsKey(key)) continue;
+      tabsByKey[key] = _ListTab(
+        key: key,
         label: tabLabel(l.label, l.count),
         labelId: l.id,
-      ));
+      );
     }
 
-    // Resolve initial index.
-    final initialIndex = switch (initialTab) {
-      'playing' => 1,
-      'finished' => 2,
-      'stalled' => 3,
-      'dropped' => 4,
-      'wishlist' => 5,
-      'votes' => 6,
-      'blacklist' => 7,
-      _ => 0,
+    final tabs = <_ListTab>[];
+    for (final key in theme.listTabOrder) {
+      final found = tabsByKey.remove(key);
+      if (found != null) tabs.add(found);
+    }
+    tabs.addAll(tabsByKey.values);
+
+    // Resolve initial index by key so reordering never breaks /list?tab=... links.
+    final targetKey = switch (widget.initialTab) {
+      'playing' => '1',
+      'finished' => '2',
+      'stalled' => '3',
+      'dropped' => '4',
+      'wishlist' => '5',
+      'votes' => '7',
+      'blacklist' => '6',
+      _ => 'all',
     };
-    final clampedIndex = initialIndex.clamp(0, tabs.length - 1).toInt();
+    final foundIndex = tabs.indexWhere((t) => t.key == targetKey);
+    final initialIndex = foundIndex >= 0 ? foundIndex : 0;
+
+    final tabOrderKey = tabs.map((t) => t.key).join(',');
 
     return Scaffold(
       appBar: AppBar(title: Text(l10n.tr('myList'))),
       body: DefaultTabController(
-        key: ValueKey('ulist_tabs_${tabs.length}'),
+        key: ValueKey('ulist_tabs_$tabOrderKey'),
         length: tabs.length,
-        initialIndex: clampedIndex,
-        child: Column(
-          children: [
-            TabBar(
-              isScrollable: true,
-              tabAlignment: TabAlignment.start,
-              tabs: [
-                for (var i = 0; i < tabs.length; i++)
-                  Tab(
-                    text: i == 0
-                        ? (totalCount == null
-                            ? tabs[i].label
-                            : '${tabs[i].label} ($totalCount)')
-                        : tabs[i].label,
+        initialIndex: initialIndex,
+        child: Builder(
+          builder: (context) {
+            final controller = DefaultTabController.of(context);
+            return Column(
+              children: [
+                CollapsibleHeader(
+                  collapsed: theme.autoCollapseTopBar && _headerCollapsed,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 4, bottom: 4),
+                    child: SlidingPillTabStrip(
+                      items: [
+                        for (final t in tabs)
+                          SlidingPillTabItem(label: t.label),
+                      ],
+                      selectedIndex: controller.index,
+                      positionAnimation: controller.animation,
+                      onSelected: (i) {
+                        if (_headerCollapsed) {
+                          setState(() => _headerCollapsed = false);
+                        }
+                        controller.animateTo(i);
+                      },
+                    ),
                   ),
+                ),
+                Expanded(
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: (n) {
+                      final next = resolveHeaderCollapsedOnScroll(
+                        n,
+                        currentCollapsed: _headerCollapsed,
+                        autoCollapse: theme.autoCollapseTopBar,
+                      );
+                      if (next != null && next != _headerCollapsed) {
+                        setState(() => _headerCollapsed = next);
+                      }
+                      return false;
+                    },
+                    child: TabBarView(
+                      physics:
+                          theme.horizontalSwipeMode ==
+                                  HorizontalSwipeMode.mainPages
+                              ? const NeverScrollableScrollPhysics()
+                              : null,
+                      children: tabs
+                          .map(
+                            (t) => _ListTabView(
+                              key: ValueKey('list_view_${t.key}'),
+                              labelId: t.labelId,
+                              headerCollapsed:
+                                  theme.autoCollapseTopBar && _headerCollapsed,
+                            ),
+                          )
+                          .toList(),
+                    ),
+                  ),
+                ),
               ],
-            ),
-            Expanded(
-              child: TabBarView(
-                children: tabs
-                    .map((t) => _ListTabView(labelId: t.labelId))
-                    .toList(),
-              ),
-            ),
-          ],
+            );
+          },
         ),
       ),
     );
@@ -154,16 +243,26 @@ class UserListPage extends ConsumerWidget {
 }
 
 class _ListTab {
-  const _ListTab({required this.label, required this.labelId});
+  const _ListTab({
+    required this.key,
+    required this.label,
+    required this.labelId,
+  });
+  final String key;
   final String label;
   final int? labelId;
 }
 
 /// A single tab's paginated list, filtered by [labelId].
 class _ListTabView extends ConsumerStatefulWidget {
-  const _ListTabView({this.labelId});
+  const _ListTabView({
+    super.key,
+    this.labelId,
+    this.headerCollapsed = false,
+  });
 
   final int? labelId;
+  final bool headerCollapsed;
 
   @override
   ConsumerState<_ListTabView> createState() => _ListTabViewState();
@@ -254,6 +353,9 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
   @override
   void initState() {
     super.initState();
+    final theme = ref.read(themeNotifierProvider);
+    _sort = theme.listSortField;
+    _reverse = theme.isListSortReverse(_sort);
     _scrollController.addListener(_onScroll);
     _fetch(reset: true);
   }
@@ -272,7 +374,7 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
 
   void _onScroll() {
     if (_scrollController.position.pixels >=
-            _scrollController.position.maxScrollExtent - 300 &&
+            _scrollController.position.maxScrollExtent - 650 &&
         !_loading &&
         _hasMore) {
       _loadMore();
@@ -391,47 +493,111 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    ref.listen<ThemeSettings>(themeNotifierProvider, (prev, next) {
+      final nextField = next.listSortField;
+      final nextReverse = next.isListSortReverse(nextField);
+      final prevField = prev?.listSortField;
+      final prevReverse = prev?.isListSortReverse(prev.listSortField);
+      if (nextField != prevField || nextReverse != prevReverse) {
+        if (_sort != nextField || _reverse != nextReverse) {
+          setState(() {
+            _sort = nextField;
+            _reverse = nextReverse;
+          });
+          _fetch(reset: true);
+        }
+      }
+    });
+
+    final scheme = Theme.of(context).colorScheme;
+    final glass = AppGlassTheme.of(context);
+    final auroraFlow =
+        ref.watch(themeNotifierProvider.select((s) => s.auroraFlow));
+
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _searchController,
-                  decoration: InputDecoration(
-                    prefixIcon: const Icon(Icons.search, size: 20),
-                    suffixIcon: _searchController.text.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.clear, size: 20),
-                            onPressed: () {
-                              _searchController.clear();
-                              _searchTerm = '';
-                              _fetch(reset: true);
-                            },
-                          )
-                        : null,
-                    hintText: '搜索列表中的作品',
-                    isDense: true,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
+        CollapsibleHeader(
+          collapsed: widget.headerCollapsed && !_showAdvanced,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+            child: GeminiGlowPill(
+              animate: auroraFlow,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+              child: Row(
+                children: [
+                  InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: () =>
+                        setState(() => _showAdvanced = !_showAdvanced),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: _showAdvanced ? scheme.primary : glass.pillBg,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            _showAdvanced
+                                ? Icons.expand_less_rounded
+                                : Icons.tune_rounded,
+                            size: 15,
+                            color: _showAdvanced
+                                ? scheme.onPrimary
+                                : scheme.primary,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '筛选',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: _showAdvanced
+                                  ? scheme.onPrimary
+                                  : scheme.primary,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                    contentPadding:
-                        const EdgeInsets.symmetric(horizontal: 12),
                   ),
-                  onChanged: _onSearchChanged,
-                ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextField(
+                      controller: _searchController,
+                      style: const TextStyle(fontSize: 14),
+                      decoration: const InputDecoration(
+                        hintText: '搜索列表中的作品…',
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        filled: false,
+                        isDense: true,
+                        contentPadding: EdgeInsets.symmetric(vertical: 9),
+                      ),
+                      onChanged: _onSearchChanged,
+                    ),
+                  ),
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: _searchController,
+                    builder: (context, value, _) {
+                      if (value.text.isEmpty) return const SizedBox.shrink();
+                      return IconButton(
+                        icon: const Icon(Icons.close_rounded, size: 18),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () {
+                          _searchController.clear();
+                          _searchTerm = '';
+                          _fetch(reset: true);
+                        },
+                      );
+                    },
+                  ),
+                ],
               ),
-              IconButton(
-                icon: Icon(_showAdvanced
-                    ? Icons.expand_less
-                    : Icons.filter_list),
-                tooltip: '高级筛选',
-                onPressed: () =>
-                    setState(() => _showAdvanced = !_showAdvanced),
-              ),
-            ],
+            ),
           ),
         ),
         if (_showAdvanced) Flexible(child: _buildAdvancedFilters()),
@@ -445,12 +611,13 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
     );
   }
 
-  /// 高级筛选面板 (与搜索界面保持一致的结构)。
+  /// 高级筛选面板 (单层磨砂玻璃卡片)。
   Widget _buildAdvancedFilters() {
-    return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 12),
+    return GlassCard(
+      margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      borderRadius: 24,
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -626,8 +793,11 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
                 : '列表为空')),
       ]);
     }
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
     return ListView.builder(
       controller: _scrollController,
+      scrollCacheExtent: const ScrollCacheExtent.pixels(600),
+      padding: EdgeInsets.only(top: 4, bottom: bottomInset + 104),
       itemCount: _items.length + (_hasMore ? 1 : 0),
       itemBuilder: (context, i) {
         if (i >= _items.length) {
@@ -675,89 +845,157 @@ class _ListEntryTile extends ConsumerWidget {
     final plats = vn?.platforms as List<String>? ?? const <String>[];
     final labels = (entry.labels as List?) ?? const [];
 
-    return Card(
-      child: ListTile(
-        contentPadding: const EdgeInsets.all(8),
-          leading: vn?.image?.thumbnail != null
+    final glass = AppGlassTheme.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final fallbackBg =
+        scheme.surfaceContainerHighest.withValues(alpha: 0.5);
+
+    return GlassCard(
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      padding: const EdgeInsets.all(12),
+      borderRadius: 22,
+      enableBlur: false,
+      onTap: () => context.push('/vn/${entry.id}'),
+      onLongPress: () => showDialog<void>(
+        context: context,
+        builder: (_) => ListEditDialog(vnId: entry.id),
+      ).then((_) => onRefresh()),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          vn?.image?.thumbnail != null
               ? ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
+                  borderRadius: BorderRadius.circular(14),
                   child: CachedNetworkImage(
                     imageUrl: vn!.image!.thumbnail!,
-                    width: 48,
-                    height: 70,
+                    width: 56,
+                    height: 80,
+                    memCacheWidth: 168,
+                    filterQuality: FilterQuality.medium,
+                    fadeInDuration: const Duration(milliseconds: 120),
                     fit: BoxFit.cover,
                     placeholder: (_, __) => Container(
-                      width: 48,
-                      height: 70,
-                      color: Theme.of(context).colorScheme.surface,
+                      width: 56,
+                      height: 80,
+                      color: fallbackBg,
                     ),
                     errorWidget: (_, __, ___) => Container(
-                      width: 48,
-                      height: 70,
-                      color: Theme.of(context).colorScheme.surface,
-                      child: const Icon(Icons.broken_image, size: 20),
+                      width: 56,
+                      height: 80,
+                      color: fallbackBg,
+                      child: const Icon(Icons.broken_image_outlined, size: 20),
                     ),
                   ),
                 )
-              : Container(
-                  width: 48,
-                  height: 70,
-                  color: Theme.of(context).colorScheme.surface,
-                  child: const Icon(Icons.book),
+              : ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: Container(
+                    width: 56,
+                    height: 80,
+                    color: fallbackBg,
+                    child: const Icon(Icons.book_outlined),
+                  ),
                 ),
-          title: Text(
-            title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontWeight: FontWeight.w600),
-          ),
-          subtitle: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SizedBox(height: 4),
-              // Top row: list status icons + language flags + platform icons.
-              if (labels.isNotEmpty ||
-                  langs.isNotEmpty ||
-                  plats.isNotEmpty)
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    for (final l in labels)
-                      if (l.id is int && l.id >= 1 && l.id <= 6)
-                        VndbIcons.listImage(l.id as int, size: 16),
-                    if (langs.isNotEmpty) VndbIcons.langRow(langs),
-                    if (plats.isNotEmpty) VndbIcons.platRow(plats),
+                    Expanded(
+                      child: Text(
+                        title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                          height: 1.25,
+                        ),
+                      ),
+                    ),
+                    if (entry.vote != null) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: glass.pillBg,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '★ ${(entry.vote / 10).toStringAsFixed(1)}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: scheme.primary,
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
-              if (entry.vote != null)
-                Text('投票: ${(entry.vote / 10).toStringAsFixed(1)}'),
-              if (labels.isNotEmpty)
-                Wrap(
-                  spacing: 4,
-                  children: labels
-                      .map<Widget>((l) => Chip(
-                            materialTapTargetSize:
-                                MaterialTapTargetSize.shrinkWrap,
-                            padding: EdgeInsets.zero,
-                            label: Text(l.label,
-                                style: const TextStyle(fontSize: 10)),
-                          ))
-                      .toList(),
-                ),
-              if (entry.notes != null && entry.notes.isNotEmpty)
-                Text(entry.notes,
-                    maxLines: 1, overflow: TextOverflow.ellipsis),
-            ],
+                if (labels.isNotEmpty ||
+                    langs.isNotEmpty ||
+                    plats.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      for (final l in labels)
+                        if (l.id is int && l.id >= 1 && l.id <= 6)
+                          VndbIcons.listImage(l.id as int, size: 16),
+                      if (langs.isNotEmpty) VndbIcons.langRow(langs),
+                      if (plats.isNotEmpty) VndbIcons.platRow(plats),
+                    ],
+                  ),
+                ],
+                if (labels.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: labels
+                        .map<Widget>(
+                          (l) => Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: glass.pillBg,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              '${l.label}',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w600,
+                                color: scheme.primary,
+                              ),
+                            ),
+                          ),
+                        )
+                        .toList(),
+                  ),
+                ],
+                if (entry.notes != null && entry.notes.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    entry.notes,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ],
+            ),
           ),
-          onTap: () => context.push('/vn/${entry.id}'),
-          onLongPress: () => showDialog<void>(
-            context: context,
-            builder: (_) => ListEditDialog(vnId: entry.id),
-          ).then((_) => onRefresh()),
-        ),
-      );
+        ],
+      ),
+    );
   }
 }
 
@@ -771,124 +1009,224 @@ class ProfilePage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final auth = ref.watch(authNotifierProvider);
+    final theme = ref.watch(themeNotifierProvider);
     final uid = userId ?? auth.user?.id;
-
-    if (uid == null) {
-      return Scaffold(
-        appBar: AppBar(title: const Text('我的')),
-        body: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.person_outline, size: 64),
-              const SizedBox(height: 12),
-              const Text('未登录'),
-              const SizedBox(height: 12),
-              FilledButton.icon(
-                icon: const Icon(Icons.login),
-                label: const Text('登录'),
-                onPressed: () => context.push('/login'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
+    final isOwnProfile = userId == null;
     final user = auth.user;
+    final scheme = Theme.of(context).colorScheme;
+    final glass = AppGlassTheme.of(context);
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+
+    final displayName = isOwnProfile
+        ? (auth.isAuthenticated ? (user?.username ?? uid ?? '用户') : '本地访客')
+        : (uid ?? '用户');
+    final subLabel = isOwnProfile
+        ? (auth.isAuthenticated ? (uid ?? '') : '未登录 · 点击右上角或下方登录同步列表')
+        : (uid ?? '');
+    final initial = displayName.isNotEmpty
+        ? displayName.substring(0, 1).toUpperCase()
+        : 'V';
+
     return Scaffold(
       appBar: AppBar(
         title: Text(userId != null ? '用户' : '我的'),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.settings),
-            onPressed: () => context.push('/settings'),
+          Padding(
+            padding: const EdgeInsets.only(right: 14),
+            child: GlassIconButton(
+              icon: Icon(Icons.settings_outlined,
+                  size: 20, color: scheme.onSurface),
+              onTap: () => context.push('/settings'),
+              tooltip: '设置',
+            ),
           ),
         ],
       ),
       body: ListView(
+        padding: EdgeInsets.only(top: 8, bottom: bottomInset + 104),
         children: [
-          const SizedBox(height: 16),
-          CircleAvatar(
-            radius: 40,
-            child: Text(
-              (user?.username ?? uid).substring(0, 1).toUpperCase(),
-              style: const TextStyle(fontSize: 32),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Center(
-            child: Text(
-              user?.username ?? uid,
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-          ),
-          Center(
-            child: Text(uid,
-                style: Theme.of(context).textTheme.bodySmall),
-          ),
-          if (user != null) ...[
-            const SizedBox(height: 8),
-            Center(
-              child: Wrap(
-                spacing: 8,
-                children: [
-                  if (user.canReadList)
-                    const Chip(label: Text('listread')),
-                  if (user.canWriteList)
-                    const Chip(label: Text('listwrite')),
+          GlassCard(
+            margin: const EdgeInsets.symmetric(horizontal: 12),
+            padding: const EdgeInsets.all(18),
+            child: Row(
+              children: [
+                if (!isOwnProfile || theme.showAvatar) ...[
+                  ProfileAvatar(
+                    initial: initial,
+                    customAvatarPath:
+                        isOwnProfile ? theme.customAvatarPath : null,
+                    size: 68,
+                    showEditBadge: isOwnProfile,
+                    onTap: isOwnProfile
+                        ? () => showAvatarOptionsSheet(context, ref)
+                        : null,
+                  ),
+                  const SizedBox(width: 16),
                 ],
-              ),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              displayName,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleLarge
+                                  ?.copyWith(fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                          if (isOwnProfile && !theme.showAvatar)
+                            InkWell(
+                              borderRadius: BorderRadius.circular(999),
+                              onTap: () => showAvatarOptionsSheet(context, ref),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: glass.pillBg,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  '头像设置',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: scheme.primary,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(subLabel,
+                          style: Theme.of(context).textTheme.bodySmall),
+                      if (isOwnProfile && !auth.isAuthenticated) ...[
+                        const SizedBox(height: 10),
+                        FilledButton.tonalIcon(
+                          onPressed: () => context.push('/login'),
+                          icon: const Icon(Icons.login_rounded, size: 16),
+                          label: const Text('登录 VNDB 账号'),
+                        ),
+                      ] else if (user != null &&
+                          (user.canReadList || user.canWriteList)) ...[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 6,
+                          children: [
+                            if (user.canReadList)
+                              _permPill('listread', glass.pillBg, scheme.primary),
+                            if (user.canWriteList)
+                              _permPill(
+                                  'listwrite', glass.pillBg, scheme.primary),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
             ),
-          ],
-          SectionHeader(title: '我的列表', icon: Icons.bookmark),
-          if (userId == null) ...[
-            ListTile(
-              leading: const Icon(Icons.bookmark),
-              title: const Text('我的 VN 列表'),
-              onTap: () => context.push('/list'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.star),
-              title: const Text('我的投票'),
-              onTap: () => context.push('/list?tab=votes'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.card_giftcard),
-              title: const Text('我的愿望单'),
-              onTap: () => context.push('/list?tab=wishlist'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.history),
-              title: const Text('浏览历史'),
-              onTap: () => context.push('/history'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.favorite),
-              title: const Text('关注列表'),
-              onTap: () => context.push('/followed-producers'),
-            ),
-          ] else
-            ListTile(
-              leading: const Icon(Icons.public),
-              title: const Text('在网页查看'),
-              onTap: () => context.push(
-                  '/webview?url=${Uri.encodeComponent("https://vndb.org/$uid")}&title=${Uri.encodeComponent("用户资料")}'),
-            ),
-          SectionHeader(title: '账户', icon: Icons.manage_accounts),
-          ListTile(
-            leading: const Icon(Icons.person),
-            title: const Text('我的资料 (网页)'),
-            onTap: () =>
-                context.push('/webview?url=${Uri.encodeComponent("https://vndb.org/$uid")}&title=${Uri.encodeComponent("用户资料")}'),
           ),
-          if (userId == null)
-            ListTile(
-              leading: const Icon(Icons.logout),
-              title: const Text('退出登录'),
-              onTap: () => _logout(context, ref),
-            ),
+          const SectionHeader(title: '我的列表', icon: Icons.bookmark_rounded),
+          GlassGroupCard(
+            margin: const EdgeInsets.symmetric(horizontal: 12),
+            children: isOwnProfile
+                ? [
+                    if (auth.isAuthenticated) ...[
+                      ListTile(
+                        leading: const Icon(Icons.bookmark_outline_rounded),
+                        title: const Text('我的 VN 列表'),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () => context.push('/list'),
+                      ),
+                      ListTile(
+                        leading: const Icon(Icons.star_outline_rounded),
+                        title: const Text('我的投票'),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () => context.push('/list?tab=votes'),
+                      ),
+                      ListTile(
+                        leading: const Icon(Icons.card_giftcard_outlined),
+                        title: const Text('我的愿望单'),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () => context.push('/list?tab=wishlist'),
+                      ),
+                    ],
+                    ListTile(
+                      leading: const Icon(Icons.history_rounded),
+                      title: const Text('浏览历史'),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => context.push('/history'),
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.favorite_outline_rounded),
+                      title: const Text('关注列表'),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => context.push('/followed-producers'),
+                    ),
+                  ]
+                : [
+                    ListTile(
+                      leading: const Icon(Icons.public_rounded),
+                      title: const Text('在网页查看'),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => context.push(
+                          '/webview?url=${Uri.encodeComponent("https://vndb.org/$uid")}&title=${Uri.encodeComponent("用户资料")}'),
+                    ),
+                  ],
+          ),
+          const SectionHeader(title: '账户与外观', icon: Icons.manage_accounts_rounded),
+          GlassGroupCard(
+            margin: const EdgeInsets.symmetric(horizontal: 12),
+            children: [
+              ListTile(
+                leading: const Icon(Icons.settings_outlined),
+                title: const Text('外观与通用设置'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => context.push('/settings'),
+              ),
+              if (uid != null)
+                ListTile(
+                  leading: const Icon(Icons.person_outline_rounded),
+                  title: const Text('我的资料 (网页)'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => context.push(
+                      '/webview?url=${Uri.encodeComponent("https://vndb.org/$uid")}&title=${Uri.encodeComponent("用户资料")}'),
+                ),
+              if (isOwnProfile && auth.isAuthenticated)
+                ListTile(
+                  leading: Icon(Icons.logout_rounded, color: scheme.error),
+                  title: Text('退出登录', style: TextStyle(color: scheme.error)),
+                  onTap: () => _logout(context, ref),
+                )
+              else if (isOwnProfile)
+                ListTile(
+                  leading: Icon(Icons.login_rounded, color: scheme.primary),
+                  title: const Text('使用 API Token 登录'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => context.push('/login'),
+                ),
+            ],
+          ),
         ],
+      ),
+    );
+  }
+
+  Widget _permPill(String text, Color bg, Color fg) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: fg),
       ),
     );
   }

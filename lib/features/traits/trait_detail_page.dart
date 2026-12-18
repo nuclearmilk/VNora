@@ -7,6 +7,7 @@ import '../../core/models/character.dart';
 import '../../core/models/trait.dart';
 import '../../core/providers/endpoints_provider.dart';
 import '../../widgets/async_value_widget.dart';
+import '../../widgets/glass_surface.dart';
 import '../../widgets/section_header.dart';
 
 final _traitProvider =
@@ -63,9 +64,9 @@ class _TraitBody extends ConsumerWidget {
             runSpacing: 4,
             children: [
               if (trait.groupName != null)
-                Chip(label: Text(VndbZh.traitGroup(trait.groupName))),
-              Chip(label: Text('${trait.charCount} 角色')),
-              if (trait.sexual) const Chip(label: Text('性相关')),
+                GlassChip(label: VndbZh.traitGroup(trait.groupName)),
+              GlassChip(label: '${trait.charCount} 角色'),
+              if (trait.sexual) const GlassChip(label: '性相关'),
             ],
           ),
           const SizedBox(height: 12),

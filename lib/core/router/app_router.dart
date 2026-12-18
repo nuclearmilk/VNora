@@ -38,8 +38,9 @@ final _shellNavigatorSearch = GlobalKey<NavigatorState>();
 final _shellNavigatorList = GlobalKey<NavigatorState>();
 final _shellNavigatorProfile = GlobalKey<NavigatorState>();
 
-/// Routes that require an authenticated user.
-const _protectedPrefixes = <String>['/list', '/profile'];
+/// Routes that previously required authentication; left empty so list,
+/// profile, and settings remain accessible without login interception.
+const _protectedPrefixes = <String>[];
 
 /// Notifies [GoRouter] to re-evaluate `redirect` when auth changes without
 /// recreating the router instance.
@@ -88,9 +89,14 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/login',
         builder: (context, state) => LoginPage(),
       ),
-      StatefulShellRoute.indexedStack(
+      StatefulShellRoute(
         builder: (context, state, navigationShell) =>
             HomeShell(navigationShell: navigationShell),
+        navigatorContainerBuilder: (context, navigationShell, children) =>
+            HomeBranchPageContainer(
+          navigationShell: navigationShell,
+          children: children,
+        ),
         branches: [
           StatefulShellBranch(
             navigatorKey: _shellNavigatorHome,

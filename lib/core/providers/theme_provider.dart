@@ -1,7 +1,9 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../theme/app_backgrounds.dart';
@@ -21,19 +23,92 @@ enum TitleDisplayMode {
 
 enum StartupPage { home, search, list, profile }
 
-/// Persisted theme settings: seed color, brightness mode, background theme,
-/// whether to blur sexual/violent images, the custom background path, and the
-/// preferred title display mode.
+/// Controls which pager handles left/right horizontal swipes.
+enum HorizontalSwipeMode {
+  /// Swipes slide between inner page tabs (e.g. "全部 / 在玩" in List).
+  innerTabs,
+
+  /// Swipes slide directly between the 4 main bottom navigation pages.
+  mainPages,
+}
+
+/// Predefined list tab descriptors shared between Settings and UserListPage.
+class ListTabDef {
+  const ListTabDef(this.key, this.label, this.labelId, this.icon);
+  final String key;
+  final String label;
+  final int? labelId;
+  final IconData icon;
+
+  static const List<ListTabDef> defaults = [
+    ListTabDef('all', '全部', null, Icons.apps_rounded),
+    ListTabDef('1', '在玩', 1, Icons.play_circle_outline_rounded),
+    ListTabDef('2', '已完成', 2, Icons.check_circle_outline_rounded),
+    ListTabDef('3', '搁置', 3, Icons.pause_circle_outline_rounded),
+    ListTabDef('4', '弃坑', 4, Icons.cancel_outlined),
+    ListTabDef('5', '愿望单', 5, Icons.favorite_outline_rounded),
+    ListTabDef('7', '已投票', 7, Icons.star_outline_rounded),
+    ListTabDef('6', '黑名单', 6, Icons.block_rounded),
+  ];
+
+  static final List<String> defaultKeys =
+      defaults.map((d) => d.key).toList(growable: false);
+
+  static ListTabDef? byKey(String key) {
+    for (final d in defaults) {
+      if (d.key == key) return d;
+    }
+    return null;
+  }
+}
+
+/// Reorderable sections on [HomePage].
+enum HomeModule {
+  menuGrid('menuGrid', '探索数据库（九宫格）', Icons.explore_outlined),
+  recentChanges('recentChanges', '最近更改', Icons.history_rounded),
+  recommendations('recommendations', '猜你喜欢', Icons.auto_awesome_rounded),
+  todayBirthdays('todayBirthdays', '今日生日', Icons.cake_rounded),
+  justReleased('justReleased', '刚刚发售', Icons.new_releases_rounded),
+  stats('stats', '数据库统计', Icons.bar_chart_rounded),
+  upcoming('upcoming', '即将发售', Icons.upcoming_rounded),
+  userMenu('userMenu', '我的菜单', Icons.account_circle_outlined),
+  editorTools('editorTools', '编辑工具', Icons.edit_outlined),
+  siteLinks('siteLinks', '站点与社区', Icons.public_rounded);
+
+  const HomeModule(this.id, this.label, this.icon);
+  final String id;
+  final String label;
+  final IconData icon;
+
+  static HomeModule? fromId(String id) {
+    for (final m in values) {
+      if (m.id == id) return m;
+    }
+    return null;
+  }
+}
+
+/// Persisted theme & appearance settings.
 class ThemeSettings {
   const ThemeSettings({
-    this.seedColor = const Color(0xFF325064),
-    this.mode = ThemeMode.dark,
-    this.backgroundId = 'angel',
+    this.seedColor = const Color(0xFF3B82F6),
+    this.mode = ThemeMode.light,
+    this.backgroundId = 'none',
     this.blurNsfw = true,
     this.customBackgroundPath,
     this.titleDisplay = TitleDisplayMode.romanized,
     this.startupPage = StartupPage.home,
     this.useCustomSeedColor = false,
+    this.auroraFlow = true,
+    this.glassOpacity = 0.54,
+    this.customAvatarPath,
+    this.showAvatar = true,
+    this.homeModuleOrder = HomeModule.values,
+    this.horizontalSwipeMode = HorizontalSwipeMode.innerTabs,
+    this.autoCollapseTopBar = false,
+    this.listTabOrder = const ['all', '1', '2', '3', '4', '5', '7', '6'],
+    this.listSortField = 'vote',
+    this.listSortReverseMap = const {},
   });
 
   final Color seedColor;
@@ -54,18 +129,51 @@ class ThemeSettings {
   final StartupPage startupPage;
 
   /// When true, the user-picked [seedColor] overrides the background's own
-  /// seed color. Set to true by [ThemeNotifier.setSeedColor] so theming keeps
-  /// working after a custom background image is selected; reset when a
-  /// built-in background is chosen.
+  /// seed color.
   final bool useCustomSeedColor;
+
+  /// Whether the animated diffused ambient glow & flowing aurora backdrop is
+  /// rendered behind translucent frosted glass surfaces.
+  final bool auroraFlow;
+
+  /// Opacity (0.0 - 0.90) of frosted glass section cards.
+  final double glassOpacity;
+
+  /// Absolute path to a user-picked local avatar image on disk.
+  final String? customAvatarPath;
+
+  /// Whether the avatar is displayed on the profile page.
+  final bool showAvatar;
+
+  /// Custom display order for modules on the home page.
+  final List<HomeModule> homeModuleOrder;
+
+  /// Whether horizontal swipes switch inner page tabs or top-level bottom nav pages.
+  final HorizontalSwipeMode horizontalSwipeMode;
+
+  /// Whether scrolling down auto-collapses the search bar and top pill strip.
+  final bool autoCollapseTopBar;
+
+  /// Custom display order keys for tabs on the user list page.
+  final List<String> listTabOrder;
+
+  /// Default sort field used by the user list page ('vote', 'finished', 'rating', etc.).
+  final String listSortField;
+
+  /// Per-sort-field descending flag (`true` = high-to-low / newest-first).
+  final Map<String, bool> listSortReverseMap;
+
+  /// Effective descending direction for [field] (defaults to `true`).
+  bool isListSortReverse(String field) => listSortReverseMap[field] ?? true;
+
+  /// Effective descending direction for the currently active [listSortField].
+  bool get listSortReverse => isListSortReverse(listSortField);
 
   /// Resolved background descriptor.
   AppBackground get background =>
       AppBackgrounds.byId(backgroundId, customPath: customBackgroundPath);
 
-  /// The effective seed color: when the user has explicitly picked a color
-  /// (see [useCustomSeedColor]) it always wins; otherwise a background theme
-  /// follows the background's seed color so the theme matches the wallpaper.
+  /// The effective seed color.
   Color get effectiveSeedColor {
     if (useCustomSeedColor) return seedColor;
     return backgroundId == 'none' ? seedColor : background.seedColor;
@@ -80,6 +188,17 @@ class ThemeSettings {
     TitleDisplayMode? titleDisplay,
     StartupPage? startupPage,
     bool? useCustomSeedColor,
+    bool? auroraFlow,
+    double? glassOpacity,
+    String? customAvatarPath,
+    bool clearCustomAvatarPath = false,
+    bool? showAvatar,
+    List<HomeModule>? homeModuleOrder,
+    HorizontalSwipeMode? horizontalSwipeMode,
+    bool? autoCollapseTopBar,
+    List<String>? listTabOrder,
+    String? listSortField,
+    Map<String, bool>? listSortReverseMap,
   }) {
     return ThemeSettings(
       seedColor: seedColor ?? this.seedColor,
@@ -91,11 +210,23 @@ class ThemeSettings {
       titleDisplay: titleDisplay ?? this.titleDisplay,
       startupPage: startupPage ?? this.startupPage,
       useCustomSeedColor: useCustomSeedColor ?? this.useCustomSeedColor,
+      auroraFlow: auroraFlow ?? this.auroraFlow,
+      glassOpacity: glassOpacity ?? this.glassOpacity,
+      customAvatarPath: clearCustomAvatarPath
+          ? null
+          : (customAvatarPath ?? this.customAvatarPath),
+      showAvatar: showAvatar ?? this.showAvatar,
+      homeModuleOrder: homeModuleOrder ?? this.homeModuleOrder,
+      horizontalSwipeMode: horizontalSwipeMode ?? this.horizontalSwipeMode,
+      autoCollapseTopBar: autoCollapseTopBar ?? this.autoCollapseTopBar,
+      listTabOrder: listTabOrder ?? this.listTabOrder,
+      listSortField: listSortField ?? this.listSortField,
+      listSortReverseMap: listSortReverseMap ?? this.listSortReverseMap,
     );
   }
 }
 
-/// State notifier that persists theme settings via [SharedPreferences].
+/// State notifier that persists theme & layout settings via [SharedPreferences].
 class ThemeNotifier extends StateNotifier<ThemeSettings> {
   ThemeNotifier(this._prefs) : super(_readInitial(_prefs));
 
@@ -109,6 +240,16 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
   static const _keyTitleDisplay = 'theme_title_display';
   static const _keyStartupPage = 'startup_page';
   static const _keyUseCustomSeed = 'theme_use_custom_seed';
+  static const _keyAuroraFlow = 'theme_aurora_flow';
+  static const _keyGlassOpacity = 'theme_glass_opacity';
+  static const _keyCustomAvatar = 'theme_custom_avatar_path';
+  static const _keyShowAvatar = 'theme_show_avatar';
+  static const _keyHomeModuleOrder = 'home_module_order';
+  static const _keyHorizontalSwipeMode = 'horizontal_swipe_mode';
+  static const _keyAutoCollapseTopBar = 'auto_collapse_top_bar';
+  static const _keyListTabOrder = 'list_tab_order';
+  static const _keyListSortField = 'list_sort_field';
+  static const _keyListSortReverseMap = 'list_sort_reverse_map';
 
   static ThemeSettings _readInitial(SharedPreferences prefs) {
     final seed = prefs.getInt(_keySeed);
@@ -119,16 +260,27 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     final titleStr = prefs.getString(_keyTitleDisplay);
     final startupStr = prefs.getString(_keyStartupPage);
     final useCustomSeed = prefs.getBool(_keyUseCustomSeed);
+    final auroraFlow = prefs.getBool(_keyAuroraFlow);
+    final glassOpacity = prefs.getDouble(_keyGlassOpacity);
+    final customAvatar = prefs.getString(_keyCustomAvatar);
+    final showAvatar = prefs.getBool(_keyShowAvatar);
+    final rawOrder = prefs.getStringList(_keyHomeModuleOrder);
+    final swipeModeStr = prefs.getString(_keyHorizontalSwipeMode);
+    final autoCollapse = prefs.getBool(_keyAutoCollapseTopBar);
+    final rawListTabOrder = prefs.getStringList(_keyListTabOrder);
+    final listSortField = prefs.getString(_keyListSortField);
+    final listSortMapStr = prefs.getString(_keyListSortReverseMap);
+
     return ThemeSettings(
       seedColor: seed == null
-          ? const Color(0xFF325064)
+          ? const Color(0xFF3B82F6)
           : Color(seed).withValues(alpha: 1.0),
       mode: switch (modeStr) {
-        'light' => ThemeMode.light,
+        'dark' => ThemeMode.dark,
         'system' => ThemeMode.system,
-        _ => ThemeMode.dark,
+        _ => ThemeMode.light,
       },
-      backgroundId: bgId ?? 'angel',
+      backgroundId: (bgId == null || bgId == 'angel') ? 'none' : bgId,
       blurNsfw: blur ?? true,
       customBackgroundPath: customBg,
       titleDisplay: switch (titleStr) {
@@ -143,12 +295,69 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
         _ => StartupPage.home,
       },
       useCustomSeedColor: useCustomSeed ?? false,
+      auroraFlow: auroraFlow ?? true,
+      glassOpacity: (glassOpacity ?? 0.54).clamp(0.0, 0.90),
+      customAvatarPath: customAvatar,
+      showAvatar: showAvatar ?? true,
+      homeModuleOrder: _parseModuleOrder(rawOrder),
+      horizontalSwipeMode: swipeModeStr == 'mainPages'
+          ? HorizontalSwipeMode.mainPages
+          : HorizontalSwipeMode.innerTabs,
+      autoCollapseTopBar: autoCollapse ?? false,
+      listTabOrder: _parseListTabOrder(rawListTabOrder),
+      listSortField: (listSortField == null || listSortField.isEmpty)
+          ? 'vote'
+          : listSortField,
+      listSortReverseMap: _parseSortReverseMap(listSortMapStr),
     );
   }
 
-  /// Picks a custom seed color. This overrides the background theme's own
-  /// seed color so the choice keeps taking effect even when a (custom)
-  /// background image is active.
+  static List<String> _parseListTabOrder(List<String>? raw) {
+    final defaults = ListTabDef.defaultKeys;
+    if (raw == null || raw.isEmpty) return defaults;
+    final parsed = <String>[];
+    for (final key in raw) {
+      if (key.isNotEmpty && !parsed.contains(key)) {
+        parsed.add(key);
+      }
+    }
+    for (final key in defaults) {
+      if (!parsed.contains(key)) parsed.add(key);
+    }
+    return parsed;
+  }
+
+  static Map<String, bool> _parseSortReverseMap(String? raw) {
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const {};
+      return {
+        for (final entry in decoded.entries)
+          if (entry.key is String && entry.value is bool)
+            entry.key as String: entry.value as bool,
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  static List<HomeModule> _parseModuleOrder(List<String>? raw) {
+    if (raw == null || raw.isEmpty) return HomeModule.values;
+    final parsed = <HomeModule>[];
+    for (final id in raw) {
+      final m = HomeModule.fromId(id);
+      if (m != null && !parsed.contains(m)) {
+        parsed.add(m);
+      }
+    }
+    for (final m in HomeModule.values) {
+      if (!parsed.contains(m)) parsed.add(m);
+    }
+    return parsed;
+  }
+
+  /// Picks a custom seed color.
   Future<void> setSeedColor(Color color) async {
     state = state.copyWith(seedColor: color, useCustomSeedColor: true);
     await _prefs.setInt(_keySeed, color.toARGB32());
@@ -185,9 +394,7 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     await _prefs.setBool(_keyUseCustomSeed, false);
   }
 
-  /// Sets a user-picked image file as the background. The file is copied into
-  /// the app's documents directory so it persists, and the persisted id is set
-  /// to `custom`.
+  /// Copies a user-picked background image into documents storage and enables it.
   Future<void> setCustomBackground(File sourceFile) async {
     final dir = await AppBackgrounds.customBackgroundsDir();
     final destPath = '$dir/custom_bg${_ext(sourceFile.path)}';
@@ -198,6 +405,43 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     );
     await _prefs.setString(_keyBg, 'custom');
     await _prefs.setString(_keyCustomBg, destPath);
+  }
+
+  /// Copies a user-picked avatar image into documents storage and displays it.
+  Future<void> setCustomAvatar(File sourceFile) async {
+    final dir = await getApplicationDocumentsDirectory();
+    final avatarDir = Directory('${dir.path}/avatars');
+    if (!avatarDir.existsSync()) avatarDir.createSync(recursive: true);
+    final destPath =
+        '${avatarDir.path}/custom_avatar_${DateTime.now().millisecondsSinceEpoch}${_ext(sourceFile.path)}';
+    await sourceFile.copy(destPath);
+    state = state.copyWith(customAvatarPath: destPath, showAvatar: true);
+    await _prefs.setString(_keyCustomAvatar, destPath);
+    await _prefs.setBool(_keyShowAvatar, true);
+  }
+
+  Future<void> clearCustomAvatar() async {
+    state = state.copyWith(clearCustomAvatarPath: true);
+    await _prefs.remove(_keyCustomAvatar);
+  }
+
+  Future<void> setShowAvatar(bool value) async {
+    state = state.copyWith(showAvatar: value);
+    await _prefs.setBool(_keyShowAvatar, value);
+  }
+
+  Future<void> setHomeModuleOrder(List<HomeModule> order) async {
+    final normalized = _parseModuleOrder(order.map((e) => e.id).toList());
+    state = state.copyWith(homeModuleOrder: normalized);
+    await _prefs.setStringList(
+      _keyHomeModuleOrder,
+      normalized.map((e) => e.id).toList(),
+    );
+  }
+
+  Future<void> resetHomeModuleOrder() async {
+    state = state.copyWith(homeModuleOrder: HomeModule.values);
+    await _prefs.remove(_keyHomeModuleOrder);
   }
 
   Future<void> setBlurNsfw(bool value) async {
@@ -220,6 +464,60 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
   Future<void> setStartupPage(StartupPage page) async {
     state = state.copyWith(startupPage: page);
     await _prefs.setString(_keyStartupPage, page.name);
+  }
+
+  Future<void> setAuroraFlow(bool value) async {
+    state = state.copyWith(auroraFlow: value);
+    await _prefs.setBool(_keyAuroraFlow, value);
+  }
+
+  Future<void> setGlassOpacity(double value) async {
+    final clamped = value.clamp(0.0, 0.90);
+    state = state.copyWith(glassOpacity: clamped);
+    await _prefs.setDouble(_keyGlassOpacity, clamped);
+  }
+
+  Future<void> setHorizontalSwipeMode(HorizontalSwipeMode mode) async {
+    state = state.copyWith(horizontalSwipeMode: mode);
+    await _prefs.setString(_keyHorizontalSwipeMode, mode.name);
+  }
+
+  Future<void> setAutoCollapseTopBar(bool value) async {
+    state = state.copyWith(autoCollapseTopBar: value);
+    await _prefs.setBool(_keyAutoCollapseTopBar, value);
+  }
+
+  Future<void> setListTabOrder(List<String> order) async {
+    final normalized = _parseListTabOrder(order);
+    state = state.copyWith(listTabOrder: normalized);
+    await _prefs.setStringList(_keyListTabOrder, normalized);
+  }
+
+  Future<void> resetListTabOrder() async {
+    state = state.copyWith(listTabOrder: ListTabDef.defaultKeys);
+    await _prefs.remove(_keyListTabOrder);
+  }
+
+  Future<void> setListSort(String field, {bool? reverse}) async {
+    final nextMap = Map<String, bool>.from(state.listSortReverseMap);
+    if (reverse != null) {
+      nextMap[field] = reverse;
+    }
+    state = state.copyWith(
+      listSortField: field,
+      listSortReverseMap: nextMap,
+    );
+    await _prefs.setString(_keyListSortField, field);
+    if (reverse != null) {
+      await _prefs.setString(_keyListSortReverseMap, jsonEncode(nextMap));
+    }
+  }
+
+  Future<void> setListSortDirection(String field, bool reverse) async {
+    final nextMap = Map<String, bool>.from(state.listSortReverseMap)
+      ..[field] = reverse;
+    state = state.copyWith(listSortReverseMap: nextMap);
+    await _prefs.setString(_keyListSortReverseMap, jsonEncode(nextMap));
   }
 
   String _ext(String path) {

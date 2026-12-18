@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -17,8 +15,10 @@ import '../../core/providers/locale_provider.dart';
 import '../../core/providers/theme_provider.dart';
 import '../../core/router/app_router.dart';
 import '../../core/services/browsing_history_service.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/theme/title_resolver.dart';
 import '../../widgets/async_value_widget.dart';
+import '../../widgets/glass_surface.dart';
 import '../../widgets/nsf_image.dart';
 import '../../widgets/section_header.dart';
 import '../../widgets/vndb_icons.dart';
@@ -61,7 +61,8 @@ class _AddToListFab extends ConsumerWidget {
     final auth = ref.watch(authNotifierProvider);
     if (!auth.canWriteList) return const SizedBox.shrink();
     return FloatingActionButton.extended(
-      icon: const Icon(Icons.bookmark_add),
+      shape: const StadiumBorder(),
+      icon: const Icon(Icons.bookmark_add_rounded),
       label: const Text('加入列表'),
       onPressed: () => showDialog<void>(
         context: context,
@@ -112,28 +113,38 @@ class _VnDetailViewState extends ConsumerState<_VnDetailView>
     final displayTitle = TitleResolver.resolve(vn, titleMode);
     final secondaryTitle = TitleResolver.secondary(vn, titleMode);
 
+    final scheme = Theme.of(context).colorScheme;
+    final glass = AppGlassTheme.of(context);
+
     return NestedScrollView(
       headerSliverBuilder: (context, innerBoxIsScrolled) => [
-        // --- 1. Glassmorphism top nav bar ---
+        // --- 1. Frosted top nav bar ---
         SliverAppBar(
           pinned: true,
           expandedHeight: 0,
           backgroundColor: Colors.transparent,
           surfaceTintColor: Colors.transparent,
-          leading: _GlassButton(
-            icon: Icons.arrow_back,
-            onTap: () => Navigator.of(context).maybePop(),
+          leadingWidth: 56,
+          leading: Center(
+            child: GlassIconButton(
+              icon: Icon(Icons.arrow_back_rounded,
+                  size: 20, color: scheme.onSurface),
+              onTap: () => Navigator.of(context).maybePop(),
+            ),
           ),
           actions: [
-            _GlassButton(
-              icon: Icons.share,
+            GlassIconButton(
+              icon: Icon(Icons.share_rounded,
+                  size: 19, color: scheme.onSurface),
               onTap: () => _shareVn(context, vn),
             ),
-            _GlassButton(
-              icon: Icons.search,
+            const SizedBox(width: 8),
+            GlassIconButton(
+              icon: Icon(Icons.search_rounded,
+                  size: 20, color: scheme.onSurface),
               onTap: () => context.push('/search'),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 14),
           ],
         ),
 
@@ -144,29 +155,31 @@ class _VnDetailViewState extends ConsumerState<_VnDetailView>
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Cover with rounded corners + shadow
+                // Cover with rounded corners + soft shadow
                 Container(
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(16),
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.4),
-                        blurRadius: 10,
-                        offset: const Offset(0, 4),
+                        color: scheme.primary.withValues(
+                          alpha: glass.isLight ? 0.18 : 0.30,
+                        ),
+                        blurRadius: 18,
+                        offset: const Offset(0, 6),
                       ),
                     ],
                   ),
                   child: ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(16),
                     child: SizedBox(
-                      width: 120,
-                      height: 170,
+                      width: 118,
+                      height: 168,
                       child: nsfImageFromRef(
                         vn.image,
                         fit: BoxFit.cover,
                         placeholder: Container(
-                          color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                          child: const Icon(Icons.book, size: 40),
+                          color: scheme.surfaceContainerHighest,
+                          child: const Icon(Icons.book_outlined, size: 40),
                         ),
                       ),
                     ),
@@ -187,14 +200,14 @@ class _VnDetailViewState extends ConsumerState<_VnDetailView>
                         },
                         child: Text(
                           displayTitle,
-                          style: const TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white,
-                            shadows: [
-                              Shadow(color: Colors.black54, blurRadius: 4),
-                            ],
-                          ),
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleLarge
+                              ?.copyWith(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w800,
+                                height: 1.25,
+                              ),
                           maxLines: 3,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -204,47 +217,64 @@ class _VnDetailViewState extends ConsumerState<_VnDetailView>
                         const SizedBox(height: 4),
                         GestureDetector(
                           onLongPress: () {
-                            Clipboard.setData(ClipboardData(text: secondaryTitle));
+                            Clipboard.setData(
+                                ClipboardData(text: secondaryTitle));
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(content: Text('已复制副标题')),
                             );
                           },
                           child: Text(
                             secondaryTitle,
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: Colors.white.withValues(alpha: 0.8),
-                              shadows: const [
-                                Shadow(color: Colors.black54, blurRadius: 4),
-                              ],
-                            ),
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodyMedium
+                                ?.copyWith(
+                                  fontSize: 13,
+                                  color: scheme.onSurfaceVariant,
+                                ),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
                       ],
-                      const SizedBox(height: 8),
-                      // Developer + play status in gray
+                      const SizedBox(height: 10),
                       if (vn.developers.isNotEmpty)
                         Text(
                           vn.developers.map((d) => d.name).join(', '),
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: Colors.white.withValues(alpha: 0.7),
-                          ),
+                          style:
+                              Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: scheme.primary,
+                                  ),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         ),
-                      const SizedBox(height: 4),
-                      Text(
-                        [
-                          vn.devStatusLabel,
-                          if (vn.released != null) vn.released!,
-                        ].join(' · '),
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Colors.white.withValues(alpha: 0.6),
-                        ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: glass.pillBg,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              [
+                                vn.devStatusLabel,
+                                if (vn.released != null) vn.released!,
+                              ].join(' · '),
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: scheme.primary,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -254,22 +284,45 @@ class _VnDetailViewState extends ConsumerState<_VnDetailView>
           ),
         ),
 
-        // --- 3. Stats area: 4 columns (votes / rating / rank / duration) ---
+        // --- 3. Single-layer Frosted Stats Telemetry Card ---
         SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
+          child: GlassCard(
+            margin: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
             child: Row(
               children: [
+                ScallopedBadge(
+                  size: 54,
+                  onTap: () => _openVote(context, vn),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        vn.rating != null
+                            ? (vn.rating! / 10).toStringAsFixed(1)
+                            : '-',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: scheme.onPrimary,
+                          height: 1.1,
+                        ),
+                      ),
+                      Text(
+                        '评分',
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w600,
+                          color: scheme.onPrimary.withValues(alpha: 0.9),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
                 _StatColumn(
                   label: '投票',
                   value: '${vn.votecount}',
-                ),
-                _StatColumn(
-                  label: '评分',
-                  value: vn.rating != null
-                      ? (vn.rating! / 10).toStringAsFixed(1)
-                      : '-',
-                  onTap: () => _openVote(context, vn),
                 ),
                 _StatColumn(
                   label: '贝叶斯排名',
@@ -291,21 +344,57 @@ class _VnDetailViewState extends ConsumerState<_VnDetailView>
           ),
         ),
 
-        // --- 4. Tab bar ---
+        // --- 4. Flat Pill Tab Bar (No outer container box) ---
         SliverToBoxAdapter(
-          child: TabBar(
-            controller: _tabController,
-            isScrollable: true,
-            tabAlignment: TabAlignment.start,
-            tabs: const [
-              Tab(text: '概况'),
-              Tab(text: '角色'),
-              Tab(text: '版本'),
-              Tab(text: '人员'),
-            ],
+          child: SizedBox(
+            height: 44,
+            child: TabBar(
+              controller: _tabController,
+              isScrollable: true,
+              tabAlignment: TabAlignment.start,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
+              dividerColor: Colors.transparent,
+              indicatorSize: TabBarIndicatorSize.tab,
+              indicator: BoxDecoration(
+                color: scheme.primary,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              labelColor: scheme.onPrimary,
+              unselectedLabelColor: scheme.onSurfaceVariant,
+              labelStyle:
+                  const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+              unselectedLabelStyle:
+                  const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+              splashBorderRadius: BorderRadius.circular(999),
+              tabs: const [
+                Tab(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 14),
+                    child: Text('概况'),
+                  ),
+                ),
+                Tab(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 14),
+                    child: Text('角色'),
+                  ),
+                ),
+                Tab(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 14),
+                    child: Text('版本'),
+                  ),
+                ),
+                Tab(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 14),
+                    child: Text('人员'),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
-
       ],
       body: TabBarView(
             controller: _tabController,
@@ -378,35 +467,6 @@ class _VnDetailViewState extends ConsumerState<_VnDetailView>
   }
 }
 
-/// A circular glassmorphism button used in the app bar.
-class _GlassButton extends StatelessWidget {
-  const _GlassButton({required this.icon, required this.onTap});
-  final IconData icon;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.all(6),
-      child: GestureDetector(
-        onTap: onTap,
-        child: ClipOval(
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-            child: Container(
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.3),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(icon, color: Colors.white, size: 22),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// A three-column stat display: label on top, value below.
 class _StatColumn extends StatelessWidget {
   const _StatColumn({required this.label, required this.value, this.onTap});
@@ -466,77 +526,89 @@ class _OverviewTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
       children: [
         // Description with translation
         _DescriptionSection(vnId: vn.id, description: vn.description),
         // Info rows
-        _Section(title: '详情', child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (vn.platforms.isNotEmpty)
-              _IconInfoRow(
-                label: '平台',
-                icons: VndbIcons.platRow(vn.platforms, size: 16),
-                text: vn.platforms.join(', '),
-              ),
-            if (vn.languages.isNotEmpty)
-              _IconInfoRow(
-                label: '语言',
-                icons: VndbIcons.langRow(vn.languages, size: 16),
-                text: vn.languages.join(', '),
-              ),
-            if (vn.olang != null) _InfoRow('原始语言', vn.olang!),
-            if (vn.lengthMinutes != null)
-              _InfoRow('时长', '约 ${(vn.lengthMinutes! / 60).toStringAsFixed(1)} 小时 (${vn.lengthLabel})'),
-            if (vn.developers.isNotEmpty)
-              _InfoChipRow(
-                label: '开发商',
-                chips: vn.developers.map((d) => _NamedChip(
-                  id: d.id, name: d.name, routePrefix: '/producer',
-                )).toList(),
-              ),
-            if (releases.hasValue && releases.value!.isNotEmpty)
-              _PublisherRow(releases: releases.value!),
-          ],
-        )),
+        _Section(
+          title: '详情',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (vn.platforms.isNotEmpty)
+                _IconInfoRow(
+                  label: '平台',
+                  icons: VndbIcons.platRow(vn.platforms, size: 16),
+                  text: vn.platforms.join(', '),
+                ),
+              if (vn.languages.isNotEmpty)
+                _IconInfoRow(
+                  label: '语言',
+                  icons: VndbIcons.langRow(vn.languages, size: 16),
+                  text: vn.languages.join(', '),
+                ),
+              if (vn.olang != null) _InfoRow('原始语言', vn.olang!),
+              if (vn.lengthMinutes != null)
+                _InfoRow('时长',
+                    '约 ${(vn.lengthMinutes! / 60).toStringAsFixed(1)} 小时 (${vn.lengthLabel})'),
+              if (vn.developers.isNotEmpty)
+                _InfoChipRow(
+                  label: '开发商',
+                  chips: vn.developers
+                      .map((d) => _NamedChip(
+                            id: d.id,
+                            name: d.name,
+                            routePrefix: '/producer',
+                          ))
+                      .toList(),
+                ),
+              if (releases.hasValue && releases.value!.isNotEmpty)
+                _PublisherRow(releases: releases.value!),
+            ],
+          ),
+        ),
         // Aliases
         if (vn.aliases.isNotEmpty)
-          _Section(title: '别名', child: Text(
-            vn.aliases.join(', '),
-            style: Theme.of(context).textTheme.bodyMedium,
-          )),
+          _Section(
+            title: '别名',
+            child: Text(
+              vn.aliases.join(', '),
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+          ),
         // Tags (collapsible)
-        if (vn.tags.isNotEmpty)
-          _CollapsibleTagsSection(tags: vn.tags),
+        if (vn.tags.isNotEmpty) _CollapsibleTagsSection(tags: vn.tags),
         // Screenshots
         if (vn.screenshots.isNotEmpty) ...[
-          const SizedBox(height: 8),
+          const SizedBox(height: 4),
           const SectionHeader(
-              title: '截图', icon: Icons.photo, padding: EdgeInsets.zero),
-          const SizedBox(height: 8),
+              title: '截图', icon: Icons.photo_outlined, padding: EdgeInsets.zero),
+          const SizedBox(height: 10),
           SizedBox(
             height: 180,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: vn.screenshots.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              separatorBuilder: (_, __) => const SizedBox(width: 10),
               itemBuilder: (context, i) {
                 final shot = vn.screenshots[i];
                 final url = shot.image?.url ?? shot.image?.thumbnail;
                 return GestureDetector(
                   onTap: () => _showFullScreen(context, url),
                   child: ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: BorderRadius.circular(16),
                     child: SizedBox(
-                      width: 240,
+                      width: 248,
                       child: nsfImageFromRef(
                         shot.image,
                         fit: BoxFit.cover,
-                        width: 240,
+                        width: 248,
                         placeholder: Container(
-                          width: 240,
-                          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                          width: 248,
+                          color: Theme.of(context)
+                              .colorScheme
+                              .surfaceContainerHighest,
                         ),
                       ),
                     ),
@@ -545,37 +617,48 @@ class _OverviewTab extends ConsumerWidget {
               },
             ),
           ),
+          const SizedBox(height: 14),
         ],
         // Relations
         if (vn.relations.isNotEmpty) ...[
-          const SizedBox(height: 12),
           const SectionHeader(
-              title: '相关作品', icon: Icons.link, padding: EdgeInsets.zero),
-          for (final r in vn.relations)
-            ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              title: Text(r.title),
-              subtitle: Text(r.relation +
-                  (r.released != null ? ' · ${r.released}' : '')),
-              onTap: () => context.push('/vn/${r.id}'),
-            ),
+              title: '相关作品',
+              icon: Icons.link_rounded,
+              padding: EdgeInsets.only(top: 4, bottom: 8)),
+          GlassGroupCard(
+            children: [
+              for (final r in vn.relations)
+                ListTile(
+                  dense: true,
+                  title: Text(r.title,
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: Text(r.relation +
+                      (r.released != null ? ' · ${r.released}' : '')),
+                  trailing: const Icon(Icons.chevron_right_rounded, size: 18),
+                  onTap: () => context.push('/vn/${r.id}'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
         ],
         // External links
         if (vn.extlinks.isNotEmpty) ...[
-          const SizedBox(height: 12),
           const SectionHeader(
-              title: '外部链接',
-              icon: Icons.link_outlined,
-              padding: EdgeInsets.zero),
-          for (final link in vn.extlinks)
-            ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              title: Text(link.label),
-              trailing: const Icon(Icons.open_in_new, size: 18),
-              onTap: () => openWebView(context, link.url, title: link.label),
-            ),
+            title: '外部链接',
+            icon: Icons.link_outlined,
+            padding: EdgeInsets.only(top: 4, bottom: 8),
+          ),
+          GlassGroupCard(
+            children: [
+              for (final link in vn.extlinks)
+                ListTile(
+                  dense: true,
+                  title: Text(link.label),
+                  trailing: const Icon(Icons.open_in_new_rounded, size: 18),
+                  onTap: () => openWebView(context, link.url, title: link.label),
+                ),
+            ],
+          ),
         ],
         const SizedBox(height: 16),
       ],
@@ -671,7 +754,7 @@ class _StaffTab extends StatelessWidget {
 
 // ---- Shared widgets ----
 
-/// A section with a bold title and content below it.
+/// A single-layer frosted section card with a bold title and content.
 class _Section extends StatelessWidget {
   const _Section({required this.title, required this.child});
   final String title;
@@ -679,19 +762,20 @@ class _Section extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
+    return GlassCard(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             title,
             style: const TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
             ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 8),
           child,
         ],
       ),
@@ -765,40 +849,60 @@ class _DescriptionSectionState extends ConsumerState<_DescriptionSection> {
     final desc = widget.description ?? '暂无简介';
     final hasDescription = widget.description != null &&
         widget.description!.isNotEmpty;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
+    final glass = AppGlassTheme.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    return GlassCard(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
+              Icon(Icons.auto_awesome, size: 16, color: scheme.primary),
+              const SizedBox(width: 6),
               const Text(
                 '简介',
                 style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
               const Spacer(),
               if (hasDescription) ...[
                 if (_showTranslated && _translated != null)
-                  TextButton.icon(
-                    icon: const Icon(Icons.translate, size: 16),
-                    label: const Text('原文'),
-                    onPressed: () =>
-                        setState(() => _showTranslated = false),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: () => setState(() => _showTranslated = false),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: glass.pillBg,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.translate_rounded,
+                              size: 14, color: scheme.primary),
+                          const SizedBox(width: 4),
+                          Text(
+                            '原文',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: scheme.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   )
                 else
-                  TextButton.icon(
-                    icon: _translating
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.translate, size: 16),
-                    label: Text(_translating ? '翻译中…' : '翻译'),
-                    onPressed: _translating
+                  InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: _translating
                         ? null
                         : () {
                             if (_translated != null) {
@@ -807,39 +911,77 @@ class _DescriptionSectionState extends ConsumerState<_DescriptionSection> {
                               _translate();
                             }
                           },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: glass.pillBg,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (_translating)
+                            const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child:
+                                  CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          else
+                            Icon(Icons.translate_rounded,
+                                size: 14, color: scheme.primary),
+                          const SizedBox(width: 4),
+                          Text(
+                            _translating ? '翻译中…' : '翻译',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: scheme.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
               ],
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 10),
           if (_showTranslated && _translated != null) ...[
             SelectableText(
               _translated!,
-              style: Theme.of(context).textTheme.bodyMedium,
+              style: Theme.of(context)
+                  .textTheme
+                  .bodyMedium
+                  ?.copyWith(height: 1.55),
             ),
+            const SizedBox(height: 10),
+            Divider(height: 1, color: glass.hairlineDivider),
             const SizedBox(height: 8),
             Text(
               _humanTranslated
-                  ? '— 来自社区翻译'
+                  ? '— 来自 vndbtran 社区人工翻译'
                   : '— 由 MyMemory API 机器翻译',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     fontStyle: FontStyle.italic,
-                    color: _humanTranslated
-                        ? Theme.of(context).colorScheme.primary
-                        : null,
+                    color: _humanTranslated ? scheme.primary : null,
                   ),
             ),
           ] else
             SelectableText(
               desc,
-              style: Theme.of(context).textTheme.bodyMedium,
+              style: Theme.of(context)
+                  .textTheme
+                  .bodyMedium
+                  ?.copyWith(height: 1.55),
             ),
           if (_error != null) ...[
-            const SizedBox(height: 4),
+            const SizedBox(height: 6),
             Text(
               '翻译失败: $_error',
               style: TextStyle(
-                color: Theme.of(context).colorScheme.error,
+                color: scheme.error,
                 fontSize: 12,
               ),
             ),
@@ -889,33 +1031,31 @@ class _CollapsibleTagsSectionState extends State<_CollapsibleTagsSection> {
         ? filtered.sublist(0, _summaryCount)
         : filtered;
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
+    return GlassCard(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Row(
-              children: [
-                Text(
-                  '标签 (${widget.tags.length})',
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                  ),
+          Row(
+            children: [
+              Text(
+                '标签 (${widget.tags.length})',
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
                 ),
-                const Spacer(),
-                if (filtered.length > _summaryCount)
-                  TextButton.icon(
-                    icon: Icon(_summary ? Icons.expand : Icons.compress,
-                        size: 16),
-                    label: Text(_summary ? '全部' : '摘要'),
-                    onPressed: () =>
-                        setState(() => _summary = !_summary),
-                  ),
-              ],
-            ),
+              ),
+              const Spacer(),
+              if (filtered.length > _summaryCount)
+                TextButton.icon(
+                  icon: Icon(
+                      _summary ? Icons.expand_rounded : Icons.compress_rounded,
+                      size: 16),
+                  label: Text(_summary ? '全部' : '摘要'),
+                  onPressed: () => setState(() => _summary = !_summary),
+                ),
+            ],
           ),
           const SizedBox(height: 4),
           // Category filter chips.
@@ -950,17 +1090,16 @@ class _CollapsibleTagsSectionState extends State<_CollapsibleTagsSection> {
               runSpacing: 6,
               children: visible.map<Widget>((t) {
                 final lie = (t.lie as bool?) == true;
-                return ActionChip(
-                  avatar: lie
+                return GlassChip(
+                  leading: lie
                       ? const Icon(Icons.close, size: 14)
                       : (_spoilerLevel > 0 && (t.spoiler as int) > 0
-                          ? const Icon(Icons.warning_amber,
-                              size: 14)
+                          ? const Icon(Icons.warning_amber, size: 14)
                           : null),
                   // 标签优先显示中文译名,无译名时回退英文原名。
-                  label: Text(
-                      '${VndbZh.tagShort(t.id as String, t.name as String)} (${(t.rating as num).toStringAsFixed(1)})'),
-                  onPressed: () => context.push('/tag/${t.id}'),
+                  label:
+                      '${VndbZh.tagShort(t.id as String, t.name as String)} (${(t.rating as num).toStringAsFixed(1)})',
+                  onTap: () => context.push('/tag/${t.id}'),
                 );
               }).toList(),
             ),
@@ -971,19 +1110,21 @@ class _CollapsibleTagsSectionState extends State<_CollapsibleTagsSection> {
 
   Widget _filterChip(String label, String? value) {
     final selected = _category == value;
-    return FilterChip(
-      label: Text(label),
+    return GlassChip(
+      label: label,
       selected: selected,
-      onSelected: (_) => setState(() => _category = selected ? null : value),
+      showCheckmark: true,
+      onTap: () => setState(() => _category = selected ? null : value),
     );
   }
 
   Widget _spoilerChip(String label, int value) {
     final selected = _spoilerLevel == value;
-    return ChoiceChip(
-      label: Text(label),
+    return GlassChip(
+      label: label,
       selected: selected,
-      onSelected: (_) => setState(() => _spoilerLevel = value),
+      showCheckmark: true,
+      onTap: () => setState(() => _spoilerLevel = value),
     );
   }
 }
@@ -1126,51 +1267,39 @@ class _ReleaseGroups extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         for (final key in keys) ...[
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            margin: const EdgeInsets.only(top: 8, bottom: 6),
-            decoration: BoxDecoration(
-              color: Theme.of(context)
-                  .colorScheme
-                  .primaryContainer
-                  .withValues(alpha: 0.3),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(
-              '$key (${groups[key]!.length})',
-              style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
-            ),
+          SectionHeader(
+            title: '$key (${groups[key]!.length})',
+            icon: Icons.album_outlined,
+            padding: const EdgeInsets.fromLTRB(2, 10, 2, 8),
           ),
-          for (final r in groups[key]!)
-            Card(
-              margin: const EdgeInsets.only(bottom: 4),
-              child: ListTile(
-                dense: true,
-                contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                title: Text(
-                  r.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 14),
+          GlassGroupCard(
+            children: [
+              for (final r in groups[key]!)
+                ListTile(
+                  dense: true,
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                  title: Text(
+                    r.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text(
+                    [
+                      if (r.released != null) r.released,
+                      if (r.platforms.isNotEmpty) r.platforms.join(', '),
+                      if (r.official) 'Official' else 'Unofficial',
+                    ].join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded, size: 18),
+                  onTap: () => context.push('/release/${r.id}'),
                 ),
-                subtitle: Text(
-                  [
-                    if (r.released != null) r.released,
-                    if (r.platforms.isNotEmpty) r.platforms.join(', '),
-                    if (r.official) 'Official' else 'Unofficial',
-                  ].join(' · '),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                trailing: const Icon(Icons.chevron_right, size: 18),
-                onTap: () => context.push('/release/${r.id}'),
-              ),
-            ),
+            ],
+          ),
         ],
       ],
     );
@@ -1204,11 +1333,11 @@ class _InfoChipRow extends StatelessWidget {
           Expanded(
             child: Wrap(
               spacing: 6,
-              runSpacing: 4,
+              runSpacing: 6,
               children: chips
-                  .map((c) => ActionChip(
-                        label: Text(c.name),
-                        onPressed: () => context.push('${c.routePrefix}/${c.id}'),
+                  .map((c) => GlassChip(
+                        label: c.name,
+                        onTap: () => context.push('${c.routePrefix}/${c.id}'),
                       ))
                   .toList(),
             ),
@@ -1259,41 +1388,29 @@ class _StaffByRole extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         for (final role in roles) ...[
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            margin: const EdgeInsets.only(top: 8, bottom: 6),
-            decoration: BoxDecoration(
-              color: Theme.of(context)
-                  .colorScheme
-                  .primaryContainer
-                  .withValues(alpha: 0.3),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(
-              '$role (${byRole[role]!.length})',
-              style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
-            ),
+          SectionHeader(
+            title: '$role (${byRole[role]!.length})',
+            icon: Icons.person_outline_rounded,
+            padding: const EdgeInsets.fromLTRB(2, 10, 2, 8),
           ),
-          for (final s in byRole[role]!)
-            Card(
-              margin: const EdgeInsets.only(bottom: 4),
-              child: ListTile(
-                dense: true,
-                contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                title: Text(s.name),
-                subtitle: s.note != null && s.note!.isNotEmpty
-                    ? Text(s.note!,
-                        maxLines: 1, overflow: TextOverflow.ellipsis)
-                    : null,
-                trailing: const Icon(Icons.chevron_right, size: 18),
-                onTap: () => context.push('/staff/${s.id}'),
-              ),
-            ),
+          GlassGroupCard(
+            children: [
+              for (final s in byRole[role]!)
+                ListTile(
+                  dense: true,
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                  title: Text(s.name,
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: s.note != null && s.note!.isNotEmpty
+                      ? Text(s.note!,
+                          maxLines: 1, overflow: TextOverflow.ellipsis)
+                      : null,
+                  trailing: const Icon(Icons.chevron_right_rounded, size: 18),
+                  onTap: () => context.push('/staff/${s.id}'),
+                ),
+            ],
+          ),
         ],
       ],
     );
