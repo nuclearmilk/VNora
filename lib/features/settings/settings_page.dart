@@ -466,6 +466,43 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 ),
               ),
               ListTile(
+                leading: const Icon(Icons.event_outlined),
+                title: const Text('列表卡片日期显示'),
+                subtitle: Text(
+                  switch (theme.listDateDisplay) {
+                    ListDateDisplay.playDates => '显示开始 / 完成游玩日期',
+                    ListDateDisplay.releaseDate => '显示游戏发售日期',
+                    ListDateDisplay.none => '不在列表卡片显示日期',
+                  },
+                  style: const TextStyle(fontSize: 11),
+                ),
+                trailing: DropdownButton<ListDateDisplay>(
+                  value: theme.listDateDisplay,
+                  underline: const SizedBox(),
+                  items: const [
+                    DropdownMenuItem(
+                      value: ListDateDisplay.playDates,
+                      child: Text('游玩日期'),
+                    ),
+                    DropdownMenuItem(
+                      value: ListDateDisplay.releaseDate,
+                      child: Text('发售日期'),
+                    ),
+                    DropdownMenuItem(
+                      value: ListDateDisplay.none,
+                      child: Text('无'),
+                    ),
+                  ],
+                  onChanged: (mode) {
+                    if (mode != null) {
+                      ref
+                          .read(themeNotifierProvider.notifier)
+                          .setListDateDisplay(mode);
+                    }
+                  },
+                ),
+              ),
+              ListTile(
                 leading: const Icon(Icons.sort_rounded),
                 title: const Text('列表内默认排序'),
                 subtitle: Text(

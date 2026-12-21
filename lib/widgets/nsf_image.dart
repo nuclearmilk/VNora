@@ -22,6 +22,8 @@ class NsfImage extends ConsumerStatefulWidget {
     this.fit = BoxFit.cover,
     this.width,
     this.height,
+    this.memCacheWidth,
+    this.memCacheHeight,
     this.borderRadius,
     this.placeholder,
     this.errorWidget,
@@ -33,6 +35,8 @@ class NsfImage extends ConsumerStatefulWidget {
   final BoxFit fit;
   final double? width;
   final double? height;
+  final int? memCacheWidth;
+  final int? memCacheHeight;
   final BorderRadius? borderRadius;
   final Widget? placeholder;
   final Widget? errorWidget;
@@ -59,11 +63,23 @@ class _NsfImageState extends ConsumerState<NsfImage> {
         ref.watch(themeNotifierProvider.select((s) => s.blurNsfw));
     final shouldBlur = _isNsfw && blurNsfw && !_revealed;
 
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final cacheW = widget.memCacheWidth ??
+        (widget.width != null && widget.width!.isFinite
+            ? (widget.width! * dpr).round().clamp(1, 2048)
+            : null);
+    final cacheH = widget.memCacheHeight ??
+        (widget.height != null && widget.height!.isFinite
+            ? (widget.height! * dpr).round().clamp(1, 2048)
+            : null);
+
     Widget image = CachedNetworkImage(
       imageUrl: url,
       fit: widget.fit,
       width: widget.width,
       height: widget.height,
+      memCacheWidth: cacheW,
+      memCacheHeight: cacheW == null ? cacheH : null,
       placeholder: (_, __) =>
           widget.placeholder ??
           const ColoredBox(color: Colors.black12, child: SizedBox.expand()),
@@ -123,6 +139,8 @@ NsfImage nsfImageFromRef(
   BoxFit fit = BoxFit.cover,
   double? width,
   double? height,
+  int? memCacheWidth,
+  int? memCacheHeight,
   BorderRadius? borderRadius,
   Widget? placeholder,
   Widget? errorWidget,
@@ -135,6 +153,8 @@ NsfImage nsfImageFromRef(
     fit: fit,
     width: width,
     height: height,
+    memCacheWidth: memCacheWidth,
+    memCacheHeight: memCacheHeight,
     borderRadius: borderRadius,
     placeholder: placeholder,
     errorWidget: errorWidget,

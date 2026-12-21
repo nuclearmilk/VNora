@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/api/endpoints/staff_endpoint.dart';
 import '../../core/providers/endpoints_provider.dart';
+import '../../widgets/async_value_widget.dart';
 
 /// A searchable, paginated list of all staff with advanced filtering.
 class StaffListPage extends ConsumerStatefulWidget {
@@ -323,20 +324,9 @@ class _StaffListPageState extends ConsumerState<StaffListPage> {
 
   Widget _buildBody() {
     if (_error != null && _items.isEmpty && !_loading) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.error_outline, size: 48),
-            const SizedBox(height: 8),
-            Text('$_error'),
-            const SizedBox(height: 12),
-            FilledButton(
-              onPressed: () => _fetch(reset: true),
-              child: const Text('重试'),
-            ),
-          ],
-        ),
+      return VndbErrorView(
+        error: _error!,
+        onRetry: () => _fetch(reset: true),
       );
     }
     if (_fetched && _items.isEmpty && !_loading) {

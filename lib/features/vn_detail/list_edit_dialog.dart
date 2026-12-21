@@ -6,8 +6,8 @@ import '../../core/providers/detail_providers.dart';
 import '../../core/providers/endpoints_provider.dart';
 import '../../widgets/glass_surface.dart';
 
-/// 编辑/新增列表条目对话框。打开时会预填当前 VN 已有的 vote /
-/// notes / started / finished / labels，并在标题处显示已有的评分与标签。
+/// 编辑/新增列表条目对话框。打开时会预填当前 VN 已有的
+/// notes / started / finished / labels，并在标题处显示已有标签。
 class ListEditDialog extends ConsumerStatefulWidget {
   const ListEditDialog({super.key, required this.vnId});
 
@@ -18,12 +18,14 @@ class ListEditDialog extends ConsumerStatefulWidget {
 }
 
 class _ListEditDialogState extends ConsumerState<ListEditDialog> {
-  double _vote = 0;
   final _notesController = TextEditingController();
   final _startedController = TextEditingController();
   final _finishedController = TextEditingController();
   final Set<int> _selectedLabels = {};
   final Set<int> _initialLabels = {};
+  String _initialNotes = '';
+  String _initialStarted = '';
+  String _initialFinished = '';
   bool _saving = false;
   bool _loaded = false; // 是否已从服务器预填
 
@@ -76,12 +78,14 @@ class _ListEditDialogState extends ConsumerState<ListEditDialog> {
     }
     setState(() {
       _loaded = true;
-      if (entry.vote != null && entry.vote! > 0) {
-        _vote = (entry.vote! / 10).clamp(0.0, 10.0);
+      if (entry.notes != null) {
+        _notesController.text = entry.notes!;
+        _initialNotes = entry.notes!.trim();
       }
-      if (entry.notes != null) _notesController.text = entry.notes!;
       _prefillDate(_startedController, entry.started);
+      _initialStarted = _startedController.text.trim();
       _prefillDate(_finishedController, entry.finished);
+      _initialFinished = _finishedController.text.trim();
       _selectedLabels
         ..clear()
         ..addAll(entry.labels.where((l) => l.id != 0).map((l) => l.id));
@@ -97,20 +101,19 @@ class _ListEditDialogState extends ConsumerState<ListEditDialog> {
     
     final toSet = _selectedLabels.difference(_initialLabels).toList();
     final toUnset = _initialLabels.difference(_selectedLabels).toList();
+    final notesText = _notesController.text.trim();
+    final startedText = _startedController.text.trim();
+    final finishedText = _finishedController.text.trim();
 
     try {
       await endpoint.patchList(
         widget.vnId,
-        vote: _vote > 0 ? (_vote * 10).round() : null,
-        notes: _notesController.text.trim().isEmpty
-            ? null
-            : _notesController.text.trim(),
-        started: _startedController.text.trim().isEmpty
-            ? null
-            : _startedController.text.trim(),
-        finished: _finishedController.text.trim().isEmpty
-            ? null
-            : _finishedController.text.trim(),
+        notes: notesText.isEmpty ? null : notesText,
+        clearNotes: _initialNotes.isNotEmpty && notesText.isEmpty,
+        started: startedText.isEmpty ? null : startedText,
+        clearStarted: _initialStarted.isNotEmpty && startedText.isEmpty,
+        finished: finishedText.isEmpty ? null : finishedText,
+        clearFinished: _initialFinished.isNotEmpty && finishedText.isEmpty,
         labelsSet: toSet.isNotEmpty ? toSet : null,
         labelsUnset: toUnset.isNotEmpty ? toUnset : null,
       );
@@ -183,7 +186,7 @@ class _ListEditDialogState extends ConsumerState<ListEditDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // 若该 VN 已加入列表，显示已有评分与标签摘要。
+              // 若该 VN 已加入列表，显示已有标签摘要。
               entryAsync.when(
                 data: (entry) => entry == null
                     ? const SizedBox.shrink()
@@ -199,14 +202,10 @@ class _ListEditDialogState extends ConsumerState<ListEditDialog> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
+                            const Text(
                               '已在列表中',
-                              style:
-                                  const TextStyle(fontWeight: FontWeight.bold),
+                              style: TextStyle(fontWeight: FontWeight.bold),
                             ),
-                            const SizedBox(height: 4),
-                            if (entry.vote != null && entry.vote! > 0)
-                              Text('已有评分: ${(entry.vote! / 10).toStringAsFixed(1)} / 10'),
                             if (entry.labels.isNotEmpty)
                               Padding(
                                 padding: const EdgeInsets.only(top: 4),
@@ -232,16 +231,6 @@ class _ListEditDialogState extends ConsumerState<ListEditDialog> {
                 ),
                 error: (_, __) => const SizedBox.shrink(),
               ),
-              Text('投票: ${_vote.toStringAsFixed(1)} / 10'),
-              Slider(
-                value: _vote,
-                min: 0,
-                max: 10,
-                divisions: 100,
-                label: _vote.toStringAsFixed(1),
-                onChanged: (v) => setState(() => _vote = v),
-              ),
-              const SizedBox(height: 8),
               TextField(
                 controller: _notesController,
                 decoration: const InputDecoration(
@@ -251,27 +240,47 @@ class _ListEditDialogState extends ConsumerState<ListEditDialog> {
                 maxLines: 3,
               ),
               const SizedBox(height: 8),
-              TextField(
-                controller: _startedController,
-                readOnly: true,
-                onTap: () => _pickDate(_startedController),
-                decoration: const InputDecoration(
-                  labelText: '开始日期',
-                  hintText: '点击选择日期',
-                  isDense: true,
-                  suffixIcon: Icon(Icons.calendar_today),
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: _startedController,
+                builder: (context, value, _) => TextField(
+                  controller: _startedController,
+                  readOnly: true,
+                  onTap: () => _pickDate(_startedController),
+                  decoration: InputDecoration(
+                    labelText: '开始日期',
+                    hintText: '点击选择日期',
+                    isDense: true,
+                    suffixIcon: value.text.isEmpty
+                        ? const Icon(Icons.calendar_today)
+                        : IconButton(
+                            icon: const Icon(Icons.clear_rounded, size: 18),
+                            tooltip: '清除日期',
+                            onPressed: () =>
+                                setState(() => _startedController.clear()),
+                          ),
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
-              TextField(
-                controller: _finishedController,
-                readOnly: true,
-                onTap: () => _pickDate(_finishedController),
-                decoration: const InputDecoration(
-                  labelText: '完成日期',
-                  hintText: '点击选择日期',
-                  isDense: true,
-                  suffixIcon: Icon(Icons.calendar_today),
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: _finishedController,
+                builder: (context, value, _) => TextField(
+                  controller: _finishedController,
+                  readOnly: true,
+                  onTap: () => _pickDate(_finishedController),
+                  decoration: InputDecoration(
+                    labelText: '完成日期',
+                    hintText: '点击选择日期',
+                    isDense: true,
+                    suffixIcon: value.text.isEmpty
+                        ? const Icon(Icons.calendar_today)
+                        : IconButton(
+                            icon: const Icon(Icons.clear_rounded, size: 18),
+                            tooltip: '清除日期',
+                            onPressed: () =>
+                                setState(() => _finishedController.clear()),
+                          ),
+                  ),
                 ),
               ),
               const SizedBox(height: 12),

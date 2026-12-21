@@ -11,6 +11,7 @@ import '../../core/providers/detail_providers.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/section_header.dart';
+import '../../widgets/vndb_rich_text.dart';
 
 final _characterProvider =
     FutureProvider.autoDispose.family<Character, String>((ref, id) {
@@ -25,6 +26,9 @@ class CharacterDetailPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final character = ref.watch(_characterProvider(id));
+    // Kick off voice actor lookup in parallel with the character detail request
+    // so both typically finish together instead of popping in afterward.
+    ref.listen(voiceActorsByCharacterProvider(id), (_, __) {});
     return Scaffold(
       appBar: AppBar(title: const Text('角色')),
       body: AsyncValueWidget(
@@ -108,40 +112,64 @@ class _CharacterBody extends ConsumerWidget {
                         style: Theme.of(context).textTheme.bodyMedium,
                       ),
                     ),
+                  if (character.aliases.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      '别名: ${character.aliases.join(", ")}',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
                   ...voiceActors.when(
                     data: (list) => list.isEmpty
                         ? []
                         : [
                             const SizedBox(height: 6),
-                            Wrap(
-                              spacing: 6,
-                              runSpacing: 6,
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                for (final va in list)
-                                  GlassChip(
-                                    leading: const Icon(Icons.mic, size: 14),
-                                    label:
-                                        '声优：${va.original?.isNotEmpty == true ? va.original! : va.name}',
-                                    onTap: va.id.isEmpty
+                                for (var i = 0; i < list.length; i++) ...[
+                                  if (i > 0) const SizedBox(height: 2),
+                                  _VoiceActorLink(
+                                    name: list[i].original?.isNotEmpty == true
+                                        ? list[i].original!
+                                        : list[i].name,
+                                    onTap: list[i].id.isEmpty
                                         ? null
-                                        : () => context.push('/staff/${va.id}'),
+                                        : () => context
+                                            .push('/staff/${list[i].id}'),
                                     onLongPress: () => _copyVoiceActorName(
                                       context,
-                                      va.original?.isNotEmpty == true
-                                          ? va.original!
-                                          : va.name,
+                                      list[i].original?.isNotEmpty == true
+                                          ? list[i].original!
+                                          : list[i].name,
                                     ),
                                   ),
+                                ],
                               ],
                             ),
                           ],
-                    loading: () => [],
+                    loading: () => [
+                      const SizedBox(height: 6),
+                      SizedBox(
+                        height: 22,
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Container(
+                            width: 112,
+                            height: 12,
+                            decoration: BoxDecoration(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .surfaceContainerHighest
+                                  .withValues(alpha: 0.45),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                     error: (_, __) => [],
                   ),
-                  const SizedBox(height: 8),
-                  if (character.aliases.isNotEmpty)
-                    Text('别名: ${character.aliases.join(", ")}',
-                        style: Theme.of(context).textTheme.bodySmall),
                   const SizedBox(height: 8),
                   GlassChip(label: character.roleLabel),
                 ],
@@ -185,7 +213,13 @@ class _CharacterBody extends ConsumerWidget {
           const SizedBox(height: 12),
           const SectionHeader(
               title: '简介', icon: Icons.description, padding: EdgeInsets.zero),
-          Text(character.description!),
+          VndbRichText(
+            text: character.description!,
+            style: Theme.of(context)
+                .textTheme
+                .bodyMedium
+                ?.copyWith(height: 1.55),
+          ),
         ],
         if (character.vns.isNotEmpty) ...[
           const SizedBox(height: 12),
@@ -243,6 +277,59 @@ class _CharacterBody extends ConsumerWidget {
               child:
                   Text(value, style: Theme.of(context).textTheme.bodyMedium)),
         ],
+      ),
+    );
+  }
+}
+
+/// Flush-left voice actor link aligned with the character title and alias rows.
+class _VoiceActorLink extends StatelessWidget {
+  const _VoiceActorLink({
+    required this.name,
+    this.onTap,
+    this.onLongPress,
+  });
+
+  final String name;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
+    final content = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: Text(
+            '声优：$name',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: primary,
+                ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        if (onTap != null)
+          Icon(
+            Icons.chevron_right_rounded,
+            size: 15,
+            color: primary.withValues(alpha: 0.8),
+          ),
+      ],
+    );
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(6),
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: content,
+        ),
       ),
     );
   }

@@ -23,6 +23,29 @@ enum TitleDisplayMode {
 
 enum StartupPage { home, search, list, profile }
 
+/// Which date metadata is displayed on each card in [UserListPage].
+enum ListDateDisplay {
+  /// User's play dates (`开始 YYYY-MM-DD · 完成 YYYY-MM-DD`). Default.
+  playDates('playDates', '游玩日期'),
+
+  /// The game's original release date (`发售 YYYY-MM-DD`).
+  releaseDate('releaseDate', '发售日期'),
+
+  /// Hide dates on list cards.
+  none('none', '无');
+
+  const ListDateDisplay(this.key, this.label);
+  final String key;
+  final String label;
+
+  static ListDateDisplay fromKey(String? key) {
+    for (final v in values) {
+      if (v.key == key) return v;
+    }
+    return ListDateDisplay.playDates;
+  }
+}
+
 /// Controls which pager handles left/right horizontal swipes.
 enum HorizontalSwipeMode {
   /// Swipes slide between inner page tabs (e.g. "全部 / 在玩" in List).
@@ -109,6 +132,7 @@ class ThemeSettings {
     this.listTabOrder = const ['all', '1', '2', '3', '4', '5', '7', '6'],
     this.listSortField = 'vote',
     this.listSortReverseMap = const {},
+    this.listDateDisplay = ListDateDisplay.playDates,
   });
 
   final Color seedColor;
@@ -163,6 +187,9 @@ class ThemeSettings {
   /// Per-sort-field descending flag (`true` = high-to-low / newest-first).
   final Map<String, bool> listSortReverseMap;
 
+  /// Which date metadata is displayed on list cards.
+  final ListDateDisplay listDateDisplay;
+
   /// Effective descending direction for [field] (defaults to `true`).
   bool isListSortReverse(String field) => listSortReverseMap[field] ?? true;
 
@@ -199,6 +226,7 @@ class ThemeSettings {
     List<String>? listTabOrder,
     String? listSortField,
     Map<String, bool>? listSortReverseMap,
+    ListDateDisplay? listDateDisplay,
   }) {
     return ThemeSettings(
       seedColor: seedColor ?? this.seedColor,
@@ -222,6 +250,7 @@ class ThemeSettings {
       listTabOrder: listTabOrder ?? this.listTabOrder,
       listSortField: listSortField ?? this.listSortField,
       listSortReverseMap: listSortReverseMap ?? this.listSortReverseMap,
+      listDateDisplay: listDateDisplay ?? this.listDateDisplay,
     );
   }
 }
@@ -250,6 +279,7 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
   static const _keyListTabOrder = 'list_tab_order';
   static const _keyListSortField = 'list_sort_field';
   static const _keyListSortReverseMap = 'list_sort_reverse_map';
+  static const _keyListDateDisplay = 'list_date_display';
 
   static ThemeSettings _readInitial(SharedPreferences prefs) {
     final seed = prefs.getInt(_keySeed);
@@ -270,6 +300,7 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     final rawListTabOrder = prefs.getStringList(_keyListTabOrder);
     final listSortField = prefs.getString(_keyListSortField);
     final listSortMapStr = prefs.getString(_keyListSortReverseMap);
+    final listDateDisplayStr = prefs.getString(_keyListDateDisplay);
 
     return ThemeSettings(
       seedColor: seed == null
@@ -309,6 +340,7 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
           ? 'vote'
           : listSortField,
       listSortReverseMap: _parseSortReverseMap(listSortMapStr),
+      listDateDisplay: ListDateDisplay.fromKey(listDateDisplayStr),
     );
   }
 
@@ -518,6 +550,11 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
       ..[field] = reverse;
     state = state.copyWith(listSortReverseMap: nextMap);
     await _prefs.setString(_keyListSortReverseMap, jsonEncode(nextMap));
+  }
+
+  Future<void> setListDateDisplay(ListDateDisplay mode) async {
+    state = state.copyWith(listDateDisplay: mode);
+    await _prefs.setString(_keyListDateDisplay, mode.key);
   }
 
   String _ext(String path) {

@@ -258,7 +258,8 @@ class VnEndpoint extends BaseEndpoint<Vn> {
   /// form `['staff', '=', ['id', '=', sid]]` — a plain value such as an
   /// integer aid is rejected with "Invalid query".
   Future<List<StaffVn>> byStaff(String staffId) async {
-    const fields = 'title, titles{lang,title}, staff{id,aid,role,note}';
+    const fields =
+        'title, titles{lang,title}, staff{id,aid,role,note}, va{staff{id},note,character{name,original}}';
     final result = await query(
       filters: ['staff', '=', ['id', '=', staffId]],
       fields: fields,
@@ -277,7 +278,41 @@ class VnEndpoint extends BaseEndpoint<Vn> {
           break;
         }
       }
-      return StaffVn(id: vn.id, role: role, title: vn.title, titleZh: vn.titles.where((t) => t.lang == 'zh-Hans' || t.lang == 'zh-Hant' || t.lang == 'zh').map((t) => t.title).firstOrNull, titleJp: vn.titles.where((t) => t.lang == 'ja').map((t) => t.title).firstOrNull, note: note);
+      // Voice-actor credits live in `vn.va`, not `vn.staff`.
+      if (role.isEmpty) {
+        final chars = <String>[];
+        for (final entry in vn.va) {
+          if (entry.staff?.id == staffId) {
+            final cName = entry.character?.original?.isNotEmpty == true
+                ? entry.character!.original!
+                : entry.character?.name ?? '';
+            if (cName.isNotEmpty && !chars.contains(cName)) {
+              chars.add(cName);
+            }
+          }
+        }
+        if (chars.isNotEmpty || vn.va.any((e) => e.staff?.id == staffId)) {
+          role = 'seiyuu';
+          if (chars.isNotEmpty) {
+            note = chars.join('、');
+          }
+        }
+      }
+      return StaffVn(
+        id: vn.id,
+        role: role,
+        title: vn.title,
+        titleZh: vn.titles
+            .where((t) =>
+                t.lang == 'zh-Hans' || t.lang == 'zh-Hant' || t.lang == 'zh')
+            .map((t) => t.title)
+            .firstOrNull,
+        titleJp: vn.titles
+            .where((t) => t.lang == 'ja')
+            .map((t) => t.title)
+            .firstOrNull,
+        note: note,
+      );
     }).toList();
   }
 

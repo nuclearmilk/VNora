@@ -11,6 +11,7 @@ import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/section_header.dart';
 import '../../widgets/vn_card.dart';
+import '../../widgets/vndb_rich_text.dart';
 
 final _producerProvider =
     FutureProvider.autoDispose.family<Producer, String>((ref, id) {
@@ -172,7 +173,7 @@ class _ProducerBodyState extends ConsumerState<_ProducerBody> {
                   icon: Icons.label,
                   padding: EdgeInsets.zero,
                 ),
-                Text(producer.aliases.join(', ')),
+                SelectableText(producer.aliases.join(', ')),
               ],
               if (producer.description != null) ...[
                 const SizedBox(height: 12),
@@ -181,7 +182,13 @@ class _ProducerBodyState extends ConsumerState<_ProducerBody> {
                   icon: Icons.description,
                   padding: EdgeInsets.zero,
                 ),
-                Text(producer.description!),
+                VndbRichText(
+                  text: producer.description!,
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodyMedium
+                      ?.copyWith(height: 1.55),
+                ),
               ],
               const SizedBox(height: 12),
               const SectionHeader(
@@ -201,21 +208,13 @@ class _ProducerBodyState extends ConsumerState<_ProducerBody> {
           )
         else if (_items.isEmpty && _error != null)
           SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                children: [
-                  Text('$_error'),
-                  const SizedBox(height: 8),
-                  OutlinedButton(
-                    onPressed: () {
-                      _epoch++;
-                      _fetch();
-                    },
-                    child: const Text('重试'),
-                  ),
-                ],
-              ),
+            child: VndbErrorView(
+              error: _error!,
+              compact: true,
+              onRetry: () {
+                _epoch++;
+                _fetch();
+              },
             ),
           )
         else if (_items.isEmpty)

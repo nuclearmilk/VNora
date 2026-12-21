@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 
 /// The result of a VN description translation attempt.
@@ -131,9 +133,15 @@ class TranslationService {
   final Dio _dio;
   final VndbtranService _vndbtran;
 
-  /// Maximum text length per request (bytes). The MyMemory free tier allows
-  /// 500 bytes; we use 400 to leave room for URL-encoding overhead.
-  static const int _maxChunkLength = 400;
+  /// Maximum text length per request in UTF-8 bytes. The MyMemory free tier
+  /// allows 500 bytes; we use 380 to leave headroom for URL-encoding overhead.
+  static const int _maxChunkBytes = 380;
+
+  /// In-memory cache of machine translations keyed by
+  /// `vnId|sourceLang|targetLang|textHash`.
+  final Map<String, String> _machineCache = {};
+
+  static int _utf8Len(String s) => utf8.encode(s).length;
 
   /// Translates a VN description to Chinese.
   ///
@@ -146,6 +154,7 @@ class TranslationService {
     String vnId,
     String description, {
     bool useHumanTranslation = true,
+    CancelToken? cancelToken,
   }) async {
     if (useHumanTranslation) {
       try {
@@ -157,11 +166,20 @@ class TranslationService {
         // Mirror unavailable — fall through to machine translation.
       }
     }
+    final cacheKey = '$vnId|en|zh|${description.hashCode}';
+    final cached = _machineCache[cacheKey];
+    if (cached != null) {
+      return DescriptionTranslation(text: cached, humanTranslated: false);
+    }
     final machine = await translate(
       description,
       sourceLang: 'en',
       targetLang: 'zh',
+      cancelToken: cancelToken,
     );
+    if (machine.trim().isNotEmpty && machine.trim() != description.trim()) {
+      _machineCache[cacheKey] = machine;
+    }
     return DescriptionTranslation(text: machine, humanTranslated: false);
   }
 
@@ -169,11 +187,13 @@ class TranslationService {
   ///
   /// [sourceLang] and [targetLang] are ISO-639-1 codes (e.g. 'en', 'zh',
   /// 'ja'). For long texts the input is split on sentence/paragraph
-  /// boundaries and each chunk is translated separately.
+  /// boundaries within the UTF-8 byte budget and each chunk is translated
+  /// separately.
   Future<String> translate(
     String text, {
     String sourceLang = 'en',
     String targetLang = 'zh',
+    CancelToken? cancelToken,
   }) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return '';
@@ -185,58 +205,81 @@ class TranslationService {
         chunk,
         sourceLang,
         targetLang,
+        cancelToken: cancelToken,
       );
       translations.add(translated);
     }
     return translations.join(' ');
   }
 
-  /// Splits [text] into chunks no longer than [_maxChunkLength] characters,
-  /// preferring to break at paragraph boundaries, then sentence boundaries.
+  /// Splits [text] into chunks whose UTF-8 byte length stays within
+  /// [_maxChunkBytes], preferring paragraph then sentence boundaries and
+  /// never splitting inside a multi-byte rune.
   List<String> _splitText(String text) {
-    if (text.length <= _maxChunkLength) return [text];
+    if (_utf8Len(text) <= _maxChunkBytes) return [text];
 
     final chunks = <String>[];
-    // Split on double newlines (paragraphs) first.
     final paragraphs = text.split(RegExp(r'\n\s*\n'));
     final buffer = StringBuffer();
+    var bufferBytes = 0;
 
     void flushBuffer() {
       if (buffer.isNotEmpty) {
         chunks.add(buffer.toString().trim());
         buffer.clear();
+        bufferBytes = 0;
       }
     }
 
+    void hardSplitByBytes(String piece) {
+      final sb = StringBuffer();
+      var bytes = 0;
+      for (final rune in piece.runes) {
+        final ch = String.fromCharCode(rune);
+        final chBytes = _utf8Len(ch);
+        if (bytes > 0 && bytes + chBytes > _maxChunkBytes) {
+          chunks.add(sb.toString());
+          sb.clear();
+          bytes = 0;
+        }
+        sb.write(ch);
+        bytes += chBytes;
+      }
+      if (sb.isNotEmpty) chunks.add(sb.toString());
+    }
+
     for (final para in paragraphs) {
-      if (para.length <= _maxChunkLength) {
-        if ((buffer.length + para.length + 2) > _maxChunkLength) {
+      final paraBytes = _utf8Len(para);
+      if (paraBytes <= _maxChunkBytes) {
+        if (bufferBytes > 0 && bufferBytes + paraBytes + 2 > _maxChunkBytes) {
           flushBuffer();
         }
-        if (buffer.isNotEmpty) buffer.write('\n\n');
+        if (buffer.isNotEmpty) {
+          buffer.write('\n\n');
+          bufferBytes += 2;
+        }
         buffer.write(para);
+        bufferBytes += paraBytes;
         continue;
       }
-      // Paragraph too long: split on sentence boundaries.
       flushBuffer();
       final sentences = para.split(RegExp(r'(?<=[.!?。！？])\s+'));
       for (final sentence in sentences) {
-        if (sentence.length <= _maxChunkLength) {
-          if ((buffer.length + sentence.length + 1) > _maxChunkLength) {
+        final sBytes = _utf8Len(sentence);
+        if (sBytes <= _maxChunkBytes) {
+          if (bufferBytes > 0 && bufferBytes + sBytes + 1 > _maxChunkBytes) {
             flushBuffer();
           }
-          if (buffer.isNotEmpty) buffer.write(' ');
+          if (buffer.isNotEmpty) {
+            buffer.write(' ');
+            bufferBytes += 1;
+          }
           buffer.write(sentence);
+          bufferBytes += sBytes;
           continue;
         }
-        // Sentence still too long: hard-split.
         flushBuffer();
-        for (var i = 0; i < sentence.length; i += _maxChunkLength) {
-          final end = (i + _maxChunkLength > sentence.length)
-              ? sentence.length
-              : i + _maxChunkLength;
-          chunks.add(sentence.substring(i, end));
-        }
+        hardSplitByBytes(sentence);
       }
     }
     flushBuffer();
@@ -246,8 +289,9 @@ class TranslationService {
   Future<String> _translateChunk(
     String chunk,
     String sourceLang,
-    String targetLang,
-  ) async {
+    String targetLang, {
+    CancelToken? cancelToken,
+  }) async {
     try {
       final response = await _dio.get<Map<String, dynamic>>(
         '/get',
@@ -255,6 +299,7 @@ class TranslationService {
           'q': chunk,
           'langpair': '$sourceLang|$targetLang',
         },
+        cancelToken: cancelToken,
       );
       final data = response.data;
       if (data == null) return chunk;

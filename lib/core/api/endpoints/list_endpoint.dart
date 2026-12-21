@@ -138,23 +138,38 @@ class ListEndpoint extends BaseEndpoint<UlistEntry> {
     int? vote,
     bool removeVote = false,
     String? notes,
+    bool clearNotes = false,
     String? started,
+    bool clearStarted = false,
     String? finished,
+    bool clearFinished = false,
     List<int>? labels,
     List<int>? labelsSet,
     List<int>? labelsUnset,
   }) async {
     final body = <String, dynamic>{};
     // A missing field means "leave unchanged" in VNDB's PATCH API.
-    // Send an explicit null when the user chooses to remove their vote.
+    // Send an explicit null when the user chooses to clear a field.
     if (removeVote) {
       body['vote'] = null;
     } else if (vote != null) {
       body['vote'] = vote;
     }
-    if (notes != null) body['notes'] = notes;
-    if (started != null) body['started'] = started;
-    if (finished != null) body['finished'] = finished;
+    if (clearNotes) {
+      body['notes'] = null;
+    } else if (notes != null) {
+      body['notes'] = notes;
+    }
+    if (clearStarted) {
+      body['started'] = null;
+    } else if (started != null) {
+      body['started'] = started;
+    }
+    if (clearFinished) {
+      body['finished'] = null;
+    } else if (finished != null) {
+      body['finished'] = finished;
+    }
     if (labels != null) body['labels'] = labels;
     if (labelsSet != null) body['labels_set'] = labelsSet;
     if (labelsUnset != null) body['labels_unset'] = labelsUnset;

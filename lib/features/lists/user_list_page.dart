@@ -14,6 +14,7 @@ import '../../core/providers/endpoints_provider.dart';
 import '../../core/providers/theme_provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/title_resolver.dart';
+import '../../widgets/async_value_widget.dart';
 import '../../widgets/avatar_picker_sheet.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/section_header.dart';
@@ -271,7 +272,7 @@ class _ListTabView extends ConsumerStatefulWidget {
 class _ListTabViewState extends ConsumerState<_ListTabView>
     with AutomaticKeepAliveClientMixin {
   int _page = 1;
-  final _items = <dynamic>[];
+  final List<UlistEntry> _items = [];
   bool _hasMore = true;
   bool _loading = false;
   Object? _error;
@@ -474,6 +475,57 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
 
   Future<void> _onRefresh() async {
     await _fetch(reset: true);
+  }
+
+  /// Refreshes a single list entry in place after editing, keeping scroll
+  /// position and already loaded pages intact.
+  Future<void> _refreshSingleEntry(String vnId) async {
+    final userId = ref.read(authNotifierProvider).user?.id;
+    if (userId == null) {
+      await _fetch(reset: true);
+      return;
+    }
+    try {
+      final res = await ref.read(listEndpointProvider).getEntry(userId, vnId);
+      if (!mounted) return;
+      final idx = _items.indexWhere((e) => e.id == vnId);
+      if (idx == -1) return;
+
+      if (res.results.isEmpty) {
+        // Removed from user's list.
+        setState(() => _items.removeAt(idx));
+        return;
+      }
+
+      final fresh = res.results.first;
+      final activeLabel = widget.labelId;
+      final stillMatchesTab = activeLabel == null ||
+          fresh.labels.any((l) => l.id == activeLabel);
+
+      if (!stillMatchesTab) {
+        setState(() => _items.removeAt(idx));
+        return;
+      }
+
+      final prev = _items[idx];
+      setState(() {
+        _items[idx] = UlistEntry(
+          id: fresh.id,
+          added: prev.added,
+          voted: prev.voted,
+          lastmod: prev.lastmod,
+          vote: fresh.vote,
+          started: fresh.started,
+          finished: fresh.finished,
+          notes: fresh.notes,
+          labels: fresh.labels,
+          vn: prev.vn,
+          releases: prev.releases,
+        );
+      });
+    } catch (_) {
+      if (mounted) await _fetch(reset: true);
+    }
   }
 
   void _resetFilters() {
@@ -773,14 +825,10 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
     }
     if (_items.isEmpty && _error != null) {
       return ListView(children: [
-        const SizedBox(height: 120),
-        Center(child: Text('$_error')),
-        const SizedBox(height: 12),
-        Center(
-          child: FilledButton(
-            onPressed: () => _fetch(reset: true),
-            child: const Text('重试'),
-          ),
+        const SizedBox(height: 64),
+        VndbErrorView(
+          error: _error!,
+          onRetry: () => _fetch(reset: true),
         ),
       ]);
     }
@@ -809,7 +857,7 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
         final entry = _items[i];
         return _ListEntryTile(
           entry: entry,
-          onRefresh: _onRefresh,
+          onEdited: () => _refreshSingleEntry(entry.id),
         );
       },
     );
@@ -829,21 +877,36 @@ class _SortOption {
 }
 
 class _ListEntryTile extends ConsumerWidget {
-  const _ListEntryTile({required this.entry, required this.onRefresh});
-  final dynamic entry;
-  final Future<void> Function() onRefresh;
+  const _ListEntryTile({required this.entry, required this.onEdited});
+  final UlistEntry entry;
+  final Future<void> Function() onEdited;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final vn = entry.vn;
     final titleMode =
         ref.watch(themeNotifierProvider.select((s) => s.titleDisplay));
+    final dateDisplay =
+        ref.watch(themeNotifierProvider.select((s) => s.listDateDisplay));
+    final dateText = switch (dateDisplay) {
+      ListDateDisplay.playDates => [
+          if (entry.started != null && entry.started!.trim().isNotEmpty)
+            '开始 ${entry.started!.trim()}',
+          if (entry.finished != null && entry.finished!.trim().isNotEmpty)
+            '完成 ${entry.finished!.trim()}',
+        ].join(' · '),
+      ListDateDisplay.releaseDate =>
+        (vn?.released != null && vn!.released!.trim().isNotEmpty)
+            ? '发售 ${vn.released!.trim()}'
+            : '',
+      ListDateDisplay.none => '',
+    };
     final title = vn == null
         ? entry.id
         : TitleResolver.resolve(vn, titleMode);
-    final langs = vn?.languages as List<String>? ?? const <String>[];
-    final plats = vn?.platforms as List<String>? ?? const <String>[];
-    final labels = (entry.labels as List?) ?? const [];
+    final langs = vn?.languages ?? const <String>[];
+    final plats = vn?.platforms ?? const <String>[];
+    final labels = entry.labels;
 
     final glass = AppGlassTheme.of(context);
     final scheme = Theme.of(context).colorScheme;
@@ -855,11 +918,13 @@ class _ListEntryTile extends ConsumerWidget {
       padding: const EdgeInsets.all(12),
       borderRadius: 22,
       enableBlur: false,
-      onTap: () => context.push('/vn/${entry.id}'),
-      onLongPress: () => showDialog<void>(
+      onTap: () => context.push('/vn/${entry.id}', extra: entry),
+      onLongPress: () => showDialog<bool>(
         context: context,
         builder: (_) => ListEditDialog(vnId: entry.id),
-      ).then((_) => onRefresh()),
+      ).then((saved) {
+        if (saved == true) onEdited();
+      }),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -926,7 +991,7 @@ class _ListEntryTile extends ConsumerWidget {
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: Text(
-                          '★ ${(entry.vote / 10).toStringAsFixed(1)}',
+                          '★ ${(entry.vote! / 10).toStringAsFixed(1)}',
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w700,
@@ -947,8 +1012,8 @@ class _ListEntryTile extends ConsumerWidget {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       for (final l in labels)
-                        if (l.id is int && l.id >= 1 && l.id <= 6)
-                          VndbIcons.listImage(l.id as int, size: 16),
+                        if (l.id >= 1 && l.id <= 6)
+                          VndbIcons.listImage(l.id, size: 16),
                       if (langs.isNotEmpty) VndbIcons.langRow(langs),
                       if (plats.isNotEmpty) VndbIcons.platRow(plats),
                     ],
@@ -969,7 +1034,7 @@ class _ListEntryTile extends ConsumerWidget {
                               borderRadius: BorderRadius.circular(999),
                             ),
                             child: Text(
-                              '${l.label}',
+                              l.label,
                               style: TextStyle(
                                 fontSize: 10,
                                 fontWeight: FontWeight.w600,
@@ -981,10 +1046,21 @@ class _ListEntryTile extends ConsumerWidget {
                         .toList(),
                   ),
                 ],
-                if (entry.notes != null && entry.notes.isNotEmpty) ...[
-                  const SizedBox(height: 6),
+                if (dateText.isNotEmpty) ...[
+                  const SizedBox(height: 5),
                   Text(
-                    entry.notes,
+                    dateText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          fontSize: 11,
+                        ),
+                  ),
+                ],
+                if (entry.notes != null && entry.notes!.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    entry.notes!,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.bodySmall,

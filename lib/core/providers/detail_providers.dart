@@ -52,6 +52,7 @@ final vnRatingRankProvider =
 /// 用于"加入列表"对话框预填已有 vote / notes / labels。
 final userVnListEntryProvider =
     FutureProvider.autoDispose.family<UlistEntry?, String>((ref, vnId) async {
+  keepAliveFor(ref, const Duration(minutes: 5));
   final userId = ref.watch(authNotifierProvider.select((s) => s.user?.id));
   if (userId == null) return null;
   try {

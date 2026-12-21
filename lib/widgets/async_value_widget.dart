@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/api/vndb_client.dart';
+import 'glass_surface.dart';
 
 /// Renders an [AsyncValue] with loading/error/data states.
 class AsyncValueWidget<T> extends StatelessWidget {
@@ -24,7 +25,7 @@ class AsyncValueWidget<T> extends StatelessWidget {
       data: data,
       loading: () =>
           loading ?? const Center(child: CircularProgressIndicator()),
-      error: (error, _) => _ErrorView(
+      error: (error, _) => VndbErrorView(
         error: error,
         onRetry: errorRetry,
       ),
@@ -51,7 +52,8 @@ class SliverAsyncValueWidget<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     return value.when(
       data: data,
-      loading: () => loading ??
+      loading: () =>
+          loading ??
           const SliverToBoxAdapter(
             child: Padding(
               padding: EdgeInsets.all(24),
@@ -59,7 +61,7 @@ class SliverAsyncValueWidget<T> extends StatelessWidget {
             ),
           ),
       error: (error, _) => SliverToBoxAdapter(
-        child: _ErrorView(
+        child: VndbErrorView(
           error: error,
           onRetry: errorRetry,
         ),
@@ -68,52 +70,88 @@ class SliverAsyncValueWidget<T> extends StatelessWidget {
   }
 }
 
-class _ErrorView extends StatelessWidget {
-  const _ErrorView({required this.error, this.onRetry});
+/// Reusable frosted-glass error card displaying friendly Chinese messages.
+class VndbErrorView extends StatelessWidget {
+  const VndbErrorView({
+    super.key,
+    required this.error,
+    this.onRetry,
+    this.compact = false,
+  });
 
   final Object error;
   final VoidCallback? onRetry;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
-    final message = error is VndbApiException
-        ? (error as VndbApiException).message
-        : error.toString();
-    final isThrottled = error is VndbApiException &&
-        (error as VndbApiException).isThrottled;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              isThrottled ? Icons.hourglass_empty : Icons.error_outline,
-              size: 48,
-              color: Theme.of(context).colorScheme.error,
+    final scheme = Theme.of(context).colorScheme;
+    final apiError = error is VndbApiException ? error as VndbApiException : null;
+    final isThrottled = apiError?.isThrottled == true;
+    final isNetwork = apiError?.statusCode == 0 ||
+        error.toString().toLowerCase().contains('failed host lookup') ||
+        error.toString().toLowerCase().contains('socketexception') ||
+        error.toString().toLowerCase().contains('timeout');
+
+    final icon = isThrottled
+        ? Icons.hourglass_bottom_rounded
+        : (isNetwork ? Icons.wifi_off_rounded : Icons.error_outline_rounded);
+    final title = isThrottled
+        ? '请求过于频繁'
+        : (isNetwork ? '网络连接异常' : '加载失败');
+    final message = friendlyErrorMessage(error);
+
+    final card = GlassCard(
+      margin: EdgeInsets.symmetric(horizontal: compact ? 12 : 24, vertical: 16),
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 16 : 22,
+        vertical: compact ? 16 : 24,
+      ),
+      borderRadius: 24,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: compact ? 44 : 54,
+            height: compact ? 44 : 54,
+            decoration: BoxDecoration(
+              color: (isThrottled ? scheme.primary : scheme.error)
+                  .withValues(alpha: 0.14),
+              shape: BoxShape.circle,
             ),
-            const SizedBox(height: 12),
-            Text(
-              isThrottled ? '请求过于频繁，请稍后再试' : '加载失败',
-              style: Theme.of(context).textTheme.titleMedium,
+            child: Icon(
+              icon,
+              size: compact ? 22 : 26,
+              color: isThrottled ? scheme.primary : scheme.error,
             ),
-            const SizedBox(height: 8),
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodySmall,
+          ),
+          SizedBox(height: compact ? 10 : 14),
+          Text(
+            title,
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            message,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  height: 1.45,
+                ),
+          ),
+          if (onRetry != null) ...[
+            SizedBox(height: compact ? 12 : 18),
+            FilledButton.icon(
+              onPressed: onRetry,
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: const Text('重试'),
             ),
-            if (onRetry != null) ...[
-              const SizedBox(height: 16),
-              FilledButton.icon(
-                onPressed: onRetry,
-                icon: const Icon(Icons.refresh),
-                label: const Text('重试'),
-              ),
-            ],
           ],
-        ),
+        ],
       ),
     );
+
+    return compact ? card : Center(child: card);
   }
 }

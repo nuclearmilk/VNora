@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:vnora/core/api/endpoints/list_endpoint.dart';
 import 'package:vnora/core/api/vndb_client.dart';
 import 'package:vnora/core/models/user_info.dart';
 import 'package:vnora/core/models/vn.dart';
@@ -17,18 +18,30 @@ import 'package:vnora/core/theme/app_theme.dart';
 import 'package:vnora/core/theme/title_resolver.dart';
 import 'package:vnora/widgets/glass_surface.dart';
 import 'package:vnora/widgets/themed_background.dart';
+import 'package:vnora/widgets/vndb_rich_text.dart';
 
 class _FakeVndbClient extends VndbClient {
-  _FakeVndbClient(this._handler);
+  _FakeVndbClient(this._handler, {this.onPatch});
 
   final Future<Map<String, dynamic>> Function(String path) _handler;
+  final void Function(String path, Map<String, dynamic> body)? onPatch;
 
   @override
   Future<Map<String, dynamic>> get(
     String path, {
     Map<String, dynamic>? queryParameters,
+    dynamic cancelToken,
   }) {
     return _handler(path);
+  }
+
+  @override
+  Future<void> patch(
+    String path, {
+    Map<String, dynamic> body = const {},
+    dynamic cancelToken,
+  }) async {
+    onPatch?.call(path, body);
   }
 }
 
@@ -557,6 +570,94 @@ void main() {
           .widget<Positioned>(find.byType(Positioned).first)
           .left!;
       expect(midLeft, greaterThan(initialLeft));
+    });
+  });
+
+  group('VNora fixes & VndbRichText', () {
+    test('ListEndpoint.patchList sends explicit null when clearing fields', () async {
+      String? capturedPath;
+      Map<String, dynamic>? capturedBody;
+      final client = _FakeVndbClient(
+        (_) async => const {},
+        onPatch: (path, body) {
+          capturedPath = path;
+          capturedBody = body;
+        },
+      );
+      final endpoint = ListEndpoint(client);
+
+      await endpoint.patchList(
+        'v17',
+        clearNotes: true,
+        clearStarted: true,
+        clearFinished: true,
+      );
+
+      expect(capturedPath, '/ulist/v17');
+      expect(capturedBody!.containsKey('notes'), isTrue);
+      expect(capturedBody!['notes'], isNull);
+      expect(capturedBody!.containsKey('started'), isTrue);
+      expect(capturedBody!['started'], isNull);
+      expect(capturedBody!.containsKey('finished'), isTrue);
+      expect(capturedBody!['finished'], isNull);
+    });
+
+    testWidgets('VndbRichText renders BBCode and reveals spoiler on tap',
+        (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(seedColor: const Color(0xFFFF5C9E)),
+          home: const Scaffold(
+            body: Padding(
+              padding: EdgeInsets.all(16),
+              child: VndbRichText(
+                text: 'Intro [b]bold[/b] and [spoiler]secret ending[/spoiler].',
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final richText = tester.widget<SelectableText>(find.byType(SelectableText));
+      expect(richText.textSpan!.toPlainText(), contains('bold'));
+      expect(richText.textSpan!.toPlainText(), contains('【剧透，点击显示】'));
+      expect(richText.textSpan!.toPlainText(), isNot(contains('secret ending')));
+    });
+
+    test('friendlyErrorMessage converts network and HTTP errors to Chinese', () {
+      expect(
+        friendlyErrorMessage(
+          VndbApiException(0, "Network error: Failed host lookup: 'api.vndb.org'"),
+        ),
+        contains('无法连接到 VNDB 服务器'),
+      );
+      expect(
+        friendlyErrorMessage(VndbApiException(401, 'Unauthorized')),
+        contains('重新登录'),
+      );
+      expect(
+        friendlyErrorMessage(VndbApiException(503, 'Service Unavailable')),
+        contains('503'),
+      );
+    });
+
+    test('ThemeNotifier persists listDateDisplay setting', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final notifier = ThemeNotifier(prefs);
+
+      expect(notifier.state.listDateDisplay, ListDateDisplay.playDates);
+      await notifier.setListDateDisplay(ListDateDisplay.releaseDate);
+      expect(prefs.getString('list_date_display'), 'releaseDate');
+
+      final reloaded = ThemeNotifier(prefs);
+      expect(reloaded.state.listDateDisplay, ListDateDisplay.releaseDate);
+
+      await reloaded.setListDateDisplay(ListDateDisplay.none);
+      expect(ThemeNotifier(prefs).state.listDateDisplay, ListDateDisplay.none);
+
+      notifier.dispose();
+      reloaded.dispose();
     });
   });
 }

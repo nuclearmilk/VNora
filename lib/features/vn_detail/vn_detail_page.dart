@@ -1,9 +1,13 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/api/vndb_client.dart';
+import '../../core/constants/app_constants.dart';
+import '../../core/models/list_entry.dart';
 import '../../core/models/release.dart';
 import '../../core/models/character.dart';
 import '../../core/models/vn.dart';
@@ -22,26 +26,37 @@ import '../../widgets/glass_surface.dart';
 import '../../widgets/nsf_image.dart';
 import '../../widgets/section_header.dart';
 import '../../widgets/vndb_icons.dart';
+import '../../widgets/vndb_rich_text.dart';
 import 'length_vote_page.dart';
 import 'list_edit_dialog.dart';
 import 'vote_dialog.dart';
 
 /// Detailed view for a single visual novel.
 class VnDetailPage extends ConsumerWidget {
-  const VnDetailPage({super.key, required this.id});
+  const VnDetailPage({
+    super.key,
+    required this.id,
+    this.initialListEntry,
+  });
 
   final String id;
+  final UlistEntry? initialListEntry;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final vn = ref.watch(vnDetailProvider(id));
-    // Kick off releases and characters requests in parallel with vnDetailProvider.
+    // Kick off releases, characters, and user list entry in parallel with vnDetailProvider.
     ref.listen(releasesByVnProvider(id), (_, __) {});
     ref.listen(charactersByVnProvider(id), (_, __) {});
+    ref.listen(userVnListEntryProvider(id), (_, __) {});
     return Scaffold(
       body: AsyncValueWidget(
         value: vn,
-        data: (data) => _VnDetailView(vn: data, id: id),
+        data: (data) => _VnDetailView(
+          vn: data,
+          id: id,
+          initialListEntry: initialListEntry,
+        ),
         errorRetry: () => ref.invalidate(vnDetailProvider(id)),
       ),
       floatingActionButton: vn.maybeWhen(
@@ -73,10 +88,15 @@ class _AddToListFab extends ConsumerWidget {
 }
 
 class _VnDetailView extends ConsumerStatefulWidget {
-  const _VnDetailView({required this.vn, required this.id});
+  const _VnDetailView({
+    required this.vn,
+    required this.id,
+    this.initialListEntry,
+  });
 
   final Vn vn;
   final String id;
+  final UlistEntry? initialListEntry;
 
   @override
   ConsumerState<_VnDetailView> createState() => _VnDetailViewState();
@@ -108,6 +128,9 @@ class _VnDetailViewState extends ConsumerState<_VnDetailView>
     final releases = ref.watch(releasesByVnProvider(widget.id));
     final characters = ref.watch(charactersByVnProvider(widget.id));
     final ratingRank = ref.watch(vnRatingRankProvider(widget.id));
+    final userListEntry = ref.watch(userVnListEntryProvider(widget.id));
+    final canWriteList =
+        ref.watch(authNotifierProvider.select((s) => s.canWriteList));
     final titleMode =
         ref.watch(themeNotifierProvider.select((s) => s.titleDisplay));
     final displayTitle = TitleResolver.resolve(vn, titleMode);
@@ -176,6 +199,8 @@ class _VnDetailViewState extends ConsumerState<_VnDetailView>
                       height: 168,
                       child: nsfImageFromRef(
                         vn.image,
+                        width: 118,
+                        height: 168,
                         fit: BoxFit.cover,
                         placeholder: Container(
                           color: scheme.surfaceContainerHighest,
@@ -239,42 +264,55 @@ class _VnDetailViewState extends ConsumerState<_VnDetailView>
                       ],
                       const SizedBox(height: 10),
                       if (vn.developers.isNotEmpty)
-                        Text(
-                          vn.developers.map((d) => d.name).join(', '),
-                          style:
-                              Theme.of(context).textTheme.bodySmall?.copyWith(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                    color: scheme.primary,
-                                  ),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: glass.pillBg,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              [
-                                vn.devStatusLabel,
-                                if (vn.released != null) vn.released!,
-                              ].join(' · '),
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: scheme.primary,
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            for (final dev in vn.developers)
+                              _ClickableDeveloper(
+                                name: dev.name,
+                                onTap: dev.id.isNotEmpty
+                                    ? () => context.push('/producer/${dev.id}')
+                                    : null,
                               ),
-                            ),
-                          ),
-                        ],
+                          ],
+                        ),
+                      if ((vn.released != null &&
+                              vn.released!.trim().isNotEmpty) ||
+                          vn.devstatus != 0) ...[
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            if (vn.released != null &&
+                                vn.released!.trim().isNotEmpty)
+                              _HeaderPill(
+                                text: '发售时间 · ${vn.released!.trim()}',
+                                backgroundColor: glass.pillBg,
+                                foregroundColor: scheme.primary,
+                              ),
+                            if (vn.devstatus == 1)
+                              _HeaderPill(
+                                text: '开发中',
+                                backgroundColor: glass.pillBg,
+                                foregroundColor: scheme.onSurfaceVariant,
+                              )
+                            else if (vn.devstatus == 2)
+                              _HeaderPill(
+                                text: '已取消',
+                                backgroundColor:
+                                    scheme.errorContainer.withValues(alpha: 0.75),
+                                foregroundColor: scheme.onErrorContainer,
+                              ),
+                          ],
+                        ),
+                      ],
+                      _UserListStatusBadges(
+                        vnId: vn.id,
+                        entryAsync: userListEntry,
+                        initialEntry: widget.initialListEntry,
+                        canEdit: canWriteList,
                       ),
                     ],
                   ),
@@ -464,6 +502,173 @@ class _VnDetailViewState extends ConsumerState<_VnDetailView>
         ref.invalidate(vnDetailProvider(vn.id));
       }
     });
+  }
+}
+
+/// A clickable developer name under the VN title that opens `/producer/:id`.
+class _ClickableDeveloper extends StatelessWidget {
+  const _ClickableDeveloper({required this.name, this.onTap});
+
+  final String name;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
+    final content = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: Text(
+            name,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: primary,
+                ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        if (onTap != null)
+          Icon(
+            Icons.chevron_right_rounded,
+            size: 16,
+            color: primary.withValues(alpha: 0.8),
+          ),
+      ],
+    );
+    if (onTap == null) return content;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: content,
+        ),
+      ),
+    );
+  }
+}
+
+class _HeaderPill extends StatelessWidget {
+  const _HeaderPill({
+    required this.text,
+    required this.backgroundColor,
+    required this.foregroundColor,
+    this.leading,
+    this.onTap,
+  });
+
+  final String text;
+  final Color backgroundColor;
+  final Color foregroundColor;
+  final Widget? leading;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final pill = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: backgroundColor,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (leading != null) ...[
+            leading!,
+            const SizedBox(width: 4),
+          ],
+          Flexible(
+            child: Text(
+              text,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: foregroundColor,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+    );
+    if (onTap == null) return pill;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: pill,
+      ),
+    );
+  }
+}
+
+/// Renders the user's own list status labels below the release date.
+/// When a label is `Finished` and the user has filled in a finish date,
+/// that date is appended; otherwise only the label name is shown.
+class _UserListStatusBadges extends StatelessWidget {
+  const _UserListStatusBadges({
+    required this.vnId,
+    required this.entryAsync,
+    this.initialEntry,
+    required this.canEdit,
+  });
+
+  final String vnId;
+  final AsyncValue<UlistEntry?> entryAsync;
+  final UlistEntry? initialEntry;
+  final bool canEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    final entry = entryAsync.hasValue ? entryAsync.valueOrNull : initialEntry;
+    if (entry == null) return const SizedBox.shrink();
+
+    final statusLabels = entry.labels
+        .where((l) => l.id != 0 && l.id != AppConstants.labelVoted)
+        .toList();
+    if (statusLabels.isEmpty) return const SizedBox.shrink();
+
+    final finishedDate = entry.finished?.trim();
+    final hasFinishedDate = finishedDate != null && finishedDate.isNotEmpty;
+    final scheme = Theme.of(context).colorScheme;
+    final glass = AppGlassTheme.of(context);
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 4,
+        children: [
+          for (final l in statusLabels)
+            _HeaderPill(
+              leading: l.id >= 1 && l.id <= 6
+                  ? VndbIcons.listImage(l.id, size: 13)
+                  : null,
+              text: (l.id == AppConstants.labelFinished ||
+                          l.label.toLowerCase() == 'finished') &&
+                      hasFinishedDate
+                  ? '${l.label} · $finishedDate'
+                  : l.label,
+              backgroundColor: glass.pillBg,
+              foregroundColor: scheme.primary,
+              onTap: canEdit
+                  ? () => showDialog<void>(
+                        context: context,
+                        builder: (_) => ListEditDialog(vnId: vnId),
+                      )
+                  : null,
+            ),
+        ],
+      ),
+    );
   }
 }
 
@@ -805,15 +1010,25 @@ class _DescriptionSection extends ConsumerStatefulWidget {
 
 class _DescriptionSectionState extends ConsumerState<_DescriptionSection> {
   static final _translator = TranslationService();
+  CancelToken? _cancelToken;
   String? _translated;
   bool _humanTranslated = false;
   bool _translating = false;
   bool _showTranslated = false;
   String? _error;
 
+  @override
+  void dispose() {
+    _cancelToken?.cancel();
+    super.dispose();
+  }
+
   Future<void> _translate() async {
     final desc = widget.description;
     if (desc == null || desc.isEmpty) return;
+    _cancelToken?.cancel();
+    final cancelToken = CancelToken();
+    _cancelToken = cancelToken;
     setState(() {
       _translating = true;
       _error = null;
@@ -827,8 +1042,9 @@ class _DescriptionSectionState extends ConsumerState<_DescriptionSection> {
         widget.vnId ?? '',
         desc,
         useHumanTranslation: isZh,
+        cancelToken: cancelToken,
       );
-      if (!mounted) return;
+      if (!mounted || cancelToken.isCancelled) return;
       setState(() {
         _translated = result.text;
         _humanTranslated = result.humanTranslated;
@@ -836,9 +1052,9 @@ class _DescriptionSectionState extends ConsumerState<_DescriptionSection> {
         _showTranslated = true;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || cancelToken.isCancelled) return;
       setState(() {
-        _error = '$e';
+        _error = friendlyErrorMessage(e);
         _translating = false;
       });
     }
@@ -949,8 +1165,8 @@ class _DescriptionSectionState extends ConsumerState<_DescriptionSection> {
           ),
           const SizedBox(height: 10),
           if (_showTranslated && _translated != null) ...[
-            SelectableText(
-              _translated!,
+            VndbRichText(
+              text: _translated!,
               style: Theme.of(context)
                   .textTheme
                   .bodyMedium
@@ -969,8 +1185,8 @@ class _DescriptionSectionState extends ConsumerState<_DescriptionSection> {
                   ),
             ),
           ] else
-            SelectableText(
-              desc,
+            VndbRichText(
+              text: desc,
               style: Theme.of(context)
                   .textTheme
                   .bodyMedium
@@ -1001,7 +1217,7 @@ class _DescriptionSectionState extends ConsumerState<_DescriptionSection> {
 /// - Summary mode: collapses the list to the top-rated tags per category.
 class _CollapsibleTagsSection extends StatefulWidget {
   const _CollapsibleTagsSection({required this.tags});
-  final List<dynamic> tags;
+  final List<VnTag> tags;
 
   @override
   State<_CollapsibleTagsSection> createState() =>
@@ -1022,10 +1238,10 @@ class _CollapsibleTagsSectionState extends State<_CollapsibleTagsSection> {
     final filtered = widget.tags.where((t) {
       if (_category != null && t.category != _category) return false;
       // Hide tags whose spoiler level exceeds the chosen threshold.
-      if ((t.spoiler as int) > _spoilerLevel) return false;
+      if (t.spoiler > _spoilerLevel) return false;
       return true;
     }).toList()
-      ..sort((a, b) => (b.rating as num).compareTo(a.rating as num));
+      ..sort((a, b) => b.rating.compareTo(a.rating));
 
     final visible = _summary && filtered.length > _summaryCount
         ? filtered.sublist(0, _summaryCount)
@@ -1089,16 +1305,15 @@ class _CollapsibleTagsSectionState extends State<_CollapsibleTagsSection> {
               spacing: 6,
               runSpacing: 6,
               children: visible.map<Widget>((t) {
-                final lie = (t.lie as bool?) == true;
                 return GlassChip(
-                  leading: lie
+                  leading: t.lie
                       ? const Icon(Icons.close, size: 14)
-                      : (_spoilerLevel > 0 && (t.spoiler as int) > 0
+                      : (_spoilerLevel > 0 && t.spoiler > 0
                           ? const Icon(Icons.warning_amber, size: 14)
                           : null),
                   // 标签优先显示中文译名,无译名时回退英文原名。
                   label:
-                      '${VndbZh.tagShort(t.id as String, t.name as String)} (${(t.rating as num).toStringAsFixed(1)})',
+                      '${VndbZh.tagShort(t.id, t.name)} (${t.rating.toStringAsFixed(1)})',
                   onTap: () => context.push('/tag/${t.id}'),
                 );
               }).toList(),
@@ -1257,10 +1472,16 @@ class _ReleaseGroups extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final groups = <String, List<Release>>{};
+    final seenIdsByLang = <String, Set<String>>{};
     for (final r in releases) {
-      final langs = r.languages.map((l) => l.lang).toList();
-      final key = langs.isEmpty ? '未知' : langs.first;
-      groups.putIfAbsent(key, () => []).add(r);
+      final langs = r.languages.map((l) => l.lang).toSet();
+      final keysForRelease = langs.isEmpty ? const {'未知'} : langs;
+      for (final key in keysForRelease) {
+        final seen = seenIdsByLang.putIfAbsent(key, () => <String>{});
+        if (seen.add(r.id)) {
+          groups.putIfAbsent(key, () => []).add(r);
+        }
+      }
     }
     final keys = groups.keys.toList()..sort();
     return Column(

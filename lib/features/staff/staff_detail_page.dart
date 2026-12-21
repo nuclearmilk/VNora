@@ -262,6 +262,18 @@ class _StaffVnsSection extends StatelessWidget {
         return '剧本';
       case 'director':
         return '导演';
+      case 'chardesign':
+        return '人设';
+      case 'art':
+        return '原画 / 美术';
+      case 'music':
+        return '作曲';
+      case 'translator':
+        return '翻译';
+      case 'editor':
+        return '编辑';
+      case 'qa':
+        return '质检';
       case 'staff':
         return '制作人员';
       default:
