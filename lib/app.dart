@@ -7,8 +7,10 @@ import 'core/providers/auth_provider.dart';
 import 'core/providers/locale_provider.dart';
 import 'core/providers/theme_provider.dart';
 import 'core/router/app_router.dart';
+import 'core/services/update_checker.dart';
 import 'core/theme/app_theme.dart';
 import 'widgets/themed_background.dart';
+import 'widgets/update_dialog.dart';
 
 /// Cache key avoiding repeated [ColorScheme.fromSeed] computation on
 /// unrelated auth/locale rebuilds.
@@ -20,10 +22,65 @@ typedef _ThemeCacheKey = ({
 });
 
 /// The root widget of the application.
-class VndbApp extends ConsumerWidget {
+class VndbApp extends ConsumerStatefulWidget {
   const VndbApp({super.key});
 
+  @override
+  ConsumerState<VndbApp> createState() => _VndbAppState();
+}
+
+class _VndbAppState extends ConsumerState<VndbApp> {
   static final Map<_ThemeCacheKey, ThemeData> _themeCache = {};
+  bool _autoUpdateScheduled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scheduleSilentUpdateCheck();
+    });
+  }
+
+  void _scheduleSilentUpdateCheck() {
+    if (_autoUpdateScheduled) return;
+    _autoUpdateScheduled = true;
+    Future<void>.delayed(const Duration(milliseconds: 1500), () async {
+      if (!mounted) return;
+      final prefsNotifier = ref.read(autoUpdatePrefsProvider.notifier);
+      if (!ref.read(autoUpdatePrefsProvider).shouldAutoCheck()) return;
+
+      final result = await ref.read(updateCheckerProvider).check();
+      if (!mounted || result.isError || !result.hasUpdate) return;
+      if (!ref.read(autoUpdatePrefsProvider).shouldAutoCheck()) return;
+
+      final navContext = rootNavigatorKey.currentContext;
+      if (navContext == null || !navContext.mounted) return;
+
+      await showUpdateAvailableDialog(
+        navContext,
+        result,
+        isAutoPrompt: true,
+        onSnooze7Days: () async {
+          await prefsNotifier.snoozeForDays(7);
+          final ctx = rootNavigatorKey.currentContext;
+          if (ctx != null && ctx.mounted) {
+            ScaffoldMessenger.of(ctx).showSnackBar(
+              const SnackBar(content: Text('已暂停更新提醒 7 天')),
+            );
+          }
+        },
+        onNeverRemind: () async {
+          await prefsNotifier.setEnabled(false);
+          final ctx = rootNavigatorKey.currentContext;
+          if (ctx != null && ctx.mounted) {
+            ScaffoldMessenger.of(ctx).showSnackBar(
+              const SnackBar(content: Text('已关闭自动检查更新，可在设置中重新开启')),
+            );
+          }
+        },
+      );
+    });
+  }
 
   static ThemeData _resolveTheme(
     ThemeSettings theme, {
@@ -60,7 +117,7 @@ class VndbApp extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final router = ref.watch(appRouterProvider);
     final authStatus = ref.watch(authNotifierProvider.select((s) => s.status));
     final theme = ref.watch(themeNotifierProvider);

@@ -14,6 +14,11 @@ class ListEndpoint extends BaseEndpoint<UlistEntry> {
       'vn{title, alttitle, titles{lang,title,main}, released, image{id,url,thumbnail,thumbnail_dims},'
       'languages, platforms, devstatus, rating, votecount}';
 
+  static const String exportFields =
+      'id, added, voted, lastmod, vote, started, finished, notes,'
+      'labels{id,label}, releases{id, list_status},'
+      'vn{title, alttitle}';
+
   static const String entryFields =
       'id, vote, started, finished, notes, labels{id,label}';
 
@@ -37,6 +42,7 @@ class ListEndpoint extends BaseEndpoint<UlistEntry> {
     int page = 1,
     int results = 50,
     Object? extraFilters,
+    String? fields,
   }) {
     Object filters;
     if (labelId != null) {
@@ -52,7 +58,7 @@ class ListEndpoint extends BaseEndpoint<UlistEntry> {
     }
     return query(
       filters: filters,
-      fields: listFields,
+      fields: fields ?? listFields,
       sort: sort,
       reverse: reverse,
       results: results,

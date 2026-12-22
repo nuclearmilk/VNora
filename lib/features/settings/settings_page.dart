@@ -19,6 +19,7 @@ import '../../core/theme/app_backgrounds.dart';
 import '../../widgets/avatar_picker_sheet.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/section_header.dart';
+import '../../widgets/update_dialog.dart';
 
 /// Settings page: token management, appearance, language, WebView login, links.
 class SettingsPage extends ConsumerStatefulWidget {
@@ -92,50 +93,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }
 
   void _showUpdateDialog(UpdateResult result) {
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('发现新版本'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('当前版本: v${result.currentVersion}'),
-            Text('最新版本: v${result.latestVersion}'),
-            if (result.releaseNotes != null &&
-                result.releaseNotes!.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              const Text(
-                '更新内容:',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                result.releaseNotes!,
-                style: const TextStyle(fontSize: 13),
-                maxLines: 8,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ],
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('稍后再说'),
-          ),
-          FilledButton.icon(
-            icon: const Icon(Icons.download),
-            label: const Text('前往下载'),
-            onPressed: () {
-              Navigator.pop(ctx);
-              final url = result.releaseUrl ?? AppLinks.latestReleaseUrl;
-              launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
-            },
-          ),
-        ],
-      ),
-    );
+    showUpdateAvailableDialog(context, result, isAutoPrompt: false);
+  }
+
+  String _formatSnoozeDate(int millis) {
+    final dt = DateTime.fromMillisecondsSinceEpoch(millis);
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    return '${dt.year}-$m-$d';
   }
 
   @override
@@ -145,6 +110,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final theme = ref.watch(themeNotifierProvider);
     final locale = ref.watch(localeNotifierProvider);
     final appVersion = ref.watch(appVersionProvider);
+    final autoUpdate = ref.watch(autoUpdatePrefsProvider);
 
     return Scaffold(
       appBar: AppBar(title: Text(l10n.tr('settings'))),
@@ -645,6 +611,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ],
             ),
           ),
+          const _SectionTitle('数据与备份', icon: Icons.import_export_rounded),
+          GlassGroupCard(
+            margin: const EdgeInsets.symmetric(horizontal: 12),
+            children: [
+              ListTile(
+                leading: const Icon(Icons.import_export_rounded),
+                title: const Text('列表导入 / 导出 (VNDB XML)'),
+                subtitle: const Text('支持访客本地列表与账号同步（测试版）'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => context.push('/list-backup'),
+              ),
+            ],
+          ),
           _SectionTitle(l10n.tr('about'), icon: Icons.info_outline_rounded),
           GlassGroupCard(
             margin: const EdgeInsets.symmetric(horizontal: 12),
@@ -657,6 +636,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   loading: () => const Text('读取中…'),
                   error: (_, __) => const Text('未知'),
                 ),
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.update_rounded),
+                title: const Text('自动检查新版本'),
+                subtitle: Text(
+                  !autoUpdate.enabled
+                      ? '已关闭'
+                      : autoUpdate.isSnoozed()
+                          ? '已暂停提醒至 ${_formatSnoozeDate(autoUpdate.snoozeUntilMs!)}'
+                          : '启动时在后台静默检查更新',
+                ),
+                value: autoUpdate.enabled,
+                onChanged: (v) =>
+                    ref.read(autoUpdatePrefsProvider.notifier).setEnabled(v),
               ),
               ListTile(
                 leading: _checkingUpdate

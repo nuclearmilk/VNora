@@ -1,8 +1,10 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../constants/app_constants.dart';
+import '../providers/prefs_provider.dart';
 
 /// Result of an update check.
 class UpdateResult {
@@ -130,4 +132,70 @@ final updateCheckerProvider = Provider<UpdateChecker>((ref) {
 /// Reads the installed application's version generated from pubspec.yaml.
 final appVersionProvider = FutureProvider<String>((ref) async {
   return (await PackageInfo.fromPlatform()).version;
+});
+
+/// Persisted preferences controlling silent startup auto-update checks.
+class AutoUpdatePrefs {
+  const AutoUpdatePrefs({
+    this.enabled = true,
+    this.snoozeUntilMs,
+  });
+
+  /// Defaults to `true` so new versions are checked silently on launch.
+  final bool enabled;
+
+  /// Epoch milliseconds until which auto-update popups are snoozed.
+  final int? snoozeUntilMs;
+
+  bool isSnoozed([DateTime? now]) {
+    if (snoozeUntilMs == null) return false;
+    final current = (now ?? DateTime.now()).millisecondsSinceEpoch;
+    return current < snoozeUntilMs!;
+  }
+
+  bool shouldAutoCheck([DateTime? now]) => enabled && !isSnoozed(now);
+}
+
+/// Manages auto-update check preferences (`enabled` + 7-day snooze).
+class AutoUpdatePrefsNotifier extends StateNotifier<AutoUpdatePrefs> {
+  AutoUpdatePrefsNotifier(this._prefs) : super(_readInitial(_prefs));
+
+  final SharedPreferences _prefs;
+
+  static AutoUpdatePrefs _readInitial(SharedPreferences prefs) {
+    final enabled = prefs.getBool(AppConstants.autoCheckUpdateKey) ?? true;
+    final snoozeUntilMs = prefs.getInt(AppConstants.autoUpdateSnoozeUntilKey);
+    return AutoUpdatePrefs(enabled: enabled, snoozeUntilMs: snoozeUntilMs);
+  }
+
+  Future<void> setEnabled(bool value) async {
+    await _prefs.setBool(AppConstants.autoCheckUpdateKey, value);
+    if (value) {
+      await _prefs.remove(AppConstants.autoUpdateSnoozeUntilKey);
+      state = const AutoUpdatePrefs(enabled: true, snoozeUntilMs: null);
+    } else {
+      state = AutoUpdatePrefs(
+        enabled: false,
+        snoozeUntilMs: state.snoozeUntilMs,
+      );
+    }
+  }
+
+  Future<void> snoozeForDays(int days, {DateTime? now}) async {
+    final until = (now ?? DateTime.now())
+        .add(Duration(days: days))
+        .millisecondsSinceEpoch;
+    await _prefs.setInt(AppConstants.autoUpdateSnoozeUntilKey, until);
+    state = AutoUpdatePrefs(enabled: state.enabled, snoozeUntilMs: until);
+  }
+
+  Future<void> clearSnooze() async {
+    await _prefs.remove(AppConstants.autoUpdateSnoozeUntilKey);
+    state = AutoUpdatePrefs(enabled: state.enabled, snoozeUntilMs: null);
+  }
+}
+
+final autoUpdatePrefsProvider =
+    StateNotifierProvider<AutoUpdatePrefsNotifier, AutoUpdatePrefs>((ref) {
+  return AutoUpdatePrefsNotifier(ref.watch(sharedPreferencesProvider));
 });

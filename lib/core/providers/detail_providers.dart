@@ -8,6 +8,7 @@ import '../models/query_result.dart';
 import '../models/release.dart';
 import '../models/staff.dart';
 import '../models/vn.dart';
+import '../services/local_list_service.dart';
 import 'auth_provider.dart';
 import 'cache_utils.dart';
 import 'endpoints_provider.dart';
@@ -48,13 +49,21 @@ final vnRatingRankProvider =
   return (result.count ?? 0) + 1;
 });
 
-/// 当前用户在某 VN 上的列表记录，未登录或不在列表中返回 null。
-/// 用于"加入列表"对话框预填已有 vote / notes / labels。
+/// 当前用户在某 VN 上的列表记录：
+/// - 已登录：从 VNDB API 读取
+/// - 未登录（游客模式）：从本地访客列表读取
 final userVnListEntryProvider =
     FutureProvider.autoDispose.family<UlistEntry?, String>((ref, vnId) async {
   keepAliveFor(ref, const Duration(minutes: 5));
   final userId = ref.watch(authNotifierProvider.select((s) => s.user?.id));
-  if (userId == null) return null;
+  if (userId == null) {
+    final local = ref.watch(localListServiceProvider);
+    if (!local.loaded) {
+      await ref.read(localListServiceProvider.notifier).ensureLoaded();
+      return ref.read(localListServiceProvider).getUlistEntry(vnId);
+    }
+    return local.getUlistEntry(vnId);
+  }
   try {
     final result =
         await ref.watch(listEndpointProvider).getEntry(userId, vnId);
@@ -132,13 +141,15 @@ final userLabelsProvider = StateNotifierProvider.autoDispose<
   final endpoint = ref.watch(listEndpointProvider);
 
   if (userId == null) {
+    final localLabels =
+        ref.watch(localListServiceProvider.select((s) => s.labelDefsWithCounts));
     return SwrNotifier<List<UlistLabelDef>>(
       prefs: prefs,
       cacheKey: '${AppConstants.cacheUserLabelsPrefix}guest',
       fetcher: () async => const <String, dynamic>{'labels': []},
-      parser: (_) => const <UlistLabelDef>[],
+      parser: (_) => localLabels,
       shouldSkipInitialRefresh: (_) => true,
-    );
+    )..state = AsyncValue.data(localLabels);
   }
 
   return SwrNotifier<List<UlistLabelDef>>(
@@ -157,7 +168,14 @@ final userListTotalCountProvider =
     FutureProvider.autoDispose<int?>((ref) async {
   keepAliveFor(ref, const Duration(minutes: 10));
   final userId = ref.watch(authNotifierProvider.select((s) => s.user?.id));
-  if (userId == null) return null;
+  if (userId == null) {
+    final local = ref.watch(localListServiceProvider);
+    if (!local.loaded) {
+      await ref.read(localListServiceProvider.notifier).ensureLoaded();
+      return ref.read(localListServiceProvider).totalCount;
+    }
+    return local.totalCount;
+  }
   try {
     return await ref.watch(listEndpointProvider).getCount(userId);
   } catch (_) {

@@ -11,6 +11,7 @@ import '../../features/characters/character_detail_page.dart';
 import '../../features/characters/character_list_page.dart';
 import '../../features/history/browsing_history_page.dart';
 import '../../features/home/home_page.dart';
+import '../../features/lists/list_import_export_page.dart';
 import '../../features/lists/user_list_page.dart';
 import '../../features/login/login_page.dart';
 import '../../features/notifications/notifications_page.dart';
@@ -33,7 +34,7 @@ import '../../core/models/list_entry.dart';
 import '../../features/vn_detail/vn_detail_page.dart';
 import '../../features/webview/webview_page.dart';
 
-final _rootNavigatorKey = GlobalKey<NavigatorState>();
+final rootNavigatorKey = GlobalKey<NavigatorState>();
 final _shellNavigatorHome = GlobalKey<NavigatorState>();
 final _shellNavigatorSearch = GlobalKey<NavigatorState>();
 final _shellNavigatorList = GlobalKey<NavigatorState>();
@@ -62,7 +63,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   });
 
   final router = GoRouter(
-    navigatorKey: _rootNavigatorKey,
+    navigatorKey: rootNavigatorKey,
     refreshListenable: refreshNotifier,
     initialLocation: switch (startupPage) {
       StartupPage.search => '/search',
@@ -244,6 +245,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/history',
         builder: (context, state) => const BrowsingHistoryPage(),
+      ),
+      GoRoute(
+        path: '/list-backup',
+        builder: (context, state) => const ListImportExportPage(),
       ),
       GoRoute(
         path: '/random',

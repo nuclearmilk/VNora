@@ -74,11 +74,12 @@ class _AddToListFab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final auth = ref.watch(authNotifierProvider);
-    if (!auth.canWriteList) return const SizedBox.shrink();
+    final isGuest = !auth.isAuthenticated;
+    if (!isGuest && !auth.canWriteList) return const SizedBox.shrink();
     return FloatingActionButton.extended(
       shape: const StadiumBorder(),
       icon: const Icon(Icons.bookmark_add_rounded),
-      label: const Text('加入列表'),
+      label: Text(isGuest ? '加入本地列表' : '加入列表'),
       onPressed: () => showDialog<void>(
         context: context,
         builder: (_) => ListEditDialog(vnId: vnId),
@@ -129,8 +130,8 @@ class _VnDetailViewState extends ConsumerState<_VnDetailView>
     final characters = ref.watch(charactersByVnProvider(widget.id));
     final ratingRank = ref.watch(vnRatingRankProvider(widget.id));
     final userListEntry = ref.watch(userVnListEntryProvider(widget.id));
-    final canWriteList =
-        ref.watch(authNotifierProvider.select((s) => s.canWriteList));
+    final auth = ref.watch(authNotifierProvider);
+    final canWriteList = !auth.isAuthenticated || auth.canWriteList;
     final titleMode =
         ref.watch(themeNotifierProvider.select((s) => s.titleDisplay));
     final displayTitle = TitleResolver.resolve(vn, titleMode);
@@ -147,27 +148,26 @@ class _VnDetailViewState extends ConsumerState<_VnDetailView>
           expandedHeight: 0,
           backgroundColor: Colors.transparent,
           surfaceTintColor: Colors.transparent,
-          leadingWidth: 56,
-          leading: Center(
-            child: GlassIconButton(
-              icon: Icon(Icons.arrow_back_rounded,
-                  size: 20, color: scheme.onSurface),
-              onTap: () => Navigator.of(context).maybePop(),
-            ),
+          leading: IconButton(
+            icon: Icon(Icons.arrow_back_rounded,
+                size: 22, color: scheme.onSurface),
+            onPressed: () => Navigator.of(context).maybePop(),
+            tooltip: '返回',
           ),
           actions: [
-            GlassIconButton(
+            IconButton(
               icon: Icon(Icons.share_rounded,
-                  size: 19, color: scheme.onSurface),
-              onTap: () => _shareVn(context, vn),
+                  size: 21, color: scheme.onSurface),
+              onPressed: () => _shareVn(context, vn),
+              tooltip: '分享',
             ),
-            const SizedBox(width: 8),
-            GlassIconButton(
+            IconButton(
               icon: Icon(Icons.search_rounded,
-                  size: 20, color: scheme.onSurface),
-              onTap: () => context.push('/search'),
+                  size: 22, color: scheme.onSurface),
+              onPressed: () => context.push('/search'),
+              tooltip: '搜索',
             ),
-            const SizedBox(width: 14),
+            const SizedBox(width: 6),
           ],
         ),
 
@@ -468,9 +468,9 @@ class _VnDetailViewState extends ConsumerState<_VnDetailView>
   /// `vote` field, which is the VNDB mechanism for casting a rating).
   void _openVote(BuildContext context, Vn vn) {
     final auth = ref.read(authNotifierProvider);
-    if (!auth.canWriteList) {
+    if (auth.isAuthenticated && !auth.canWriteList) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请先登录并在 VNDB 获取 listwrite 权限的 Token 以投票')),
+        const SnackBar(content: Text('请先在 VNDB 获取 listwrite 权限的 Token 以投票')),
       );
       return;
     }

@@ -60,6 +60,10 @@ class AppConstants {
   /// SharedPreferences key for the browsing history (JSON array of VN ids).
   static const String browsingHistoryKey = 'vndb_browsing_history';
 
+  /// SharedPreferences keys for silent background auto-update checks.
+  static const String autoCheckUpdateKey = 'vndb_auto_check_update';
+  static const String autoUpdateSnoozeUntilKey = 'vndb_auto_update_snooze_until';
+
   /// Maximum number of browsing history entries to keep.
   static const int browsingHistoryLimit = 100;
 }

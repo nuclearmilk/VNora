@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/providers/auth_provider.dart';
 import '../../core/providers/detail_providers.dart';
 import '../../core/providers/endpoints_provider.dart';
+import '../../core/services/local_list_service.dart';
 
 /// A lightweight dialog for casting or updating a rating on a single VN.
 ///
@@ -42,17 +44,35 @@ class _VoteDialogState extends ConsumerState<VoteDialog> {
 
   Future<void> _submit() async {
     setState(() => _saving = true);
+    final voteInt = (_vote * 10).round();
+    final isGuest = !ref.read(authNotifierProvider).isAuthenticated;
     try {
-      await ref.read(listEndpointProvider).patchList(
-            widget.vnId,
-            vote: (_vote * 10).round(),
-          );
+      if (isGuest) {
+        final vnSnapshot =
+            ref.read(vnDetailProvider(widget.vnId)).valueOrNull;
+        await ref.read(localListServiceProvider.notifier).upsertEntry(
+              widget.vnId,
+              vote: voteInt,
+              vnSnapshot: vnSnapshot,
+            );
+      } else {
+        await ref.read(listEndpointProvider).patchList(
+              widget.vnId,
+              vote: voteInt,
+            );
+      }
       ref.invalidate(userVnListEntryProvider(widget.vnId));
       ref.invalidate(userLabelsProvider);
       ref.invalidate(userListTotalCountProvider);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('已投票 ${_vote.toStringAsFixed(1)} 分')),
+          SnackBar(
+            content: Text(
+              isGuest
+                  ? '已保存到本地评分 ${_vote.toStringAsFixed(1)} 分'
+                  : '已投票 ${_vote.toStringAsFixed(1)} 分',
+            ),
+          ),
         );
         Navigator.of(context).pop(true);
       }
@@ -69,17 +89,25 @@ class _VoteDialogState extends ConsumerState<VoteDialog> {
 
   Future<void> _removeVote() async {
     setState(() => _saving = true);
+    final isGuest = !ref.read(authNotifierProvider).isAuthenticated;
     try {
-      await ref.read(listEndpointProvider).patchList(
-            widget.vnId,
-            removeVote: true,
-          );
+      if (isGuest) {
+        await ref.read(localListServiceProvider.notifier).upsertEntry(
+              widget.vnId,
+              removeVote: true,
+            );
+      } else {
+        await ref.read(listEndpointProvider).patchList(
+              widget.vnId,
+              removeVote: true,
+            );
+      }
       ref.invalidate(userVnListEntryProvider(widget.vnId));
       ref.invalidate(userLabelsProvider);
       ref.invalidate(userListTotalCountProvider);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('已撤销投票')),
+          SnackBar(content: Text(isGuest ? '已清除本地评分' : '已撤销投票')),
         );
         Navigator.of(context).pop(true);
       }
@@ -96,8 +124,9 @@ class _VoteDialogState extends ConsumerState<VoteDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final isGuest = !ref.watch(authNotifierProvider).isAuthenticated;
     return AlertDialog(
-      title: const Text('投票评分'),
+      title: Text(isGuest ? '本地评分' : '投票评分'),
       content: SizedBox(
         width: double.maxFinite,
         child: Column(

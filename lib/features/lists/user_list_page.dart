@@ -12,6 +12,7 @@ import '../../core/providers/auth_provider.dart';
 import '../../core/providers/detail_providers.dart';
 import '../../core/providers/endpoints_provider.dart';
 import '../../core/providers/theme_provider.dart';
+import '../../core/services/local_list_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/title_resolver.dart';
 import '../../widgets/async_value_widget.dart';
@@ -43,11 +44,24 @@ class _UserListPageState extends ConsumerState<UserListPage> {
     final auth = ref.watch(authNotifierProvider);
     final l10n = ref.watch(l10nProvider);
     final theme = ref.watch(themeNotifierProvider);
-    if (!auth.isAuthenticated) {
+    final isGuest = !auth.isAuthenticated;
+    final localState = isGuest ? ref.watch(localListServiceProvider) : null;
+    if (isGuest && (localState == null || localState.totalCount == 0)) {
       final scheme = Theme.of(context).colorScheme;
       final bottomInset = MediaQuery.paddingOf(context).bottom;
       return Scaffold(
-        appBar: AppBar(title: Text(l10n.tr('myList'))),
+        appBar: AppBar(
+          title: Text(l10n.tr('myList')),
+          actions: [
+            IconButton(
+              icon: Icon(Icons.import_export_rounded,
+                  size: 22, color: scheme.onSurface),
+              onPressed: () => context.push('/list-backup'),
+              tooltip: '导入 / 导出 XML',
+            ),
+            const SizedBox(width: 6),
+          ],
+        ),
         body: ListView(
           padding: EdgeInsets.fromLTRB(12, 16, 12, bottomInset + 104),
           children: [
@@ -72,15 +86,27 @@ class _UserListPageState extends ConsumerState<UserListPage> {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    '无需登录也可使用浏览历史与制作商关注；登录 VNDB API Token 后可同步在玩、已完成与愿望单列表。',
+                    '无需登录也可保存游戏到本地、记录评分/游玩时长并导出 VNDB 标准 XML；登录 API Token 后可同步云端列表。',
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                   const SizedBox(height: 16),
-                  FilledButton.icon(
-                    onPressed: () => context.push('/login'),
-                    icon: const Icon(Icons.login_rounded, size: 18),
-                    label: Text(l10n.tr('signIn')),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      FilledButton.tonalIcon(
+                        onPressed: () => context.push('/list-backup'),
+                        icon: const Icon(Icons.file_upload_outlined, size: 18),
+                        label: const Text('导入 VNDB XML'),
+                      ),
+                      FilledButton.icon(
+                        onPressed: () => context.push('/login'),
+                        icon: const Icon(Icons.login_rounded, size: 18),
+                        label: Text(l10n.tr('signIn')),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -88,6 +114,12 @@ class _UserListPageState extends ConsumerState<UserListPage> {
             const SectionHeader(title: '本地功能', icon: Icons.folder_open_rounded),
             GlassGroupCard(
               children: [
+                ListTile(
+                  leading: const Icon(Icons.import_export_rounded),
+                  title: const Text('列表导入 / 导出 (XML)'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => context.push('/list-backup'),
+                ),
                 ListTile(
                   leading: const Icon(Icons.history_rounded),
                   title: const Text('浏览历史'),
@@ -172,7 +204,18 @@ class _UserListPageState extends ConsumerState<UserListPage> {
     final tabOrderKey = tabs.map((t) => t.key).join(',');
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.tr('myList'))),
+      appBar: AppBar(
+        title: Text(isGuest ? '${l10n.tr('myList')} (本地)' : l10n.tr('myList')),
+        actions: [
+          IconButton(
+            icon: Icon(Icons.import_export_rounded,
+                size: 22, color: Theme.of(context).colorScheme.onSurface),
+            onPressed: () => context.push('/list-backup'),
+            tooltip: '导入 / 导出 XML',
+          ),
+          const SizedBox(width: 6),
+        ],
+      ),
       body: DefaultTabController(
         key: ValueKey('ulist_tabs_$tabOrderKey'),
         length: tabs.length,
@@ -432,7 +475,28 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
   Future<void> _fetch({bool reset = false}) async {
     final auth = ref.read(authNotifierProvider);
     final userId = auth.user?.id;
-    if (userId == null) return;
+    if (userId == null) {
+      final local = ref.read(localListServiceProvider);
+      if (!local.loaded) {
+        await ref.read(localListServiceProvider.notifier).ensureLoaded();
+      }
+      final results = ref.read(localListServiceProvider).queryEntries(
+            labelId: widget.labelId,
+            searchTerm: _searchTerm,
+            sort: _sort,
+            reverse: _reverse,
+          );
+      if (!mounted) return;
+      setState(() {
+        _items
+          ..clear()
+          ..addAll(results);
+        _hasMore = false;
+        _loading = false;
+        _error = null;
+      });
+      return;
+    }
     if (_loading) return;
     if (reset) {
       _items.clear();
@@ -565,6 +629,12 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
     final glass = AppGlassTheme.of(context);
     final auroraFlow =
         ref.watch(themeNotifierProvider.select((s) => s.auroraFlow));
+    final isGuest = !ref.watch(authNotifierProvider).isAuthenticated;
+    if (isGuest) {
+      ref.listen<LocalListState>(localListServiceProvider, (_, __) {
+        if (mounted) _fetch(reset: true);
+      });
+    }
 
     return Column(
       children: [
@@ -1107,15 +1177,13 @@ class ProfilePage extends ConsumerWidget {
       appBar: AppBar(
         title: Text(userId != null ? '用户' : '我的'),
         actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 14),
-            child: GlassIconButton(
-              icon: Icon(Icons.settings_outlined,
-                  size: 20, color: scheme.onSurface),
-              onTap: () => context.push('/settings'),
-              tooltip: '设置',
-            ),
+          IconButton(
+            icon: Icon(Icons.settings_outlined,
+                size: 22, color: scheme.onSurface),
+            onPressed: () => context.push('/settings'),
+            tooltip: '设置',
           ),
+          const SizedBox(width: 6),
         ],
       ),
       body: ListView(
@@ -1231,7 +1299,20 @@ class ProfilePage extends ConsumerWidget {
                         trailing: const Icon(Icons.chevron_right_rounded),
                         onTap: () => context.push('/list?tab=wishlist'),
                       ),
+                    ] else ...[
+                      ListTile(
+                        leading: const Icon(Icons.bookmark_outline_rounded),
+                        title: const Text('本地 VN 列表'),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () => context.push('/list'),
+                      ),
                     ],
+                    ListTile(
+                      leading: const Icon(Icons.import_export_rounded),
+                      title: const Text('列表导入 / 导出 (XML)'),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => context.push('/list-backup'),
+                    ),
                     ListTile(
                       leading: const Icon(Icons.history_rounded),
                       title: const Text('浏览历史'),

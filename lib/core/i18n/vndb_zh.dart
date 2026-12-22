@@ -1,7 +1,8 @@
 /// 标签与特征的简体中文显示辅助。
 ///
-/// 词典数据见 [tag_zh.dart] 与 [trait_zh.dart],均为人工翻译并保持
-/// 视觉小说术语一致。未收录的条目回退显示英文原名。
+/// 词典数据见 [tag_zh.dart] 与 [trait_zh.dart],保留社区人工译名优先,
+/// 并使用 `illusionlie/vndb-tags-cn` (MIT License) 补全其余词条。
+/// 未收录的条目回退显示英文原名。
 library;
 
 import 'tag_zh.dart';
