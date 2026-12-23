@@ -133,6 +133,11 @@ class ThemeSettings {
     this.listSortField = 'vote',
     this.listSortReverseMap = const {},
     this.listDateDisplay = ListDateDisplay.playDates,
+    this.hideListLangPlat = true,
+    this.hideDetailLangPlat = true,
+    this.showListReleaseDateAfterIcons = true,
+    this.enableCustomCoverSize = false,
+    this.coverSizeScale = 1.0,
   });
 
   final Color seedColor;
@@ -190,6 +195,25 @@ class ThemeSettings {
   /// Which date metadata is displayed on list cards.
   final ListDateDisplay listDateDisplay;
 
+  /// Hide language flags & platform icons everywhere except the VN detail page.
+  final bool hideListLangPlat;
+
+  /// Hide language & platform rows on the VN detail page.
+  final bool hideDetailLangPlat;
+
+  /// When [hideListLangPlat] is true, show the VN release date inline after
+  /// status icons in the list page (matching the search card style).
+  final bool showListReleaseDateAfterIcons;
+
+  /// Whether custom cover image scaling is enabled on list/search/history cards.
+  final bool enableCustomCoverSize;
+
+  /// Scale multiplier for cover images when [enableCustomCoverSize] is true.
+  final double coverSizeScale;
+
+  /// Effective cover image scale (`1.0` when custom sizing is disabled).
+  double get effectiveCoverScale => enableCustomCoverSize ? coverSizeScale : 1.0;
+
   /// Effective descending direction for [field] (defaults to `true`).
   bool isListSortReverse(String field) => listSortReverseMap[field] ?? true;
 
@@ -227,6 +251,11 @@ class ThemeSettings {
     String? listSortField,
     Map<String, bool>? listSortReverseMap,
     ListDateDisplay? listDateDisplay,
+    bool? hideListLangPlat,
+    bool? hideDetailLangPlat,
+    bool? showListReleaseDateAfterIcons,
+    bool? enableCustomCoverSize,
+    double? coverSizeScale,
   }) {
     return ThemeSettings(
       seedColor: seedColor ?? this.seedColor,
@@ -251,6 +280,13 @@ class ThemeSettings {
       listSortField: listSortField ?? this.listSortField,
       listSortReverseMap: listSortReverseMap ?? this.listSortReverseMap,
       listDateDisplay: listDateDisplay ?? this.listDateDisplay,
+      hideListLangPlat: hideListLangPlat ?? this.hideListLangPlat,
+      hideDetailLangPlat: hideDetailLangPlat ?? this.hideDetailLangPlat,
+      showListReleaseDateAfterIcons:
+          showListReleaseDateAfterIcons ?? this.showListReleaseDateAfterIcons,
+      enableCustomCoverSize:
+          enableCustomCoverSize ?? this.enableCustomCoverSize,
+      coverSizeScale: coverSizeScale ?? this.coverSizeScale,
     );
   }
 }
@@ -280,6 +316,12 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
   static const _keyListSortField = 'list_sort_field';
   static const _keyListSortReverseMap = 'list_sort_reverse_map';
   static const _keyListDateDisplay = 'list_date_display';
+  static const _keyHideListLangPlat = 'hide_list_lang_plat';
+  static const _keyHideDetailLangPlat = 'hide_detail_lang_plat';
+  static const _keyShowListReleaseDateAfterIcons =
+      'show_list_release_date_after_icons';
+  static const _keyEnableCustomCoverSize = 'enable_custom_cover_size';
+  static const _keyCoverSizeScale = 'cover_size_scale';
 
   static ThemeSettings _readInitial(SharedPreferences prefs) {
     final seed = prefs.getInt(_keySeed);
@@ -301,6 +343,12 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     final listSortField = prefs.getString(_keyListSortField);
     final listSortMapStr = prefs.getString(_keyListSortReverseMap);
     final listDateDisplayStr = prefs.getString(_keyListDateDisplay);
+    final hideListLangPlat = prefs.getBool(_keyHideListLangPlat);
+    final hideDetailLangPlat = prefs.getBool(_keyHideDetailLangPlat);
+    final showListReleaseDateAfterIcons =
+        prefs.getBool(_keyShowListReleaseDateAfterIcons);
+    final enableCustomCoverSize = prefs.getBool(_keyEnableCustomCoverSize);
+    final coverSizeScale = prefs.getDouble(_keyCoverSizeScale);
 
     return ThemeSettings(
       seedColor: seed == null
@@ -341,6 +389,11 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
           : listSortField,
       listSortReverseMap: _parseSortReverseMap(listSortMapStr),
       listDateDisplay: ListDateDisplay.fromKey(listDateDisplayStr),
+      hideListLangPlat: hideListLangPlat ?? true,
+      hideDetailLangPlat: hideDetailLangPlat ?? true,
+      showListReleaseDateAfterIcons: showListReleaseDateAfterIcons ?? true,
+      enableCustomCoverSize: enableCustomCoverSize ?? false,
+      coverSizeScale: (coverSizeScale ?? 1.0).clamp(0.6, 1.8),
     );
   }
 
@@ -555,6 +608,41 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
   Future<void> setListDateDisplay(ListDateDisplay mode) async {
     state = state.copyWith(listDateDisplay: mode);
     await _prefs.setString(_keyListDateDisplay, mode.key);
+  }
+
+  Future<void> setHideListLangPlat(bool value) async {
+    state = state.copyWith(hideListLangPlat: value);
+    await _prefs.setBool(_keyHideListLangPlat, value);
+  }
+
+  Future<void> setHideDetailLangPlat(bool value) async {
+    state = state.copyWith(hideDetailLangPlat: value);
+    await _prefs.setBool(_keyHideDetailLangPlat, value);
+  }
+
+  Future<void> setShowListReleaseDateAfterIcons(bool value) async {
+    state = state.copyWith(showListReleaseDateAfterIcons: value);
+    await _prefs.setBool(_keyShowListReleaseDateAfterIcons, value);
+  }
+
+  Future<void> setEnableCustomCoverSize(bool value) async {
+    if (!value) {
+      state = state.copyWith(
+        enableCustomCoverSize: false,
+        coverSizeScale: 1.0,
+      );
+      await _prefs.setBool(_keyEnableCustomCoverSize, false);
+      await _prefs.setDouble(_keyCoverSizeScale, 1.0);
+    } else {
+      state = state.copyWith(enableCustomCoverSize: true);
+      await _prefs.setBool(_keyEnableCustomCoverSize, true);
+    }
+  }
+
+  Future<void> setCoverSizeScale(double value) async {
+    final clamped = value.clamp(0.6, 1.8);
+    state = state.copyWith(coverSizeScale: clamped);
+    await _prefs.setDouble(_keyCoverSizeScale, clamped);
   }
 
   String _ext(String path) {

@@ -528,6 +528,96 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: () => _pickListSortDirections(context),
               ),
+              SwitchListTile(
+                secondary: const Icon(Icons.visibility_off_outlined),
+                title: const Text('隐藏列表语言与平台'),
+                subtitle: const Text('在列表、搜索、历史等非详情页隐藏语言国旗与平台图标'),
+                value: theme.hideListLangPlat,
+                onChanged: (v) => ref
+                    .read(themeNotifierProvider.notifier)
+                    .setHideListLangPlat(v),
+              ),
+              if (theme.hideListLangPlat)
+                SwitchListTile(
+                  contentPadding: const EdgeInsets.only(left: 56, right: 16),
+                  secondary: const Icon(Icons.calendar_today_outlined, size: 20),
+                  title: const Text('原位置显示发售日期'),
+                  subtitle: const Text('在列表状态图标（如星标/完成）后显示游戏发售日期'),
+                  value: theme.showListReleaseDateAfterIcons,
+                  onChanged: (v) => ref
+                      .read(themeNotifierProvider.notifier)
+                      .setShowListReleaseDateAfterIcons(v),
+                ),
+              SwitchListTile(
+                secondary: const Icon(Icons.layers_clear_outlined),
+                title: const Text('隐藏详情页语言与平台'),
+                subtitle: const Text('在游戏详情页隐藏「平台」与「语言」信息行'),
+                value: theme.hideDetailLangPlat,
+                onChanged: (v) => ref
+                    .read(themeNotifierProvider.notifier)
+                    .setHideDetailLangPlat(v),
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.photo_size_select_large_rounded),
+                title: const Text('自定义封面图大小'),
+                subtitle: Text(
+                  theme.enableCustomCoverSize
+                      ? '当前缩放 ${(theme.coverSizeScale * 100).round()}%（关闭后自动恢复默认）'
+                      : '默认关闭，开启后可通过滑动条放大或缩小封面图',
+                ),
+                value: theme.enableCustomCoverSize,
+                onChanged: (v) => ref
+                    .read(themeNotifierProvider.notifier)
+                    .setEnableCustomCoverSize(v),
+              ),
+              if (theme.enableCustomCoverSize)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            '封面大小：${(theme.coverSizeScale * 100).round()}%',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const Spacer(),
+                          TextButton(
+                            onPressed: () => ref
+                                .read(themeNotifierProvider.notifier)
+                                .setCoverSizeScale(1.0),
+                            child: const Text('恢复默认'),
+                          ),
+                        ],
+                      ),
+                      Slider(
+                        value: theme.coverSizeScale,
+                        min: 0.6,
+                        max: 1.8,
+                        divisions: 24,
+                        label: '${(theme.coverSizeScale * 100).round()}%',
+                        onChanged: (v) => ref
+                            .read(themeNotifierProvider.notifier)
+                            .setCoverSizeScale(v),
+                      ),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text('60%',
+                              style: Theme.of(context).textTheme.bodySmall),
+                          Text('默认 100%',
+                              style: Theme.of(context).textTheme.bodySmall),
+                          Text('180%',
+                              style: Theme.of(context).textTheme.bodySmall),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
             ],
           ),
           _SectionTitle(l10n.tr('language'), icon: Icons.language_outlined),

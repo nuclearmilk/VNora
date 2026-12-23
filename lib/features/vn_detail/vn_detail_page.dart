@@ -730,6 +730,8 @@ class _OverviewTab extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final hideDetailLangPlat =
+        ref.watch(themeNotifierProvider.select((s) => s.hideDetailLangPlat));
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
       children: [
@@ -741,13 +743,13 @@ class _OverviewTab extends ConsumerWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (vn.platforms.isNotEmpty)
+              if (!hideDetailLangPlat && vn.platforms.isNotEmpty)
                 _IconInfoRow(
                   label: '平台',
                   icons: VndbIcons.platRow(vn.platforms, size: 16),
                   text: vn.platforms.join(', '),
                 ),
-              if (vn.languages.isNotEmpty)
+              if (!hideDetailLangPlat && vn.languages.isNotEmpty)
                 _IconInfoRow(
                   label: '语言',
                   icons: VndbIcons.langRow(vn.languages, size: 16),

@@ -223,6 +223,14 @@ class _HistoryTile extends ConsumerWidget {
       titleMode,
     );
 
+    final hideLangPlat =
+        ref.watch(themeNotifierProvider.select((s) => s.hideListLangPlat));
+    final coverScale =
+        ref.watch(themeNotifierProvider.select((s) => s.effectiveCoverScale));
+    final coverW = 52.0 * coverScale;
+    final coverH = 74.0 * coverScale;
+    final coverRadius = (12.0 * coverScale).clamp(8.0, 20.0);
+    final cacheW = (coverW * 3).round().clamp(100, 560);
     return Dismissible(
       key: ValueKey('history_${vn.id}'),
       direction: DismissDirection.endToStart,
@@ -261,22 +269,23 @@ class _HistoryTile extends ConsumerWidget {
           children: [
             vn.image?.thumbnail != null
                 ? ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(coverRadius),
                     child: CachedNetworkImage(
                       imageUrl: vn.image!.thumbnail!,
-                      width: 52,
-                      height: 74,
+                      width: coverW,
+                      height: coverH,
+                      memCacheWidth: cacheW,
                       fit: BoxFit.cover,
                       placeholder: (_, __) => Container(
-                        width: 52,
-                        height: 74,
+                        width: coverW,
+                        height: coverH,
                         color: Theme.of(context)
                             .colorScheme
                             .surfaceContainerHighest,
                       ),
                       errorWidget: (_, __, ___) => Container(
-                        width: 52,
-                        height: 74,
+                        width: coverW,
+                        height: coverH,
                         color: Theme.of(context)
                             .colorScheme
                             .surfaceContainerHighest,
@@ -285,10 +294,10 @@ class _HistoryTile extends ConsumerWidget {
                     ),
                   )
                 : ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(coverRadius),
                     child: Container(
-                      width: 52,
-                      height: 74,
+                      width: coverW,
+                      height: coverH,
                       color: Theme.of(context)
                           .colorScheme
                           .surfaceContainerHighest,
@@ -306,8 +315,9 @@ class _HistoryTile extends ConsumerWidget {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
-                  const SizedBox(height: 5),
-                  if (vn.languages.isNotEmpty || vn.platforms.isNotEmpty)
+                  if (!hideLangPlat &&
+                      (vn.languages.isNotEmpty || vn.platforms.isNotEmpty)) ...[
+                    const SizedBox(height: 5),
                     Wrap(
                       spacing: 6,
                       runSpacing: 4,
@@ -319,6 +329,7 @@ class _HistoryTile extends ConsumerWidget {
                           VndbIcons.platRow(vn.platforms),
                       ],
                     ),
+                  ],
                   const SizedBox(height: 4),
                   Text(
                     _formatViewedAt(viewedAt),

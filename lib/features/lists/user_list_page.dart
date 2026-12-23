@@ -958,6 +958,20 @@ class _ListEntryTile extends ConsumerWidget {
         ref.watch(themeNotifierProvider.select((s) => s.titleDisplay));
     final dateDisplay =
         ref.watch(themeNotifierProvider.select((s) => s.listDateDisplay));
+    final hideLangPlat =
+        ref.watch(themeNotifierProvider.select((s) => s.hideListLangPlat));
+    final showInlineRelease = ref.watch(
+      themeNotifierProvider.select((s) => s.showListReleaseDateAfterIcons),
+    );
+    final releasedText = vn?.released?.trim() ?? '';
+    final renderInlineRelease =
+        hideLangPlat && showInlineRelease && releasedText.isNotEmpty;
+    final coverScale =
+        ref.watch(themeNotifierProvider.select((s) => s.effectiveCoverScale));
+    final coverW = 56.0 * coverScale;
+    final coverH = 80.0 * coverScale;
+    final coverRadius = (14.0 * coverScale).clamp(10.0, 22.0);
+    final cacheW = (coverW * 3).round().clamp(112, 560);
     final dateText = switch (dateDisplay) {
       ListDateDisplay.playDates => [
           if (entry.started != null && entry.started!.trim().isNotEmpty)
@@ -966,8 +980,8 @@ class _ListEntryTile extends ConsumerWidget {
             '完成 ${entry.finished!.trim()}',
         ].join(' · '),
       ListDateDisplay.releaseDate =>
-        (vn?.released != null && vn!.released!.trim().isNotEmpty)
-            ? '发售 ${vn.released!.trim()}'
+        (!renderInlineRelease && releasedText.isNotEmpty)
+            ? '发售 $releasedText'
             : '',
       ListDateDisplay.none => '',
     };
@@ -1000,33 +1014,33 @@ class _ListEntryTile extends ConsumerWidget {
         children: [
           vn?.image?.thumbnail != null
               ? ClipRRect(
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(coverRadius),
                   child: CachedNetworkImage(
                     imageUrl: vn!.image!.thumbnail!,
-                    width: 56,
-                    height: 80,
-                    memCacheWidth: 168,
+                    width: coverW,
+                    height: coverH,
+                    memCacheWidth: cacheW,
                     filterQuality: FilterQuality.medium,
                     fadeInDuration: const Duration(milliseconds: 120),
                     fit: BoxFit.cover,
                     placeholder: (_, __) => Container(
-                      width: 56,
-                      height: 80,
+                      width: coverW,
+                      height: coverH,
                       color: fallbackBg,
                     ),
                     errorWidget: (_, __, ___) => Container(
-                      width: 56,
-                      height: 80,
+                      width: coverW,
+                      height: coverH,
                       color: fallbackBg,
                       child: const Icon(Icons.broken_image_outlined, size: 20),
                     ),
                   ),
                 )
               : ClipRRect(
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(coverRadius),
                   child: Container(
-                    width: 56,
-                    height: 80,
+                    width: coverW,
+                    height: coverH,
                     color: fallbackBg,
                     child: const Icon(Icons.book_outlined),
                   ),
@@ -1072,9 +1086,10 @@ class _ListEntryTile extends ConsumerWidget {
                     ],
                   ],
                 ),
-                if (labels.isNotEmpty ||
-                    langs.isNotEmpty ||
-                    plats.isNotEmpty) ...[
+                if (labels.any((l) => l.id >= 1 && l.id <= 6) ||
+                    renderInlineRelease ||
+                    (!hideLangPlat &&
+                        (langs.isNotEmpty || plats.isNotEmpty))) ...[
                   const SizedBox(height: 6),
                   Wrap(
                     spacing: 6,
@@ -1084,8 +1099,29 @@ class _ListEntryTile extends ConsumerWidget {
                       for (final l in labels)
                         if (l.id >= 1 && l.id <= 6)
                           VndbIcons.listImage(l.id, size: 16),
-                      if (langs.isNotEmpty) VndbIcons.langRow(langs),
-                      if (plats.isNotEmpty) VndbIcons.platRow(plats),
+                      if (renderInlineRelease)
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.calendar_today_outlined,
+                              size: 12,
+                              color:
+                                  Theme.of(context).textTheme.bodySmall?.color,
+                            ),
+                            const SizedBox(width: 3),
+                            Text(
+                              releasedText,
+                              style: Theme.of(context).textTheme.bodySmall,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      if (!hideLangPlat && langs.isNotEmpty)
+                        VndbIcons.langRow(langs),
+                      if (!hideLangPlat && plats.isNotEmpty)
+                        VndbIcons.platRow(plats),
                     ],
                   ),
                 ],

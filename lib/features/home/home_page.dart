@@ -487,18 +487,21 @@ class _HomePageState extends ConsumerState<HomePage> {
           ],
         ),
         actions: [
-          GlassIconButton(
+          IconButton(
             tooltip: '消息',
-            onTap: () => context.push('/notifications'),
-            icon: Icon(
-              Icons.notifications_none_rounded,
-              size: 20,
-              color: scheme.onSurface,
-            ),
-            badge: followState.hasUnread
-                ? Positioned(
-                    right: -1,
-                    top: -1,
+            onPressed: () => context.push('/notifications'),
+            icon: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Icon(
+                  Icons.notifications_none_rounded,
+                  size: 22,
+                  color: scheme.onSurface,
+                ),
+                if (followState.hasUnread)
+                  Positioned(
+                    right: -4,
+                    top: -4,
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 4, vertical: 2),
@@ -522,23 +525,22 @@ class _HomePageState extends ConsumerState<HomePage> {
                         ),
                       ),
                     ),
-                  )
-                : null,
+                  ),
+              ],
+            ),
           ),
-          const SizedBox(width: 8),
-          GlassIconButton(
+          IconButton(
             tooltip: l10n.tr('randomVn'),
-            onTap: () => context.push('/random'),
-            icon: Icon(Icons.casino_outlined, size: 20, color: scheme.onSurface),
+            onPressed: () => context.push('/random'),
+            icon: Icon(Icons.casino_outlined, size: 22, color: scheme.onSurface),
           ),
-          const SizedBox(width: 8),
-          GlassIconButton(
+          IconButton(
             tooltip: l10n.tr('settings'),
-            onTap: () => context.push('/settings'),
+            onPressed: () => context.push('/settings'),
             icon: Icon(Icons.settings_outlined,
-                size: 20, color: scheme.onSurface),
+                size: 22, color: scheme.onSurface),
           ),
-          const SizedBox(width: 14),
+          const SizedBox(width: 6),
         ],
       ),
       body: RefreshIndicator(

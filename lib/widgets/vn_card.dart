@@ -21,6 +21,10 @@ class VnCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final titleMode =
         ref.watch(themeNotifierProvider.select((s) => s.titleDisplay));
+    final hideLangPlat =
+        ref.watch(themeNotifierProvider.select((s) => s.hideListLangPlat));
+    final coverScale =
+        ref.watch(themeNotifierProvider.select((s) => s.effectiveCoverScale));
     final title = TitleResolver.resolve(vn, titleMode);
     final subtitle = TitleResolver.secondary(vn, titleMode);
     final glass = AppGlassTheme.of(context);
@@ -35,7 +39,7 @@ class VnCard extends ConsumerWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _Cover(url: vn.image?.displayUrl),
+          _Cover(url: vn.image?.displayUrl, scale: coverScale),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -87,23 +91,28 @@ class VnCard extends ConsumerWidget {
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    if (vn.released != null)
-                      _InfoChip(
-                        icon: Icons.calendar_today_outlined,
-                        label: vn.released!,
-                      ),
-                    if (vn.languages.isNotEmpty)
-                      VndbIcons.langRow(vn.languages),
-                    if (vn.platforms.isNotEmpty)
-                      VndbIcons.platRow(vn.platforms),
-                  ],
-                ),
+                if (vn.released != null ||
+                    (!hideLangPlat &&
+                        (vn.languages.isNotEmpty ||
+                            vn.platforms.isNotEmpty))) ...[
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (vn.released != null)
+                        _InfoChip(
+                          icon: Icons.calendar_today_outlined,
+                          label: vn.released!,
+                        ),
+                      if (!hideLangPlat && vn.languages.isNotEmpty)
+                        VndbIcons.langRow(vn.languages),
+                      if (!hideLangPlat && vn.platforms.isNotEmpty)
+                        VndbIcons.platRow(vn.platforms),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 6),
                 Row(
                   children: [
@@ -134,42 +143,47 @@ class VnCard extends ConsumerWidget {
 }
 
 class _Cover extends StatelessWidget {
-  const _Cover({this.url});
+  const _Cover({this.url, this.scale = 1.0});
   final String? url;
+  final double scale;
 
   @override
   Widget build(BuildContext context) {
+    final width = 62.0 * scale;
+    final height = 88.0 * scale;
+    final radius = (14.0 * scale).clamp(10.0, 22.0);
+    final cacheWidth = (width * 3).round().clamp(120, 600);
     final fallbackBg = Theme.of(context).colorScheme.surfaceContainerHighest;
     if (url == null || url!.isEmpty) {
       return ClipRRect(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(radius),
         child: Container(
-          width: 62,
-          height: 88,
+          width: width,
+          height: height,
           color: fallbackBg,
           child: const Icon(Icons.image_outlined, size: 26),
         ),
       );
     }
     return ClipRRect(
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(radius),
       child: CachedNetworkImage(
         imageUrl: url!,
-        width: 62,
-        height: 88,
-        memCacheWidth: 186,
+        width: width,
+        height: height,
+        memCacheWidth: cacheWidth,
         filterQuality: FilterQuality.medium,
         fadeInDuration: const Duration(milliseconds: 120),
         fit: BoxFit.cover,
         placeholder: (_, __) => Container(
           color: fallbackBg,
-          width: 62,
-          height: 88,
+          width: width,
+          height: height,
         ),
         errorWidget: (_, __, ___) => Container(
           color: fallbackBg,
-          width: 62,
-          height: 88,
+          width: width,
+          height: height,
           child: const Icon(Icons.broken_image_outlined, size: 22),
         ),
       ),
