@@ -9,7 +9,7 @@ on:
       - 'pubspec.yaml'
       - 'pubspec.lock'
       - 'assets/**'
-      - '.github/workflows/build-ipa.yml'
+      - '.github/workflows/build-ios.yml'
   pull_request:
     branches: [main, master]
 
@@ -76,9 +76,9 @@ jobs:
 
       - name: Configure Xcode project (bundle id, signing, deployment target)
         run: |
-          # Flutter 3.44 要求最低 iOS 13，统一部署目标到 13.0。
+          # Flutter 3.50+ 与最新 CocoaPods 要求更高部署目标，统一设为 iOS 15.0。
           sed -i '' 's/PRODUCT_BUNDLE_IDENTIFIER = .*/PRODUCT_BUNDLE_IDENTIFIER = io.github.nuclearmilk.vnora;/g' ios/Runner.xcodeproj/project.pbxproj
-          sed -i '' 's/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]*/IPHONEOS_DEPLOYMENT_TARGET = 13.0/g' ios/Runner.xcodeproj/project.pbxproj
+          sed -i '' 's/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]*/IPHONEOS_DEPLOYMENT_TARGET = 15.0/g' ios/Runner.xcodeproj/project.pbxproj
 
           # Manual + 空 team + CODE_SIGNING_ALLOWED=NO，xcodebuild 不会尝试自动签名解析。
           sed -i '' 's/CODE_SIGN_STYLE = Automatic;/CODE_SIGN_STYLE = Manual;/g' ios/Runner.xcodeproj/project.pbxproj
@@ -95,7 +95,7 @@ jobs:
           cd ios
           if [ ! -f Podfile ]; then
             cat > Podfile <<'EOF'
-          platform :ios, '13.0'
+          platform :ios, '15.0'
           target 'Runner' do
             use_frameworks!
             use_modular_headers!
@@ -107,14 +107,17 @@ jobs:
               target.build_configurations.each do |config|
                 config.build_settings['CODE_SIGNING_ALLOWED'] = 'NO'
                 config.build_settings['CODE_SIGNING_REQUIRED'] = 'NO'
-                config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '13.0'
+                config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
               end
             end
           end
           EOF
           else
-            sed -i '' 's/# platform :ios, .*/platform :ios, '\''13.0'\''/' Podfile
-            sed -i '' "s/platform :ios, '[0-9.]*'/platform :ios, '13.0'/" Podfile
+            sed -i '' 's/# platform :ios, .*/platform :ios, '\''15.0'\''/' Podfile
+            sed -i '' "s/platform :ios, '[0-9.]*'/platform :ios, '15.0'/" Podfile
+          fi
+          if [ -f Flutter/AppFrameworkInfo.plist ]; then
+            /usr/libexec/PlistBuddy -c "Set :MinimumOSVersion 15.0" Flutter/AppFrameworkInfo.plist || true
           fi
           cd ..
 
