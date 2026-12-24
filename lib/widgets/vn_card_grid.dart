@@ -3,8 +3,8 @@ import 'package:flutter/rendering.dart';
 
 /// Builds a scrollable list of VN cards arranged in 1, 2, or 4 columns.
 ///
-/// Uses row-chunked [ListView.builder] when [columns] > 1 so cards with dynamic
-/// cover scaling, wrapped tags, or multiline titles never clip or overflow.
+/// Supports an inline retry footer ([errorText] + [onRetryMore]) when loading
+/// page 2+ fails so lists never spin forever or loop on scroll.
 class VnCardGridList extends StatelessWidget {
   const VnCardGridList({
     super.key,
@@ -15,6 +15,8 @@ class VnCardGridList extends StatelessWidget {
     this.padding,
     this.hasMore = false,
     this.scrollCacheExtent,
+    this.errorText,
+    this.onRetryMore,
   });
 
   final int itemCount;
@@ -24,23 +26,40 @@ class VnCardGridList extends StatelessWidget {
   final EdgeInsetsGeometry? padding;
   final bool hasMore;
   final ScrollCacheExtent? scrollCacheExtent;
+  final String? errorText;
+  final VoidCallback? onRetryMore;
+
+  Widget _buildFooter(BuildContext context) {
+    if (errorText != null && onRetryMore != null) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Center(
+          child: TextButton.icon(
+            onPressed: onRetryMore,
+            icon: const Icon(Icons.refresh_rounded, size: 18),
+            label: Text('$errorText · 点击重试'),
+          ),
+        ),
+      );
+    }
+    return const Padding(
+      padding: EdgeInsets.all(16),
+      child: Center(child: CircularProgressIndicator()),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final cols = columns <= 1 ? 1 : columns;
+    final showFooter = hasMore || (errorText != null && onRetryMore != null);
     if (cols == 1) {
       return ListView.builder(
         controller: controller,
         scrollCacheExtent: scrollCacheExtent,
         padding: padding,
-        itemCount: itemCount + (hasMore ? 1 : 0),
+        itemCount: itemCount + (showFooter ? 1 : 0),
         itemBuilder: (context, i) {
-          if (i >= itemCount) {
-            return const Padding(
-              padding: EdgeInsets.all(16),
-              child: Center(child: CircularProgressIndicator()),
-            );
-          }
+          if (i >= itemCount) return _buildFooter(context);
           return itemBuilder(context, i);
         },
       );
@@ -51,14 +70,9 @@ class VnCardGridList extends StatelessWidget {
       controller: controller,
       scrollCacheExtent: scrollCacheExtent,
       padding: padding,
-      itemCount: rowCount + (hasMore ? 1 : 0),
+      itemCount: rowCount + (showFooter ? 1 : 0),
       itemBuilder: (context, rowIndex) {
-        if (rowIndex >= rowCount) {
-          return const Padding(
-            padding: EdgeInsets.all(16),
-            child: Center(child: CircularProgressIndicator()),
-          );
-        }
+        if (rowIndex >= rowCount) return _buildFooter(context);
         final start = rowIndex * cols;
         return Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -68,7 +82,7 @@ class VnCardGridList extends StatelessWidget {
               for (var c = 0; c < cols; c++)
                 Expanded(
                   child: (start + c) < itemCount
-                      ? itemBuilder(context, start + c)
+                      ? RepaintBoundary(child: itemBuilder(context, start + c))
                       : const SizedBox.shrink(),
                 ),
             ],
@@ -79,7 +93,7 @@ class VnCardGridList extends StatelessWidget {
   }
 }
 
-/// Sliver variant of [VnCardGridList] for CustomScrollView pages (e.g. Producer).
+/// Sliver variant of [VnCardGridList] for CustomScrollView pages.
 class SliverVnCardGridList extends StatelessWidget {
   const SliverVnCardGridList({
     super.key,
@@ -121,7 +135,7 @@ class SliverVnCardGridList extends StatelessWidget {
               for (var c = 0; c < cols; c++)
                 Expanded(
                   child: (start + c) < itemCount
-                      ? itemBuilder(context, start + c)
+                      ? RepaintBoundary(child: itemBuilder(context, start + c))
                       : const SizedBox.shrink(),
                 ),
             ],

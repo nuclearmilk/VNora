@@ -1,3 +1,5 @@
+import 'dart:isolate';
+
 import 'package:xml/xml.dart';
 
 import '../models/vndb_export_data.dart';
@@ -91,7 +93,7 @@ VndbExportDocument parseVndbExportXml(String xmlContent) {
     }
   }
 
-  // <vns> section.
+  // <vns> section (single-pass childElement traversal per <vn>).
   final vns = <VndbExportVn>[];
   final vnsEl = root.getElement('vns');
   if (vnsEl != null) {
@@ -100,35 +102,54 @@ VndbExportDocument parseVndbExportXml(String xmlContent) {
       if (id.isEmpty) continue;
 
       final isPrivate = _parseBoolAttr(vnEl.getAttribute('private'));
-      final titleEl = vnEl.getElement('title');
-      final title = titleEl?.innerText.trim() ?? '';
-      final originalTitle = titleEl?.getAttribute('original')?.trim();
-
+      var title = '';
+      String? originalTitle;
       final vnLabels = <VndbExportLabel>[];
-      for (final l in vnEl.findElements('label')) {
-        final lid = int.tryParse(l.getAttribute('id')?.trim() ?? '');
-        if (lid == null) continue;
-        final lname = l.getAttribute('label')?.trim() ??
-            labelNameById[lid] ??
-            'Label $lid';
-        vnLabels.add(VndbExportLabel(id: lid, label: lname));
-      }
-
-      final voteEl = vnEl.getElement('vote');
-      final vote = parseVoteFromXml(voteEl?.innerText);
-      final voteTimestamp = voteEl?.getAttribute('timestamp')?.trim();
-
+      int? vote;
+      String? voteTimestamp;
       final releases = <VndbExportRelease>[];
-      for (final rEl in vnEl.findElements('release')) {
-        final rel = _parseReleaseElement(rEl);
-        if (rel.id.isNotEmpty) releases.add(rel);
-      }
+      String? notes;
+      String? added;
+      String? modified;
+      String? started;
+      String? finished;
 
-      // Preserve raw inner notes text (don't collapse internal newlines).
-      final notesEl = vnEl.getElement('notes');
-      final notes = (notesEl != null && notesEl.innerText.trim().isNotEmpty)
-          ? notesEl.innerText
-          : null;
+      for (final child in vnEl.childElements) {
+        switch (child.name.local) {
+          case 'title':
+            title = child.innerText.trim();
+            originalTitle = child.getAttribute('original')?.trim();
+          case 'label':
+            final lid = int.tryParse(child.getAttribute('id')?.trim() ?? '');
+            if (lid != null) {
+              final lname = child.getAttribute('label')?.trim() ??
+                  labelNameById[lid] ??
+                  'Label $lid';
+              vnLabels.add(VndbExportLabel(id: lid, label: lname));
+            }
+          case 'vote':
+            vote = parseVoteFromXml(child.innerText);
+            voteTimestamp = child.getAttribute('timestamp')?.trim();
+          case 'release':
+            final rel = _parseReleaseElement(child);
+            if (rel.id.isNotEmpty) releases.add(rel);
+          case 'notes':
+            final rawNotes = child.innerText;
+            if (rawNotes.trim().isNotEmpty) notes = rawNotes;
+          case 'added':
+            final t = child.innerText.trim();
+            if (t.isNotEmpty) added = t;
+          case 'modified':
+            final t = child.innerText.trim();
+            if (t.isNotEmpty) modified = t;
+          case 'started':
+            final t = child.innerText.trim();
+            if (t.isNotEmpty) started = t;
+          case 'finished':
+            final t = child.innerText.trim();
+            if (t.isNotEmpty) finished = t;
+        }
+      }
 
       vns.add(
         VndbExportVn(
@@ -137,12 +158,12 @@ VndbExportDocument parseVndbExportXml(String xmlContent) {
           title: title,
           originalTitle: originalTitle,
           labels: vnLabels,
-          added: _nonEmptyText(vnEl, 'added'),
-          modified: _nonEmptyText(vnEl, 'modified'),
+          added: added,
+          modified: modified,
           vote: vote,
           voteTimestamp: voteTimestamp,
-          started: _nonEmptyText(vnEl, 'started'),
-          finished: _nonEmptyText(vnEl, 'finished'),
+          started: started,
+          finished: finished,
           notes: notes,
           releases: releases,
         ),
@@ -150,31 +171,47 @@ VndbExportDocument parseVndbExportXml(String xmlContent) {
     }
   }
 
-  // <length-votes> section.
+  // <length-votes> section (single-pass childElement traversal per <vn>).
   final lengthVotes = <VndbExportLengthVote>[];
   final lvEl = root.getElement('length-votes');
   if (lvEl != null) {
     for (final vnEl in lvEl.findElements('vn')) {
       final vnId = (vnEl.getAttribute('id') ?? '').trim();
-      final minutesRaw = _nonEmptyText(vnEl, 'minutes');
-      final minutes = int.tryParse(minutesRaw ?? '');
-      if (vnId.isEmpty || minutes == null || minutes <= 0) continue;
+      if (vnId.isEmpty) continue;
 
       final isPrivate = _parseBoolAttr(vnEl.getAttribute('private'));
-      final titleEl = vnEl.getElement('title');
-      final title = titleEl?.innerText.trim() ?? '';
-      final originalTitle = titleEl?.getAttribute('original')?.trim();
-      final speed = VndbLengthSpeed.toCode(_nonEmptyText(vnEl, 'speed'));
-      final notesEl = vnEl.getElement('notes');
-      final notes = (notesEl != null && notesEl.innerText.trim().isNotEmpty)
-          ? notesEl.innerText
-          : null;
-
+      var title = '';
+      String? originalTitle;
+      int? minutes;
+      String? speedRaw;
+      String? notes;
+      String? dateStr;
       final releases = <VndbExportRelease>[];
-      for (final rEl in vnEl.findElements('release')) {
-        final rel = _parseReleaseElement(rEl);
-        if (rel.id.isNotEmpty) releases.add(rel);
+
+      for (final child in vnEl.childElements) {
+        switch (child.name.local) {
+          case 'minutes':
+            minutes = int.tryParse(child.innerText.trim());
+          case 'title':
+            title = child.innerText.trim();
+            originalTitle = child.getAttribute('original')?.trim();
+          case 'date':
+            final t = child.innerText.trim();
+            if (t.isNotEmpty) dateStr = t;
+          case 'speed':
+            final t = child.innerText.trim();
+            if (t.isNotEmpty) speedRaw = t;
+          case 'notes':
+            final rawNotes = child.innerText;
+            if (rawNotes.trim().isNotEmpty) notes = rawNotes;
+          case 'release':
+            final rel = _parseReleaseElement(child);
+            if (rel.id.isNotEmpty) releases.add(rel);
+        }
       }
+
+      if (minutes == null || minutes <= 0) continue;
+      final speed = VndbLengthSpeed.toCode(speedRaw);
 
       lengthVotes.add(
         VndbExportLengthVote(
@@ -182,7 +219,7 @@ VndbExportDocument parseVndbExportXml(String xmlContent) {
           private: isPrivate,
           title: title,
           originalTitle: originalTitle,
-          date: _nonEmptyText(vnEl, 'date'),
+          date: dateStr,
           minutes: minutes,
           speed: speed,
           notes: notes,
@@ -454,4 +491,47 @@ String _formatUtcIso(DateTime dt) {
   final min = utc.minute.toString().padLeft(2, '0');
   final s = utc.second.toString().padLeft(2, '0');
   return '$y-$m-${d}T$h:$min:${s}Z';
+}
+
+/// Top-level Isolate wrapper for [parseVndbExportXml] so UI `State` instances
+/// are never captured in the isolate closure context.
+Future<VndbExportDocument> parseVndbExportXmlAsync(String xmlContent) {
+  if (xmlContent.length <= 16384) {
+    return Future<VndbExportDocument>.value(parseVndbExportXml(xmlContent));
+  }
+  return Isolate.run(() => parseVndbExportXml(xmlContent));
+}
+
+/// Top-level Isolate wrapper for [buildVndbExportXml] so UI `State` instances
+/// are never captured in the isolate closure context.
+Future<String> buildVndbExportXmlAsync(
+  VndbExportDocument doc, {
+  bool includeUser = false,
+  bool includePrivate = true,
+  bool includeNotes = true,
+  bool includeLengthVotes = true,
+  bool includeReviews = true,
+}) {
+  if (doc.vns.length <= 60 && doc.lengthVotes.length <= 40) {
+    return Future<String>.value(
+      buildVndbExportXml(
+        doc,
+        includeUser: includeUser,
+        includePrivate: includePrivate,
+        includeNotes: includeNotes,
+        includeLengthVotes: includeLengthVotes,
+        includeReviews: includeReviews,
+      ),
+    );
+  }
+  return Isolate.run(
+    () => buildVndbExportXml(
+      doc,
+      includeUser: includeUser,
+      includePrivate: includePrivate,
+      includeNotes: includeNotes,
+      includeLengthVotes: includeLengthVotes,
+      includeReviews: includeReviews,
+    ),
+  );
 }

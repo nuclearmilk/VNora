@@ -123,8 +123,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                   final devId = state.uri.queryParameters['developerId'];
                   final devName = state.uri.queryParameters['developerName'];
                   return SearchPage(
-                    key: ValueKey('search_${state.uri.toString()}'),
-                    initialTarget: SearchTarget.vn, // Force target if needed, but devId logic handles it
+                    initialTarget: SearchTarget.vn,
                     initialDeveloperId: devId,
                     initialDeveloperName: devName,
                   );

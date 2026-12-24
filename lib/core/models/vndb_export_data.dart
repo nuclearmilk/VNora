@@ -96,7 +96,7 @@ const List<VndbExportLabel> kDefaultVndbLabels = [
 
 /// Full representation of a VNDB `<vndb-export version="1.0">` XML document.
 class VndbExportDocument {
-  const VndbExportDocument({
+  VndbExportDocument({
     this.version = '1.0',
     this.date,
     this.userName,
@@ -122,17 +122,57 @@ class VndbExportDocument {
       (userName != null && userName!.trim().isNotEmpty) ||
       (userUrl != null && userUrl!.trim().isNotEmpty);
 
-  int get privateVnCount => vns.where((v) => v.private).length;
-  int get votedCount => vns.where((v) => v.vote != null).length;
-  int get startedCount =>
-      vns.where((v) => v.started != null && v.started!.isNotEmpty).length;
-  int get finishedCount =>
-      vns.where((v) => v.finished != null && v.finished!.isNotEmpty).length;
-  int get notesCount =>
-      vns.where((v) => v.notes != null && v.notes!.isNotEmpty).length;
-  int get releaseCount => vns.fold<int>(0, (sum, v) => sum + v.releases.length);
-  List<VndbExportLabel> get customLabels =>
-      labels.where((l) => l.id > 7).toList();
+  /// Single-pass cached summary metrics (avoids 7 repeated O(N) scans per build).
+  late final ({
+    int privateVns,
+    int voted,
+    int started,
+    int finished,
+    int notes,
+    int releases,
+  }) _summary = _computeSummary();
+
+  ({
+    int privateVns,
+    int voted,
+    int started,
+    int finished,
+    int notes,
+    int releases,
+  }) _computeSummary() {
+    var privateVns = 0;
+    var voted = 0;
+    var started = 0;
+    var finished = 0;
+    var notes = 0;
+    var releases = 0;
+    for (final v in vns) {
+      if (v.private) privateVns++;
+      if (v.vote != null) voted++;
+      if (v.started != null && v.started!.isNotEmpty) started++;
+      if (v.finished != null && v.finished!.isNotEmpty) finished++;
+      if (v.notes != null && v.notes!.isNotEmpty) notes++;
+      releases += v.releases.length;
+    }
+    return (
+      privateVns: privateVns,
+      voted: voted,
+      started: started,
+      finished: finished,
+      notes: notes,
+      releases: releases,
+    );
+  }
+
+  int get privateVnCount => _summary.privateVns;
+  int get votedCount => _summary.voted;
+  int get startedCount => _summary.started;
+  int get finishedCount => _summary.finished;
+  int get notesCount => _summary.notes;
+  int get releaseCount => _summary.releases;
+
+  late final List<VndbExportLabel> customLabels =
+      List.unmodifiable(labels.where((l) => l.id > 7));
 }
 
 /// A `<label>` definition inside `<labels>`.
@@ -362,7 +402,7 @@ enum ImportConflictStrategy {
 
 /// Local guest list entry combining export fields and optional cached [Vn] metadata.
 class LocalGuestEntry {
-  const LocalGuestEntry({
+  LocalGuestEntry({
     required this.entry,
     this.cachedVnJson,
   });
@@ -370,13 +410,35 @@ class LocalGuestEntry {
   final VndbExportVn entry;
   final Map<String, dynamic>? cachedVnJson;
 
-  Vn? get cachedVn {
+  /// Parsed once on first access instead of re-running `Vn.fromJson` on every
+  /// `queryEntries()` call.
+  late final Vn? cachedVn = _parseCachedVn();
+  late final int? _addedSec = _parseIsoSeconds(entry.added);
+  late final int? _votedSec = _parseIsoSeconds(entry.voteTimestamp);
+  late final int? _modifiedSec = _parseIsoSeconds(entry.modified);
+  late final List<UlistRelease> _ulistReleases = entry.releases.isEmpty
+      ? const []
+      : List.unmodifiable([
+          for (final r in entry.releases)
+            UlistRelease(id: r.id, listStatus: r.statusCode, title: r.title),
+        ]);
+
+  Vn? _parseCachedVn() {
     if (cachedVnJson == null) return null;
     try {
       return Vn.fromJson(cachedVnJson!);
     } catch (_) {
       return null;
     }
+  }
+
+  /// Fast pre-check before allocating a [UlistEntry].
+  bool hasLabelId(int labelId) {
+    if (labelId == 7 && entry.vote != null) return true;
+    for (final l in entry.labels) {
+      if (l.id == labelId) return true;
+    }
+    return false;
   }
 
   /// Builds a synthetic [UlistEntry] so existing VNora list/detail widgets work seamlessly.
@@ -407,22 +469,16 @@ class LocalGuestEntry {
 
     return UlistEntry(
       id: entry.id,
-      added: _parseIsoSeconds(entry.added),
-      voted: _parseIsoSeconds(entry.voteTimestamp),
-      lastmod: _parseIsoSeconds(entry.modified),
+      added: _addedSec,
+      voted: _votedSec,
+      lastmod: _modifiedSec,
       vote: entry.vote,
       started: entry.started,
       finished: entry.finished,
       notes: entry.notes,
       labels: labels,
       vn: vn,
-      releases: entry.releases
-          .map((r) => UlistRelease(
-                id: r.id,
-                listStatus: r.statusCode,
-                title: r.title,
-              ))
-          .toList(),
+      releases: _ulistReleases,
     );
   }
 

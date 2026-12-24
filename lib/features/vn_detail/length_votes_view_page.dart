@@ -58,7 +58,7 @@ class _LengthVotesViewPageState extends ConsumerState<LengthVotesViewPage> {
   }
 
   void _onScroll() {
-    if (_loading || !_hasNext) return;
+    if (_loading || !_hasNext || _error != null) return;
     if (_scrollController.position.pixels >=
         _scrollController.position.maxScrollExtent - 360) {
       _fetch(reset: false);
@@ -117,12 +117,10 @@ class _LengthVotesViewPageState extends ConsumerState<LengthVotesViewPage> {
 
   void _selectSort(LengthVoteSortField field) {
     if (_sort == field) {
-      setState(() => _descending = !_descending);
+      _descending = !_descending;
     } else {
-      setState(() {
-        _sort = field;
-        _descending = field != LengthVoteSortField.user;
-      });
+      _sort = field;
+      _descending = field != LengthVoteSortField.user;
     }
     _fetch(reset: true);
   }
@@ -192,8 +190,8 @@ class _LengthVotesViewPageState extends ConsumerState<LengthVotesViewPage> {
     }
 
     final scheme = Theme.of(context).colorScheme;
-    final itemCount =
-        2 + _entries.length + (_hasNext || (_loading && _entries.isNotEmpty) ? 1 : 0);
+    final showFooter = _entries.isNotEmpty && (_hasNext || _loading || _error != null);
+    final itemCount = 2 + _entries.length + (showFooter ? 1 : 0);
 
     return ListView.builder(
       controller: _scrollController,
@@ -244,6 +242,18 @@ class _LengthVotesViewPageState extends ConsumerState<LengthVotesViewPage> {
             return const Padding(
               padding: EdgeInsets.all(16),
               child: Center(child: CircularProgressIndicator()),
+            );
+          }
+          if (_error != null) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Center(
+                child: FilledButton.tonalIcon(
+                  onPressed: () => _fetch(reset: false),
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text('加载失败，点击重试'),
+                ),
+              ),
             );
           }
           return Padding(
@@ -497,7 +507,7 @@ class _LengthVotesViewPageState extends ConsumerState<LengthVotesViewPage> {
               color: scheme.primary,
             ),
             onPressed: () {
-              setState(() => _descending = !_descending);
+              _descending = !_descending;
               _fetch(reset: true);
             },
           ),

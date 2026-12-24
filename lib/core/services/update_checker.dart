@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../api/http_adapter_factory.dart';
+import '../api/vndb_client.dart';
 import '../constants/app_constants.dart';
 import '../providers/prefs_provider.dart';
 
@@ -17,22 +19,11 @@ class UpdateResult {
     this.error,
   });
 
-  /// Whether a newer version is available.
   final bool hasUpdate;
-
-  /// Latest version tag from GitHub (e.g. "1.3.11").
   final String latestVersion;
-
-  /// Current installed version (e.g. "1.3.11").
   final String currentVersion;
-
-  /// HTML URL of the release page.
   final String? releaseUrl;
-
-  /// Release notes / body text.
   final String? releaseNotes;
-
-  /// Error message if the check failed.
   final String? error;
 
   bool get isError => error != null;
@@ -44,19 +35,20 @@ class UpdateChecker {
 
   final Dio _dio;
 
-  /// Normalize a version string by stripping leading `v`/`V`, pre-release/build
-  /// suffixes (e.g. `-mod`, `+16`), and splitting numeric segments on `.`.
+  static final _leadingVRe = RegExp(r'^[vV]');
+  static final _suffixSplitRe = RegExp(r'[-+]');
+
+  void close() => _dio.close(force: true);
+
   static List<int> _parseVersion(String v) {
     final cleaned = v
         .trim()
-        .replaceAll(RegExp(r'^[vV]'), '')
-        .split(RegExp(r'[-+]'))
+        .replaceAll(_leadingVRe, '')
+        .split(_suffixSplitRe)
         .first;
     return cleaned.split('.').map((e) => int.tryParse(e) ?? 0).toList();
   }
 
-  /// Compare two version strings.
-  /// Returns >0 if a > b, 0 if equal, <0 if a < b.
   static int compareVersions(String a, String b) {
     final pa = _parseVersion(a);
     final pb = _parseVersion(b);
@@ -69,13 +61,13 @@ class UpdateChecker {
     return 0;
   }
 
-  /// Fetches the latest release from GitHub and compares to the current version.
-  Future<UpdateResult> check() async {
+  Future<UpdateResult> check({CancelToken? cancelToken}) async {
     var current = '未知';
     try {
       current = (await PackageInfo.fromPlatform()).version;
       final response = await _dio.get<dynamic>(
         AppConstants.githubReleasesApi,
+        cancelToken: cancelToken,
         options: Options(
           headers: {
             'Accept': 'application/vnd.github+json',
@@ -85,9 +77,20 @@ class UpdateChecker {
           receiveTimeout: const Duration(seconds: 10),
         ),
       );
-      final data = response.data as Map<String, dynamic>;
+      final raw = response.data;
+      if (raw is! Map) {
+        return UpdateResult(
+          hasUpdate: false,
+          latestVersion: '',
+          currentVersion: current,
+          error: '更新服务返回了异常格式，请检查网络或代理',
+        );
+      }
+      final data = raw is Map<String, dynamic>
+          ? raw
+          : Map<String, dynamic>.from(raw);
       final tag = data['tag_name'] as String? ?? '';
-      final latest = tag.trim().replaceAll(RegExp(r'^[vV]'), '');
+      final latest = tag.trim().replaceAll(_leadingVRe, '');
       final htmlUrl = data['html_url'] as String?;
       final body = data['body'] as String?;
       final hasUpdate = compareVersions(latest, current) > 0;
@@ -99,9 +102,12 @@ class UpdateChecker {
         releaseNotes: body,
       );
     } on DioException catch (e) {
-      final msg = e.response?.statusCode == 404
-          ? '尚未发布任何 Release'
-          : '网络错误: ${e.message ?? e.type.name}';
+      final status = e.response?.statusCode;
+      final msg = switch (status) {
+        404 => '尚未发布任何 Release',
+        403 => 'GitHub API 请求频率受限，请稍后再试',
+        _ => friendlyErrorMessage(e),
+      };
       return UpdateResult(
         hasUpdate: false,
         latestVersion: '',
@@ -113,7 +119,7 @@ class UpdateChecker {
         hasUpdate: false,
         latestVersion: '',
         currentVersion: current,
-        error: '检查失败: $e',
+        error: friendlyErrorMessage(e),
       );
     }
   }
@@ -121,12 +127,15 @@ class UpdateChecker {
 
 /// Provider for [UpdateChecker].
 final updateCheckerProvider = Provider<UpdateChecker>((ref) {
-  // Reuse a dedicated Dio instance (no auth needed for GitHub API).
-  return UpdateChecker(Dio(BaseOptions(
+  final dio = Dio(BaseOptions(
     baseUrl: '',
     connectTimeout: const Duration(seconds: 10),
     receiveTimeout: const Duration(seconds: 10),
-  )));
+  ))
+    ..httpClientAdapter = createAppHttpClientAdapter();
+  final checker = UpdateChecker(dio);
+  ref.onDispose(checker.close);
+  return checker;
 });
 
 /// Reads the installed application's version generated from pubspec.yaml.
@@ -139,13 +148,14 @@ class AutoUpdatePrefs {
   const AutoUpdatePrefs({
     this.enabled = true,
     this.snoozeUntilMs,
+    this.lastCheckMs,
   });
 
-  /// Defaults to `true` so new versions are checked silently on launch.
-  final bool enabled;
+  static const Duration autoCheckCooldown = Duration(hours: 12);
 
-  /// Epoch milliseconds until which auto-update popups are snoozed.
+  final bool enabled;
   final int? snoozeUntilMs;
+  final int? lastCheckMs;
 
   bool isSnoozed([DateTime? now]) {
     if (snoozeUntilMs == null) return false;
@@ -153,10 +163,27 @@ class AutoUpdatePrefs {
     return current < snoozeUntilMs!;
   }
 
-  bool shouldAutoCheck([DateTime? now]) => enabled && !isSnoozed(now);
+  bool isWithinCooldown([DateTime? now]) {
+    if (lastCheckMs == null) return false;
+    final current = (now ?? DateTime.now()).millisecondsSinceEpoch;
+    return current - lastCheckMs! < autoCheckCooldown.inMilliseconds;
+  }
+
+  bool shouldAutoCheck([DateTime? now]) =>
+      enabled && !isSnoozed(now) && !isWithinCooldown(now);
+
+  @override
+  bool operator ==(Object other) =>
+      other is AutoUpdatePrefs &&
+      other.enabled == enabled &&
+      other.snoozeUntilMs == snoozeUntilMs &&
+      other.lastCheckMs == lastCheckMs;
+
+  @override
+  int get hashCode => Object.hash(enabled, snoozeUntilMs, lastCheckMs);
 }
 
-/// Manages auto-update check preferences (`enabled` + 7-day snooze).
+/// Manages auto-update check preferences (`enabled` + 7-day snooze + 12h cooldown).
 class AutoUpdatePrefsNotifier extends StateNotifier<AutoUpdatePrefs> {
   AutoUpdatePrefsNotifier(this._prefs) : super(_readInitial(_prefs));
 
@@ -165,18 +192,38 @@ class AutoUpdatePrefsNotifier extends StateNotifier<AutoUpdatePrefs> {
   static AutoUpdatePrefs _readInitial(SharedPreferences prefs) {
     final enabled = prefs.getBool(AppConstants.autoCheckUpdateKey) ?? true;
     final snoozeUntilMs = prefs.getInt(AppConstants.autoUpdateSnoozeUntilKey);
-    return AutoUpdatePrefs(enabled: enabled, snoozeUntilMs: snoozeUntilMs);
+    final lastCheckMs = prefs.getInt(AppConstants.autoUpdateLastCheckKey);
+    return AutoUpdatePrefs(
+      enabled: enabled,
+      snoozeUntilMs: snoozeUntilMs,
+      lastCheckMs: lastCheckMs,
+    );
+  }
+
+  Future<void> recordAutoCheck([DateTime? now]) async {
+    final ts = (now ?? DateTime.now()).millisecondsSinceEpoch;
+    await _prefs.setInt(AppConstants.autoUpdateLastCheckKey, ts);
+    state = AutoUpdatePrefs(
+      enabled: state.enabled,
+      snoozeUntilMs: state.snoozeUntilMs,
+      lastCheckMs: ts,
+    );
   }
 
   Future<void> setEnabled(bool value) async {
     await _prefs.setBool(AppConstants.autoCheckUpdateKey, value);
     if (value) {
       await _prefs.remove(AppConstants.autoUpdateSnoozeUntilKey);
-      state = const AutoUpdatePrefs(enabled: true, snoozeUntilMs: null);
+      state = AutoUpdatePrefs(
+        enabled: true,
+        snoozeUntilMs: null,
+        lastCheckMs: state.lastCheckMs,
+      );
     } else {
       state = AutoUpdatePrefs(
         enabled: false,
         snoozeUntilMs: state.snoozeUntilMs,
+        lastCheckMs: state.lastCheckMs,
       );
     }
   }
@@ -186,12 +233,20 @@ class AutoUpdatePrefsNotifier extends StateNotifier<AutoUpdatePrefs> {
         .add(Duration(days: days))
         .millisecondsSinceEpoch;
     await _prefs.setInt(AppConstants.autoUpdateSnoozeUntilKey, until);
-    state = AutoUpdatePrefs(enabled: state.enabled, snoozeUntilMs: until);
+    state = AutoUpdatePrefs(
+      enabled: state.enabled,
+      snoozeUntilMs: until,
+      lastCheckMs: state.lastCheckMs,
+    );
   }
 
   Future<void> clearSnooze() async {
     await _prefs.remove(AppConstants.autoUpdateSnoozeUntilKey);
-    state = AutoUpdatePrefs(enabled: state.enabled, snoozeUntilMs: null);
+    state = AutoUpdatePrefs(
+      enabled: state.enabled,
+      snoozeUntilMs: null,
+      lastCheckMs: state.lastCheckMs,
+    );
   }
 }
 

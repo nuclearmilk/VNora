@@ -1,7 +1,7 @@
 name: vnora
 description: VNora — An independent, modern Material 3 Expressive Flutter client for VNDB (evolved from VNclient).
 publish_to: 'none'
-version: 2.2.3+25
+version: 2.3.0+26
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -12,6 +12,7 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   dio: ^5.4.0
+  native_dio_adapter: ^1.7.0
   flutter_secure_storage: ^9.0.0
   flutter_riverpod: ^2.4.0
   go_router: ^13.0.0
@@ -35,7 +36,6 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - assets/appicon.png
     - assets/images/lang/
     - assets/images/plat/
     - assets/images/list/

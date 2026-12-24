@@ -1,6 +1,19 @@
 import 'ext_link.dart';
 import 'image_ref.dart';
 
+List<T> _parseList<T>(
+  Object? raw,
+  T Function(Map<String, dynamic>) fromJson,
+) {
+  if (raw is! List || raw.isEmpty) return const [];
+  return [for (final e in raw) fromJson(e as Map<String, dynamic>)];
+}
+
+List<String> _parseStringList(Object? raw) {
+  if (raw is! List || raw.isEmpty) return const [];
+  return [for (final e in raw) e as String];
+}
+
 /// A visual novel entry.
 class Vn {
   const Vn({
@@ -64,21 +77,13 @@ class Vn {
       id: json['id'] as String? ?? '',
       title: json['title'] as String? ?? '',
       alttitle: json['alttitle'] as String?,
-      titles: (json['titles'] as List? ?? [])
-          .map((e) => VnTitle.fromJson(e as Map<String, dynamic>))
-          .toList(),
-      aliases: (json['aliases'] as List? ?? [])
-          .map((e) => e as String)
-          .toList(),
+      titles: _parseList(json['titles'], VnTitle.fromJson),
+      aliases: _parseStringList(json['aliases']),
       olang: json['olang'] as String?,
       devstatus: json['devstatus'] as int? ?? 0,
       released: json['released'] as String?,
-      languages: (json['languages'] as List? ?? [])
-          .map((e) => e as String)
-          .toList(),
-      platforms: (json['platforms'] as List? ?? [])
-          .map((e) => e as String)
-          .toList(),
+      languages: _parseStringList(json['languages']),
+      platforms: _parseStringList(json['platforms']),
       image: json['image'] == null
           ? null
           : ImageRef.fromJson(json['image'] as Map<String, dynamic>),
@@ -89,30 +94,14 @@ class Vn {
       average: json['average'] as num?,
       rating: json['rating'] as num?,
       votecount: json['votecount'] as int? ?? 0,
-      screenshots: (json['screenshots'] as List? ?? [])
-          .map((e) => VnScreenshot.fromJson(e as Map<String, dynamic>))
-          .toList(),
-      relations: (json['relations'] as List? ?? [])
-          .map((e) => VnRelation.fromJson(e as Map<String, dynamic>))
-          .toList(),
-      tags: (json['tags'] as List? ?? [])
-          .map((e) => VnTag.fromJson(e as Map<String, dynamic>))
-          .toList(),
-      developers: (json['developers'] as List? ?? [])
-          .map((e) => VnDeveloper.fromJson(e as Map<String, dynamic>))
-          .toList(),
-      editions: (json['editions'] as List? ?? [])
-          .map((e) => VnEdition.fromJson(e as Map<String, dynamic>))
-          .toList(),
-      staff: (json['staff'] as List? ?? [])
-          .map((e) => VnStaff.fromJson(e as Map<String, dynamic>))
-          .toList(),
-      va: (json['va'] as List? ?? [])
-          .map((e) => VnVa.fromJson(e as Map<String, dynamic>))
-          .toList(),
-      extlinks: (json['extlinks'] as List? ?? [])
-          .map((e) => ExtLink.fromJson(e as Map<String, dynamic>))
-          .toList(),
+      screenshots: _parseList(json['screenshots'], VnScreenshot.fromJson),
+      relations: _parseList(json['relations'], VnRelation.fromJson),
+      tags: _parseList(json['tags'], VnTag.fromJson),
+      developers: _parseList(json['developers'], VnDeveloper.fromJson),
+      editions: _parseList(json['editions'], VnEdition.fromJson),
+      staff: _parseList(json['staff'], VnStaff.fromJson),
+      va: _parseList(json['va'], VnVa.fromJson),
+      extlinks: _parseList(json['extlinks'], ExtLink.fromJson),
     );
   }
 

@@ -1,12 +1,16 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/endpoints/list_endpoint.dart';
 import '../api/endpoints/user_endpoint.dart';
+import '../api/vndb_client.dart';
 import '../constants/app_constants.dart';
 import '../models/list_entry.dart';
 import '../models/user_info.dart';
@@ -156,16 +160,45 @@ class FriendActivityItem {
   final int timestampSeconds;
 }
 
+/// Result summary returned after importing a local friends JSON backup.
+class FriendBackupImportResult {
+  const FriendBackupImportResult({
+    required this.added,
+    required this.updated,
+    required this.skipped,
+  });
+
+  final int added;
+  final int updated;
+  final int skipped;
+}
+
+/// Precomputed single-pass summary stats for a followed friend card.
+class FriendRosterSummary {
+  const FriendRosterSummary({
+    this.playing = const [],
+    this.latest,
+    this.averageVote,
+  });
+
+  final List<UlistEntry> playing;
+  final UlistEntry? latest;
+  final double? averageVote;
+}
+
 /// Immutable state for the lightweight friends subsystem.
 class FriendsState {
-  const FriendsState({
+  FriendsState({
     this.friends = const [],
     this.cachedEntries = const {},
     this.syncingFriendIds = const {},
     this.isSyncingAll = false,
     this.lastSyncedAt = 0,
     this.cacheLoaded = false,
-  });
+    Map<String, List<FriendVnRecord>>? vnIndex,
+    Map<String, FriendRosterSummary>? rosterSummaries,
+  })  : _vnIndex = vnIndex,
+        _rosterSummaries = rosterSummaries;
 
   final List<FollowedFriend> friends;
   final Map<String, List<UlistEntry>> cachedEntries;
@@ -173,6 +206,9 @@ class FriendsState {
   final bool isSyncingAll;
   final int lastSyncedAt;
   final bool cacheLoaded;
+
+  Map<String, List<FriendVnRecord>>? _vnIndex;
+  Map<String, FriendRosterSummary>? _rosterSummaries;
 
   bool isFollowing(String userId) => friends.any((f) => f.id == userId);
 
@@ -186,74 +222,92 @@ class FriendsState {
   List<UlistEntry> entriesForFriend(String userId) =>
       cachedEntries[userId] ?? const [];
 
-  /// Entries currently marked Playing (`label=1`) for [userId].
-  List<UlistEntry> playingFor(String userId) {
-    final entries = cachedEntries[userId];
-    if (entries == null || entries.isEmpty) return const [];
-    final playing = entries
-        .where((e) => e.labels.any((l) => l.id == AppConstants.labelPlaying))
-        .toList()
-      ..sort(
-        (a, b) =>
-            effectiveEntryTimestamp(b).compareTo(effectiveEntryTimestamp(a)),
+  FriendRosterSummary summaryFor(String userId) {
+    final map = _rosterSummaries ??= _buildRosterSummaries();
+    return map[userId] ?? const FriendRosterSummary();
+  }
+
+  Map<String, FriendRosterSummary> _buildRosterSummaries() {
+    final result = <String, FriendRosterSummary>{};
+    for (final entry in cachedEntries.entries) {
+      final list = entry.value;
+      if (list.isEmpty) continue;
+      final playing = <UlistEntry>[];
+      UlistEntry? latest;
+      var bestTs = -1;
+      var voteSum = 0;
+      var voteCount = 0;
+      for (final e in list) {
+        final ts = effectiveEntryTimestamp(e);
+        if (latest == null || ts > bestTs) {
+          latest = e;
+          bestTs = ts;
+        }
+        if (e.vote != null && e.vote! > 0) {
+          voteSum += e.vote!;
+          voteCount++;
+        }
+        for (final l in e.labels) {
+          if (l.id == AppConstants.labelPlaying) {
+            playing.add(e);
+            break;
+          }
+        }
+      }
+      if (playing.length > 1) {
+        playing.sort(
+          (a, b) =>
+              effectiveEntryTimestamp(b).compareTo(effectiveEntryTimestamp(a)),
+        );
+      }
+      result[entry.key] = FriendRosterSummary(
+        playing: playing.isEmpty ? const [] : List.unmodifiable(playing),
+        latest: latest,
+        averageVote: voteCount > 0 ? (voteSum / voteCount) / 10.0 : null,
       );
-    return playing;
-  }
-
-  /// Most recently updated entry for [userId].
-  UlistEntry? latestFor(String userId) {
-    final entries = cachedEntries[userId];
-    if (entries == null || entries.isEmpty) return null;
-    UlistEntry? best;
-    var bestTs = -1;
-    for (final e in entries) {
-      final ts = effectiveEntryTimestamp(e);
-      if (best == null || ts > bestTs) {
-        best = e;
-        bestTs = ts;
-      }
     }
-    return best;
+    return result;
   }
 
-  /// Average public vote (1.0 - 10.0) for [userId] from cached entries.
-  double? averageVoteFor(String userId) {
-    final entries = cachedEntries[userId];
-    if (entries == null || entries.isEmpty) return null;
-    var sum = 0;
-    var count = 0;
-    for (final e in entries) {
-      if (e.vote != null && e.vote! > 0) {
-        sum += e.vote!;
-        count++;
-      }
-    }
-    if (count == 0) return null;
-    return (sum / count) / 10.0;
-  }
+  List<UlistEntry> playingFor(String userId) => summaryFor(userId).playing;
 
-  /// Returns all followed friends who have [vnId] in their cached public list.
-  /// Purely local lookup — 0 network requests.
-  List<FriendVnRecord> recordsForVn(String vnId) {
-    if (friends.isEmpty || vnId.isEmpty) return const [];
-    final records = <FriendVnRecord>[];
+  UlistEntry? latestFor(String userId) => summaryFor(userId).latest;
+
+  double? averageVoteFor(String userId) => summaryFor(userId).averageVote;
+
+  Map<String, List<FriendVnRecord>> _buildVnIndex() {
+    if (friends.isEmpty || cachedEntries.isEmpty) return const {};
+    final temp = <String, List<FriendVnRecord>>{};
     for (final friend in friends) {
       final list = cachedEntries[friend.id];
       if (list == null || list.isEmpty) continue;
+      final seenForFriend = <String>{};
       for (final entry in list) {
-        if (entry.id == vnId) {
-          records.add(FriendVnRecord(friend: friend, entry: entry));
-          break;
-        }
+        if (entry.id.isEmpty || !seenForFriend.add(entry.id)) continue;
+        (temp[entry.id] ??= <FriendVnRecord>[]).add(
+          FriendVnRecord(friend: friend, entry: entry),
+        );
       }
     }
-    records.sort((a, b) {
-      final voteCmp = (b.entry.vote ?? -1).compareTo(a.entry.vote ?? -1);
-      if (voteCmp != 0) return voteCmp;
-      return effectiveEntryTimestamp(b.entry)
-          .compareTo(effectiveEntryTimestamp(a.entry));
-    });
-    return records;
+    for (final records in temp.values) {
+      if (records.length > 1) {
+        records.sort((a, b) {
+          final voteCmp = (b.entry.vote ?? -1).compareTo(a.entry.vote ?? -1);
+          if (voteCmp != 0) return voteCmp;
+          return effectiveEntryTimestamp(b.entry)
+              .compareTo(effectiveEntryTimestamp(a.entry));
+        });
+      }
+    }
+    return temp.map((k, v) => MapEntry(k, List<FriendVnRecord>.unmodifiable(v)));
+  }
+
+  /// O(1) lookup of followed friends who have [vnId] in their cached list.
+  /// Returns an identity-stable immutable list so Riverpod `.select()` short-circuits.
+  List<FriendVnRecord> recordsForVn(String vnId) {
+    if (friends.isEmpty || vnId.isEmpty) return const [];
+    final idx = _vnIndex ??= _buildVnIndex();
+    return idx[vnId] ?? const [];
   }
 
   /// Aggregates recent friend activity across all friends (or one [friendId]).
@@ -267,7 +321,7 @@ class FriendsState {
         : friends.where((f) => f.id == friendId).toList();
     if (targetFriends.isEmpty) return const [];
 
-    final items = <FriendActivityItem>[];
+    final candidates = <({FollowedFriend friend, UlistEntry entry, int ts})>[];
     for (final friend in targetFriends) {
       final list = cachedEntries[friend.id];
       if (list == null || list.isEmpty) continue;
@@ -285,27 +339,30 @@ class FriendsState {
             entry.labels.any((l) => l.id == AppConstants.labelWishlist),
         };
         if (!matches) continue;
-        items.add(
-          FriendActivityItem(
-            friend: friend,
-            entry: entry,
-            kind: inferActivityKind(entry),
-            timestampSeconds: effectiveEntryTimestamp(entry),
-          ),
-        );
+        candidates.add((
+          friend: friend,
+          entry: entry,
+          ts: effectiveEntryTimestamp(entry),
+        ));
       }
     }
 
-    items.sort((a, b) {
-      final tsCmp = b.timestampSeconds.compareTo(a.timestampSeconds);
+    candidates.sort((a, b) {
+      final tsCmp = b.ts.compareTo(a.ts);
       if (tsCmp != 0) return tsCmp;
       return (b.entry.vote ?? -1).compareTo(a.entry.vote ?? -1);
     });
 
-    if (items.length > limit) {
-      return items.sublist(0, limit);
-    }
-    return items;
+    final takeCount = candidates.length > limit ? limit : candidates.length;
+    return [
+      for (var i = 0; i < takeCount; i++)
+        FriendActivityItem(
+          friend: candidates[i].friend,
+          entry: candidates[i].entry,
+          kind: inferActivityKind(candidates[i].entry),
+          timestampSeconds: candidates[i].ts,
+        ),
+    ];
   }
 
   FriendsState copyWith({
@@ -316,6 +373,8 @@ class FriendsState {
     int? lastSyncedAt,
     bool? cacheLoaded,
   }) {
+    final dataChanged = friends != null || cachedEntries != null;
+    final entriesChanged = cachedEntries != null;
     return FriendsState(
       friends: friends ?? this.friends,
       cachedEntries: cachedEntries ?? this.cachedEntries,
@@ -323,6 +382,8 @@ class FriendsState {
       isSyncingAll: isSyncingAll ?? this.isSyncingAll,
       lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
       cacheLoaded: cacheLoaded ?? this.cacheLoaded,
+      vnIndex: dataChanged ? null : _vnIndex,
+      rosterSummaries: entriesChanged ? null : _rosterSummaries,
     );
   }
 }
@@ -336,17 +397,25 @@ class FriendService extends StateNotifier<FriendsState> {
     this._prefs, {
     Future<File> Function()? cacheFileResolver,
     bool autoLoadCache = true,
-  })  : _cacheFileResolver = cacheFileResolver ?? _defaultCacheFileResolver,
+  })  : _customCacheFileResolver = cacheFileResolver,
+        _cacheFileResolver = cacheFileResolver ?? _defaultCacheFileResolver,
         super(_loadInitialRoster(_prefs)) {
-    if (autoLoadCache) {
-      Future.microtask(_loadEntriesCache);
-    }
+    _loadFuture = autoLoadCache
+        ? Future.microtask(_loadEntriesCache)
+        : Future<void>.value();
   }
 
   final UserEndpoint _userEndpoint;
   final ListEndpoint _listEndpoint;
   final SharedPreferences _prefs;
+  final Future<File> Function()? _customCacheFileResolver;
   final Future<File> Function() _cacheFileResolver;
+  late final Future<void> _loadFuture;
+  Future<void> _writeChain = Future<void>.value();
+
+  /// Awaits initial disk cache hydration so callers opened right after startup
+  /// reuse cached friend snapshots instead of hitting the network.
+  Future<void> ensureCacheLoaded() => _loadFuture;
 
   /// Cooldown between automatic full friend syncs to protect VNDB rate limits.
   static const Duration syncCooldown = Duration(minutes: 15);
@@ -364,8 +433,13 @@ class FriendService extends StateNotifier<FriendsState> {
     return File('${dir.path}/friends_ulist_cache.json');
   }
 
+  static Future<Directory> _defaultShardDir() async {
+    final dir = await getApplicationDocumentsDirectory();
+    return Directory('${dir.path}${Platform.pathSeparator}friends_cache');
+  }
+
   static FriendsState _loadInitialRoster(SharedPreferences prefs) {
-    final raw = prefs.getString(AppConstants.followedFriendsKey);
+    final raw = SwrFileStore.readSync(AppConstants.followedFriendsKey, prefs);
     final lastSyncedAt = prefs.getInt(AppConstants.friendsLastSyncKey) ?? 0;
     var friends = <FollowedFriend>[];
     if (raw != null && raw.isNotEmpty) {
@@ -384,8 +458,111 @@ class FriendService extends StateNotifier<FriendsState> {
     );
   }
 
+  static Map<String, List<UlistEntry>> _decodeMonolithicCache(
+    ({String raw, Set<String> followedIds}) args,
+  ) {
+    final decoded = jsonDecode(args.raw);
+    if (decoded is! Map) return const {};
+    final byUser = decoded['byUser'];
+    final nextCache = <String, List<UlistEntry>>{};
+    if (byUser is Map) {
+      byUser.forEach((key, value) {
+        final uid = key.toString();
+        if (!args.followedIds.contains(uid)) return;
+        if (value is List) {
+          nextCache[uid] = value
+              .whereType<Map>()
+              .map((e) => UlistEntry.fromJson(Map<String, dynamic>.from(e)))
+              .where((e) => e.id.isNotEmpty)
+              .toList();
+        }
+      });
+    }
+    return nextCache;
+  }
+
+  static List<UlistEntry> _decodeSingleShard(String raw) {
+    final decoded = jsonDecode(raw);
+    if (decoded is! List) return const [];
+    return decoded
+        .whereType<Map>()
+        .map((e) => UlistEntry.fromJson(Map<String, dynamic>.from(e)))
+        .where((e) => e.id.isNotEmpty)
+        .toList();
+  }
+
+  static Future<List<UlistEntry>> _decodeSingleShardOffMain(String raw) {
+    if (raw.length <= 32768) {
+      return Future<List<UlistEntry>>.value(_decodeSingleShard(raw));
+    }
+    return Isolate.run(() => _decodeSingleShard(raw));
+  }
+
+  static Future<Map<String, List<UlistEntry>>> _decodeMonolithicCacheOffMain(
+    String raw,
+    Set<String> followedIds,
+  ) {
+    final args = (raw: raw, followedIds: followedIds);
+    if (raw.length <= 32768) {
+      return Future<Map<String, List<UlistEntry>>>.value(
+        _decodeMonolithicCache(args),
+      );
+    }
+    return Isolate.run(() => _decodeMonolithicCache(args));
+  }
+
+  static Future<String> _encodeJsonOffMain(
+    Object payload, {
+    required bool offload,
+  }) {
+    if (!offload) return Future<String>.value(jsonEncode(payload));
+    return Isolate.run(() => jsonEncode(payload));
+  }
+
   Future<void> _loadEntriesCache() async {
     try {
+      final followedIds = state.friends.map((f) => f.id).toSet();
+      if (followedIds.isEmpty) {
+        if (mounted) state = state.copyWith(cacheLoaded: true);
+        return;
+      }
+
+      if (_customCacheFileResolver == null) {
+        final shardDir = await _defaultShardDir();
+        final nextCache = <String, List<UlistEntry>>{};
+        if (await shardDir.exists()) {
+          await Future.wait(
+            followedIds.map((uid) async {
+              final f = File('${shardDir.path}${Platform.pathSeparator}$uid.json');
+              if (!await f.exists()) return;
+              try {
+                final raw = await f.readAsString(encoding: utf8);
+                if (raw.trim().isEmpty) return;
+                final parsed = await _decodeSingleShardOffMain(raw);
+                if (parsed.isNotEmpty) nextCache[uid] = parsed;
+              } catch (_) {}
+            }),
+          );
+        }
+        if (nextCache.isEmpty) {
+          final legacyFile = await _cacheFileResolver();
+          if (await legacyFile.exists()) {
+            final raw = await legacyFile.readAsString(encoding: utf8);
+            if (raw.trim().isNotEmpty) {
+              final migrated =
+                  await _decodeMonolithicCacheOffMain(raw, followedIds);
+              nextCache.addAll(migrated);
+              if (migrated.isNotEmpty) {
+                unawaited(_persistShards(migrated));
+              }
+            }
+          }
+        }
+        if (!mounted) return;
+        state = state.copyWith(cachedEntries: nextCache, cacheLoaded: true);
+        return;
+      }
+
       final file = await _cacheFileResolver();
       if (!await file.exists()) {
         if (mounted) state = state.copyWith(cacheLoaded: true);
@@ -396,27 +573,7 @@ class FriendService extends StateNotifier<FriendsState> {
         if (mounted) state = state.copyWith(cacheLoaded: true);
         return;
       }
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map) {
-        if (mounted) state = state.copyWith(cacheLoaded: true);
-        return;
-      }
-      final byUser = decoded['byUser'];
-      final nextCache = <String, List<UlistEntry>>{};
-      if (byUser is Map) {
-        final followedIds = state.friends.map((f) => f.id).toSet();
-        byUser.forEach((key, value) {
-          final uid = key.toString();
-          if (!followedIds.contains(uid)) return;
-          if (value is List) {
-            nextCache[uid] = value
-                .whereType<Map>()
-                .map((e) => UlistEntry.fromJson(Map<String, dynamic>.from(e)))
-                .where((e) => e.id.isNotEmpty)
-                .toList();
-          }
-        });
-      }
+      final nextCache = await _decodeMonolithicCacheOffMain(raw, followedIds);
       if (!mounted) return;
       state = state.copyWith(
         cachedEntries: nextCache,
@@ -429,27 +586,75 @@ class FriendService extends StateNotifier<FriendsState> {
 
   Future<void> _persistRoster() async {
     try {
-      await _prefs.setString(
+      await SwrFileStore.writeAsync(
         AppConstants.followedFriendsKey,
         jsonEncode(state.friends.map((f) => f.toJson()).toList()),
+        _prefs,
       );
       await _prefs.setInt(AppConstants.friendsLastSyncKey, state.lastSyncedAt);
     } catch (_) {}
   }
 
-  Future<void> _persistEntriesCache() async {
+  Future<void> _atomicWriteFile(File file, String content) async {
+    await file.parent.create(recursive: true);
+    final tmp = File('${file.path}.tmp');
+    await tmp.writeAsString(content, encoding: utf8);
+    await tmp.rename(file.path);
+  }
+
+  Future<void> _persistSingleFriendShard(
+    String uid,
+    List<UlistEntry>? entries,
+  ) async {
+    if (_customCacheFileResolver != null) {
+      await _persistEntriesCache();
+      return;
+    }
     try {
-      final file = await _cacheFileResolver();
-      await file.parent.create(recursive: true);
-      final payload = <String, dynamic>{
-        'schemaVersion': 1,
-        'byUser': {
-          for (final entry in state.cachedEntries.entries)
-            entry.key: entry.value.map(_entryToCompactJson).toList(),
-        },
-      };
-      await file.writeAsString(jsonEncode(payload), encoding: utf8);
+      final dir = await _defaultShardDir();
+      final file = File('${dir.path}${Platform.pathSeparator}$uid.json');
+      if (entries == null) {
+        if (await file.exists()) await file.delete();
+        return;
+      }
+      final compact = entries.map(_entryToCompactJson).toList();
+      final encoded = await _encodeJsonOffMain(
+        compact,
+        offload: compact.length > 80,
+      );
+      await _atomicWriteFile(file, encoded);
     } catch (_) {}
+  }
+
+  Future<void> _persistShards(Map<String, List<UlistEntry>> map) async {
+    for (final e in map.entries) {
+      await _persistSingleFriendShard(e.key, e.value);
+    }
+  }
+
+  Future<void> _persistEntriesCache() {
+    if (_customCacheFileResolver == null) {
+      return _persistShards(state.cachedEntries);
+    }
+    final snapshot = Map<String, List<UlistEntry>>.from(state.cachedEntries);
+    _writeChain = _writeChain.then((_) async {
+      try {
+        final file = await _cacheFileResolver();
+        final payload = <String, dynamic>{
+          'schemaVersion': 1,
+          'byUser': {
+            for (final entry in snapshot.entries)
+              entry.key: entry.value.map(_entryToCompactJson).toList(),
+          },
+        };
+        final encoded = await _encodeJsonOffMain(
+          payload,
+          offload: snapshot.length > 3,
+        );
+        await _atomicWriteFile(file, encoded);
+      } catch (_) {}
+    });
+    return _writeChain;
   }
 
   bool isFollowing(String userId) => state.isFollowing(userId);
@@ -512,7 +717,7 @@ class FriendService extends StateNotifier<FriendsState> {
       cachedEntries: nextCache,
     );
     await _persistRoster();
-    await _persistEntriesCache();
+    await _persistSingleFriendShard(uid, null);
   }
 
   /// Updates or clears the local nickname for a followed friend.
@@ -574,7 +779,7 @@ class FriendService extends StateNotifier<FriendsState> {
     );
     await _persistRoster();
     if (entries != null) {
-      await _persistEntriesCache();
+      await _persistSingleFriendShard(uid, entries);
     }
   }
 
@@ -592,6 +797,9 @@ class FriendService extends StateNotifier<FriendsState> {
       uid,
       force: force,
       prefetchedUser: prefetchedUser,
+      persistRosterNow: true,
+      persistShardNow: true,
+      rethrowThrottle: false,
     );
     _inFlightPerFriend[uid] = future;
     future.whenComplete(() {
@@ -606,6 +814,9 @@ class FriendService extends StateNotifier<FriendsState> {
     String uid, {
     required bool force,
     UserRecord? prefetchedUser,
+    required bool persistRosterNow,
+    required bool persistShardNow,
+    required bool rethrowThrottle,
   }) async {
     final friend = state.findFriend(uid);
     if (friend == null) return false;
@@ -625,26 +836,59 @@ class FriendService extends StateNotifier<FriendsState> {
     }
 
     try {
-      final userRecord = prefetchedUser ??
-          await _userEndpoint
+      final existingCached = state.cachedEntries[uid];
+      final canIncremental = !force &&
+          existingCached != null &&
+          existingCached.isNotEmpty &&
+          friend.lastSyncedAt > 0 &&
+          (now - friend.lastSyncedAt) < const Duration(hours: 24).inMilliseconds;
+      final sinceEpochSec = canIncremental
+          ? ((friend.lastSyncedAt ~/ 1000) - 300).clamp(0, 1 << 31)
+          : null;
+
+      final userFuture = prefetchedUser != null
+          ? Future<UserRecord?>.value(prefetchedUser)
+          : _userEndpoint
               .get(uid, fields: UserEndpoint.defaultFields)
-              .catchError((_) => null);
-
-      List<UlistLabelDef> labels = friend.labels;
-      try {
-        labels = await _listEndpoint.getLabels(uid);
-      } catch (_) {}
-
-      final fetchedEntries = await fetchUserPublicListSnapshot(
+              .then<UserRecord?>((u) => u, onError: (Object err) {
+                if (rethrowThrottle &&
+                    err is VndbApiException &&
+                    err.isThrottled) {
+                  throw err;
+                }
+                return null;
+              });
+      final labelsFuture = _listEndpoint
+          .getLabels(uid)
+          .then<List<UlistLabelDef>>((l) => l, onError: (Object err) {
+            if (rethrowThrottle &&
+                err is VndbApiException &&
+                err.isThrottled) {
+              throw err;
+            }
+            return friend.labels;
+          });
+      final entriesFuture = fetchUserPublicListSnapshot(
         _listEndpoint,
         uid,
         maxPages: maxCachedPagesPerFriend,
         pageSize: pageSize,
+        sinceEpochSec: sinceEpochSec,
+        existingEntries: canIncremental ? existingCached : null,
       );
+
+      final results = await Future.wait<dynamic>([
+        userFuture,
+        labelsFuture,
+        entriesFuture,
+      ]);
+      final userRecord = results[0] as UserRecord?;
+      final labels = results[1] as List<UlistLabelDef>;
+      final fetchedEntries = results[2] as List<UlistEntry>;
 
       if (!mounted) return false;
       final idx = state.friends.indexWhere((f) => f.id == uid);
-      if (idx < 0) return false; // Unfollowed while syncing.
+      if (idx < 0) return false;
 
       final syncedAt = DateTime.now().millisecondsSinceEpoch;
       final isPrivateOrEmpty =
@@ -670,9 +914,16 @@ class FriendService extends StateNotifier<FriendsState> {
         friends: updatedFriends,
         cachedEntries: nextCache,
       );
-      await _persistRoster();
-      await _persistEntriesCache();
+      if (persistRosterNow) {
+        await _persistRoster();
+      }
+      if (persistShardNow) {
+        await _persistSingleFriendShard(uid, fetchedEntries);
+      }
       return true;
+    } on VndbApiException catch (e) {
+      if (rethrowThrottle && e.isThrottled) rethrow;
+      return false;
     } catch (_) {
       return false;
     } finally {
@@ -684,10 +935,6 @@ class FriendService extends StateNotifier<FriendsState> {
     }
   }
 
-  /// Syncs all followed friends using batched `GET /user` + throttled per-friend
-  /// `POST /ulist` calls. Respects [syncCooldown] unless [force] is true.
-  ///
-  /// Returns the number of friends successfully synced.
   Future<int> syncAll({bool force = false}) {
     if (_inFlightSyncAll != null) return _inFlightSyncAll!;
     final future = _doSyncAll(force: force);
@@ -716,42 +963,58 @@ class FriendService extends StateNotifier<FriendsState> {
     }
 
     var syncedCount = 0;
+    var throttled = false;
     try {
-      // Batch-fetch all user records in a single GET /user call.
       Map<String, UserRecord?> userMap = const {};
       try {
         userMap = await _userEndpoint.lookup(
           roster.map((f) => f.id).toList(),
           fields: UserEndpoint.defaultFields,
         );
+      } on VndbApiException catch (e) {
+        if (e.isThrottled) throttled = true;
       } catch (_) {}
 
-      // Sync at most 2 friends concurrently to stay well under VNDB's
-      // 1-second-per-minute execution budget.
       const concurrency = 2;
-      for (var i = 0; i < roster.length; i += concurrency) {
+      for (var i = 0; i < roster.length && !throttled; i += concurrency) {
         if (!mounted) break;
         final chunk = roster.sublist(
           i,
           (i + concurrency).clamp(0, roster.length),
         );
         final results = await Future.wait(
-          chunk.map(
-            (f) => syncFriend(
-              f.id,
-              force: force,
-              prefetchedUser: userMap[f.id],
-            ),
-          ),
+          chunk.map((f) async {
+            try {
+              return await _doSyncFriend(
+                f.id,
+                force: force,
+                prefetchedUser: userMap[f.id],
+                persistRosterNow: false,
+                persistShardNow: _customCacheFileResolver == null,
+                rethrowThrottle: true,
+              );
+            } on VndbApiException catch (e) {
+              if (e.isThrottled) throttled = true;
+              return false;
+            }
+          }),
         );
         syncedCount += results.where((ok) => ok).length;
+        if (!throttled && i + concurrency < roster.length) {
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+        }
       }
 
       if (mounted) {
-        state = state.copyWith(
-          lastSyncedAt: DateTime.now().millisecondsSinceEpoch,
-        );
+        if (!throttled && syncedCount > 0) {
+          state = state.copyWith(
+            lastSyncedAt: DateTime.now().millisecondsSinceEpoch,
+          );
+        }
         await _persistRoster();
+        if (_customCacheFileResolver != null && syncedCount > 0) {
+          await _persistEntriesCache();
+        }
       }
     } finally {
       if (mounted) {
@@ -759,6 +1022,119 @@ class FriendService extends StateNotifier<FriendsState> {
       }
     }
     return syncedCount;
+  }
+
+  static final _friendUidRe = RegExp(r'^u\d+$');
+
+  /// Exports the local followed friends roster (UID, username, local alias,
+  /// addedAt) as a portable, human-readable JSON backup string.
+  String exportFriendsBackupJson() {
+    final nowIso =
+        '${DateTime.now().toUtc().toIso8601String().split('.').first}Z';
+    final payload = <String, dynamic>{
+      'format': 'vnora-friends-backup',
+      'version': 1,
+      'exportedAt': nowIso,
+      'friends': [
+        for (final f in state.friends)
+          {
+            'id': f.id,
+            'username': f.username,
+            if (f.hasAlias) 'alias': f.alias!.trim(),
+            'addedAt': f.addedAt,
+          },
+      ],
+    };
+    return const JsonEncoder.withIndent('  ').convert(payload);
+  }
+
+  /// Imports a local friends JSON backup exported by [exportFriendsBackupJson],
+  /// merging new friends and filling missing local aliases without duplicating
+  /// existing follows.
+  Future<FriendBackupImportResult> importFriendsBackupJson(
+    String rawJson, {
+    bool syncAfter = true,
+  }) async {
+    final dynamic decoded;
+    try {
+      decoded = jsonDecode(rawJson);
+    } catch (_) {
+      throw const FormatException('所选文件不是有效的 JSON 格式');
+    }
+
+    List<dynamic>? rawList;
+    if (decoded is Map && decoded['friends'] is List) {
+      rawList = decoded['friends'] as List;
+    } else if (decoded is List) {
+      rawList = decoded;
+    }
+    if (rawList == null) {
+      throw const FormatException('无法识别的好友备份文件格式（缺少 friends 列表）');
+    }
+
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final nextFriends = List<FollowedFriend>.from(state.friends);
+    final indexById = <String, int>{
+      for (var i = 0; i < nextFriends.length; i++) nextFriends[i].id: i,
+    };
+
+    var added = 0;
+    var updated = 0;
+    var skipped = 0;
+
+    for (final item in rawList) {
+      if (item is! Map) {
+        skipped++;
+        continue;
+      }
+      final rawId = item['id']?.toString() ?? '';
+      final uid = UserEndpoint.normalizeQuery(rawId);
+      if (!_friendUidRe.hasMatch(uid)) {
+        skipped++;
+        continue;
+      }
+      final rawName = item['username']?.toString().trim() ?? '';
+      final rawAlias = item['alias']?.toString().trim();
+      final cleanAlias =
+          (rawAlias != null && rawAlias.isNotEmpty) ? rawAlias : null;
+      final addedAt = (item['addedAt'] as num?)?.toInt() ?? now;
+
+      final existingIdx = indexById[uid];
+      if (existingIdx != null) {
+        final existing = nextFriends[existingIdx];
+        if (!existing.hasAlias && cleanAlias != null) {
+          nextFriends[existingIdx] = existing.copyWith(alias: cleanAlias);
+          updated++;
+        } else {
+          skipped++;
+        }
+        continue;
+      }
+
+      final created = FollowedFriend(
+        id: uid,
+        username: rawName.isNotEmpty ? rawName : uid,
+        alias: cleanAlias,
+        addedAt: addedAt > 0 ? addedAt : now,
+      );
+      indexById[uid] = nextFriends.length;
+      nextFriends.add(created);
+      added++;
+    }
+
+    if (added > 0 || updated > 0) {
+      state = state.copyWith(friends: nextFriends);
+      await _persistRoster();
+      if (syncAfter && added > 0) {
+        unawaited(syncAll(force: true));
+      }
+    }
+
+    return FriendBackupImportResult(
+      added: added,
+      updated: updated,
+      skipped: skipped,
+    );
   }
 
   /// Compact JSON serialization for persisting cached [UlistEntry] records.
@@ -809,9 +1185,15 @@ Future<List<UlistEntry>> fetchUserPublicListSnapshot(
   String userId, {
   int maxPages = FriendService.maxCachedPagesPerFriend,
   int pageSize = FriendService.pageSize,
+  String? fields,
+  int? sinceEpochSec,
+  List<UlistEntry>? existingEntries,
+  CancelToken? cancelToken,
 }) async {
-  final all = <UlistEntry>[];
+  final fresh = <UlistEntry>[];
   final seen = <String>{};
+  var stoppedEarly = false;
+
   for (var page = 1; page <= maxPages; page++) {
     final res = await endpoint.getList(
       userId,
@@ -819,15 +1201,36 @@ Future<List<UlistEntry>> fetchUserPublicListSnapshot(
       reverse: true,
       page: page,
       results: pageSize,
+      fields: fields ?? ListEndpoint.friendSnapshotFields,
+      cancelToken: cancelToken,
     );
+    var reachedOlder = false;
     for (final item in res.results) {
       if (item.id.isNotEmpty && seen.add(item.id)) {
-        all.add(item);
+        fresh.add(item);
       }
+      if (sinceEpochSec != null &&
+          effectiveEntryTimestamp(item) < sinceEpochSec) {
+        reachedOlder = true;
+      }
+    }
+    if (reachedOlder) {
+      stoppedEarly = true;
+      break;
     }
     if (!res.more || res.results.isEmpty) break;
   }
-  return all;
+
+  if (stoppedEarly && existingEntries != null && existingEntries.isNotEmpty) {
+    final maxTotal = maxPages * pageSize;
+    for (final old in existingEntries) {
+      if (fresh.length >= maxTotal) break;
+      if (old.id.isNotEmpty && seen.add(old.id)) {
+        fresh.add(old);
+      }
+    }
+  }
+  return fresh;
 }
 
 /// Primary provider for followed friends and their locally cached lists.
@@ -848,64 +1251,142 @@ final friendVnRecordsProvider =
   );
 });
 
+/// Memoized activity feed query key.
+typedef FriendFeedQuery = ({
+  String? friendId,
+  FriendActivityFilter filter,
+  int limit,
+});
+
+/// Derived activity feed provider — rebuilds ONLY when `friends` or
+/// `cachedEntries` changes, never during `syncingFriendIds` ticks or tab swipes.
+final friendActivityFeedProvider = Provider.autoDispose
+    .family<List<FriendActivityItem>, FriendFeedQuery>((ref, query) {
+  ref.watch(
+    friendServiceProvider.select((s) => (s.friends, s.cachedEntries)),
+  );
+  return ref.read(friendServiceProvider).buildActivityFeed(
+        friendId: query.friendId,
+        filter: query.filter,
+        limit: query.limit,
+      );
+});
+
 /// Fetches basic public info (`GET /user`) for an arbitrary VNDB user id.
 final userRecordProvider =
     FutureProvider.autoDispose.family<UserRecord?, String>((ref, userId) {
-  keepAliveFor(ref, const Duration(minutes: 10));
-  return ref
-      .watch(userEndpointProvider)
-      .get(userId, fields: UserEndpoint.defaultFields);
+  final token = CancelToken();
+  ref.onDispose(token.cancel);
+  return keepAliveOnSuccess(
+    ref,
+    const Duration(minutes: 10),
+    () => ref.watch(userEndpointProvider).get(
+          userId,
+          fields: UserEndpoint.defaultFields,
+          cancelToken: token,
+        ),
+  );
 });
 
 /// Fetches public list labels (`GET /ulist_labels`) for an arbitrary VNDB user id.
 final otherUserLabelsProvider = FutureProvider.autoDispose
     .family<List<UlistLabelDef>, String>((ref, userId) {
-  keepAliveFor(ref, const Duration(minutes: 10));
-  return ref.watch(listEndpointProvider).getLabels(userId);
+  final token = CancelToken();
+  ref.onDispose(token.cancel);
+  return keepAliveOnSuccess(
+    ref,
+    const Duration(minutes: 10),
+    () => ref.watch(listEndpointProvider).getLabels(userId, cancelToken: token),
+  );
 });
 
 /// Fetches (or reuses local friend cache for) an arbitrary user's recent public
 /// list snapshot used for their Activity & Taste tabs.
 final otherUserSnapshotProvider = FutureProvider.autoDispose
     .family<List<UlistEntry>, String>((ref, userId) async {
-  keepAliveFor(ref, const Duration(minutes: 10));
   final uid = userId.trim().toLowerCase();
+  final notifier = ref.read(friendServiceProvider.notifier);
+  if (!ref.read(friendServiceProvider).cacheLoaded) {
+    await notifier.ensureCacheLoaded();
+  }
   final cached = ref.read(friendServiceProvider).entriesForFriend(uid);
   if (cached.isNotEmpty) {
+    keepAliveFor(ref, const Duration(minutes: 10));
     return cached;
   }
-  final entries = await fetchUserPublicListSnapshot(
-    ref.watch(listEndpointProvider),
-    uid,
-  );
-  // If this user is followed, absorb the freshly fetched snapshot into cache.
-  if (ref.read(friendServiceProvider).isFollowing(uid)) {
-    Future.microtask(
-      () => ref
-          .read(friendServiceProvider.notifier)
-          .absorbProfileSnapshot(uid, entries: entries),
+  final token = CancelToken();
+  ref.onDispose(token.cancel);
+  return keepAliveOnSuccess(ref, const Duration(minutes: 10), () async {
+    final entries = await fetchUserPublicListSnapshot(
+      ref.watch(listEndpointProvider),
+      uid,
+      cancelToken: token,
     );
-  }
-  return entries;
+    if (ref.read(friendServiceProvider).isFollowing(uid)) {
+      Future.microtask(
+        () => ref
+            .read(friendServiceProvider.notifier)
+            .absorbProfileSnapshot(uid, entries: entries),
+      );
+    }
+    return entries;
+  });
 });
 
 /// Loads the current user's own list entries for client-side taste comparison.
-/// Uses the local guest list when unauthenticated (0 network requests), or
-/// fetches up to 5 pages of the authenticated user's list (cached 10 minutes).
 final myTasteEntriesProvider =
     FutureProvider.autoDispose<List<UlistEntry>>((ref) async {
-  keepAliveFor(ref, const Duration(minutes: 10));
   final authUserId = ref.watch(authNotifierProvider.select((s) => s.user?.id));
   if (authUserId == null || authUserId.isEmpty) {
-    final local = ref.watch(localListServiceProvider);
-    if (!local.loaded) {
+    final slice = ref.watch(
+      localListServiceProvider.select((s) => (s.loaded, s.entries)),
+    );
+    if (!slice.$1) {
       await ref.read(localListServiceProvider.notifier).ensureLoaded();
     }
-    final latest = ref.read(localListServiceProvider);
-    return latest.queryEntries(sort: 'vote', reverse: true);
+    final entries = ref.read(localListServiceProvider).entries;
+    return [
+      for (final item in entries.values)
+        UlistEntry(id: item.entry.id, vote: item.entry.vote),
+    ];
   }
-  return fetchUserPublicListSnapshot(
-    ref.watch(listEndpointProvider),
-    authUserId,
+  final token = CancelToken();
+  ref.onDispose(token.cancel);
+  return keepAliveOnSuccess(
+    ref,
+    const Duration(minutes: 10),
+    () => fetchUserPublicListSnapshot(
+      ref.watch(listEndpointProvider),
+      authUserId,
+      fields: ListEndpoint.tasteFields,
+      cancelToken: token,
+    ),
   );
 });
+
+/// Memoized taste analysis provider so `_UserTasteTab` never re-runs
+/// `FriendTasteAnalyzer.analyze` on expand/collapse or tab-switch rebuilds.
+final friendTasteSummaryProvider = Provider.autoDispose
+    .family<AsyncValue<FriendTasteSummary>, ({String userId, bool isSelf})>(
+  (ref, args) {
+    final friendAsync = ref.watch(otherUserSnapshotProvider(args.userId));
+    final myAsync = args.isSelf
+        ? const AsyncValue<List<UlistEntry>>.data([])
+        : ref.watch(myTasteEntriesProvider);
+
+    return friendAsync.when(
+      loading: () => const AsyncValue.loading(),
+      error: (e, st) => AsyncValue.error(e, st),
+      data: (friendEntries) {
+        final myEntries =
+            args.isSelf ? const <UlistEntry>[] : (myAsync.valueOrNull ?? const []);
+        return AsyncValue.data(
+          FriendTasteAnalyzer.analyze(
+            friendEntries: friendEntries,
+            myEntries: myEntries,
+          ),
+        );
+      },
+    );
+  },
+);

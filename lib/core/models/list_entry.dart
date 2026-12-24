@@ -29,6 +29,8 @@ class UlistEntry {
   final List<UlistRelease> releases;
 
   factory UlistEntry.fromJson(Map<String, dynamic> json) {
+    final rawLabels = json['labels'];
+    final rawReleases = json['releases'];
     return UlistEntry(
       id: json['id'] as String? ?? '',
       added: json['added'] as int?,
@@ -38,15 +40,15 @@ class UlistEntry {
       started: json['started'] as String?,
       finished: json['finished'] as String?,
       notes: json['notes'] as String?,
-      labels: (json['labels'] as List? ?? [])
-          .map((e) => UlistLabel.fromJson(e as Map<String, dynamic>))
-          .toList(),
+      labels: rawLabels is List && rawLabels.isNotEmpty
+          ? [for (final e in rawLabels) UlistLabel.fromJson(e as Map<String, dynamic>)]
+          : const [],
       vn: json['vn'] == null
           ? null
           : Vn.fromJson(json['vn'] as Map<String, dynamic>),
-      releases: (json['releases'] as List? ?? [])
-          .map((e) => UlistRelease.fromJson(e as Map<String, dynamic>))
-          .toList(),
+      releases: rawReleases is List && rawReleases.isNotEmpty
+          ? [for (final e in rawReleases) UlistRelease.fromJson(e as Map<String, dynamic>)]
+          : const [],
     );
   }
 
@@ -115,4 +117,15 @@ class UlistLabelDef {
         private: json['private'] as bool? ?? false,
         count: json['count'] as int? ?? 0,
       );
+
+  @override
+  bool operator ==(Object other) =>
+      other is UlistLabelDef &&
+      other.id == id &&
+      other.label == label &&
+      other.private == private &&
+      other.count == count;
+
+  @override
+  int get hashCode => Object.hash(id, label, private, count);
 }

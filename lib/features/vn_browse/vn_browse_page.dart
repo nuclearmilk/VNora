@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -83,6 +84,7 @@ class _VnBrowsePageState extends ConsumerState<VnBrowsePage> {
   bool _reverse = true;
   int _page = 1;
   int _epoch = 0;
+  CancelToken? _cancelToken;
   bool _hasMore = true;
   bool _loading = false;
   Object? _error;
@@ -101,6 +103,7 @@ class _VnBrowsePageState extends ConsumerState<VnBrowsePage> {
 
   @override
   void dispose() {
+    _cancelToken?.cancel('disposed');
     _scrollController.dispose();
     super.dispose();
   }
@@ -109,22 +112,30 @@ class _VnBrowsePageState extends ConsumerState<VnBrowsePage> {
     if (_scrollController.position.pixels >=
             _scrollController.position.maxScrollExtent - 500 &&
         !_loading &&
-        _hasMore) {
+        _hasMore &&
+        _error == null) {
       _fetch();
     }
   }
 
   Future<void> _fetch({bool reset = false}) async {
     if (_loading && !reset) return;
-    final epoch = reset ? ++_epoch : _epoch;
     if (reset) {
-      _items.clear();
-      _page = 1;
-      _hasMore = true;
+      _cancelToken?.cancel('reset');
+      _epoch++;
     }
+    final epoch = _epoch;
+    final token = CancelToken();
+    _cancelToken = token;
+    final targetPage = reset ? 1 : _page + 1;
     setState(() {
       _loading = true;
       _error = null;
+      if (reset) {
+        _items.clear();
+        _page = 1;
+        _hasMore = true;
+      }
     });
     try {
       final result = await ref.read(vnEndpointProvider).query(
@@ -133,17 +144,19 @@ class _VnBrowsePageState extends ConsumerState<VnBrowsePage> {
             sort: _sort,
             reverse: _reverse,
             results: 25,
-            page: _page,
+            page: targetPage,
+            cancelToken: token,
           );
       if (!mounted || epoch != _epoch) return;
       setState(() {
         _items.addAll(result.results);
+        _page = targetPage;
         _hasMore = result.more;
-        _page += 1;
         _loading = false;
       });
     } catch (e) {
       if (!mounted || epoch != _epoch) return;
+      if (e is DioException && e.type == DioExceptionType.cancel) return;
       setState(() {
         _error = e;
         _loading = false;
@@ -153,12 +166,10 @@ class _VnBrowsePageState extends ConsumerState<VnBrowsePage> {
 
   void _selectSort(_VnBrowseSortOption option) {
     if (_sort == option.value) {
-      setState(() => _reverse = !_reverse);
+      _reverse = !_reverse;
     } else {
-      setState(() {
-        _sort = option.value;
-        _reverse = option.defaultReverse;
-      });
+      _sort = option.value;
+      _reverse = option.defaultReverse;
     }
     if (_scrollController.hasClients) {
       _scrollController.jumpTo(0);
@@ -167,7 +178,7 @@ class _VnBrowsePageState extends ConsumerState<VnBrowsePage> {
   }
 
   void _toggleReverse() {
-    setState(() => _reverse = !_reverse);
+    _reverse = !_reverse;
     if (_scrollController.hasClients) {
       _scrollController.jumpTo(0);
     }
@@ -301,6 +312,8 @@ class _VnBrowsePageState extends ConsumerState<VnBrowsePage> {
       itemCount: _items.length,
       columns: columns,
       hasMore: _hasMore,
+      errorText: _error != null ? '加载更多失败，请重试' : null,
+      onRetryMore: () => _fetch(reset: false),
       itemBuilder: (context, i) {
         final vn = _items[i];
         return VnCard(

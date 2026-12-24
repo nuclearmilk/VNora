@@ -5,31 +5,107 @@
 /// 未收录的条目回退显示英文原名。
 library;
 
+import 'dart:collection';
+
 import 'tag_zh.dart';
 import 'trait_zh.dart';
+
+/// Pre-lowercased flat search index built lazily on first Chinese lookup,
+/// avoiding per-query `dict.entries` MapEntry allocation & `.toLowerCase()`.
+class _ZhSearchIndex {
+  _ZhSearchIndex(Map<String, String> dict) {
+    final len = dict.length;
+    ids = List<String>.filled(len, '');
+    lowerValues = List<String>.filled(len, '');
+    final exact = <String, List<String>>{};
+    var i = 0;
+    dict.forEach((key, value) {
+      final lower = value.toLowerCase();
+      ids[i] = key;
+      lowerValues[i] = lower;
+      (exact[lower] ??= <String>[]).add(key);
+      i++;
+    });
+    exactIndex = exact;
+  }
+
+  late final List<String> ids;
+  late final List<String> lowerValues;
+  late final Map<String, List<String>> exactIndex;
+
+  // Small LRU cache so paginating pages 2, 3, ... in TagEndpoint/TraitEndpoint
+  // doesn't re-scan all 3,000+ entries.
+  final LinkedHashMap<String, List<String>> _cache = LinkedHashMap();
+
+  List<String> search(String q, {required int limit}) {
+    // O(1) fast path for resolveTagFilter / resolveTraitFilter (`limit == 1`).
+    final exactHits = exactIndex[q];
+    if (limit == 1 && exactHits != null && exactHits.isNotEmpty) {
+      return exactHits.length == 1 ? exactHits : [exactHits.first];
+    }
+
+    final cacheKey = '$limit|$q';
+    if (_cache.containsKey(cacheKey)) {
+      final hit = _cache.remove(cacheKey)!;
+      _cache[cacheKey] = hit;
+      return hit;
+    }
+
+    final exact = <String>[];
+    final startsWith = <String>[];
+    final contains = <String>[];
+
+    for (var i = 0; i < ids.length; i++) {
+      final zh = lowerValues[i];
+      if (zh == q) {
+        exact.add(ids[i]);
+      } else if (zh.startsWith(q)) {
+        startsWith.add(ids[i]);
+      } else if (zh.contains(q)) {
+        contains.add(ids[i]);
+      }
+    }
+
+    final combined = <String>[...exact, ...startsWith, ...contains];
+    final result = combined.length > limit
+        ? combined.sublist(0, limit)
+        : combined;
+    if (_cache.length >= 16) {
+      _cache.remove(_cache.keys.first);
+    }
+    _cache[cacheKey] = result;
+    return result;
+  }
+}
 
 class VndbZh {
   VndbZh._();
 
-  /// 标签的中文译名;未收录时返回 null。
+  static final _tagIdRe = RegExp(r'^g\d+$', caseSensitive: false);
+  static final _traitIdRe = RegExp(r'^i\d+$', caseSensitive: false);
+  static final _asciiRe = RegExp(r'[A-Za-z0-9]');
+
+  static _ZhSearchIndex? _tagIndex;
+  static _ZhSearchIndex? _traitIndex;
+
+  static _ZhSearchIndex get _tags => _tagIndex ??= _ZhSearchIndex(kTagZh);
+  static _ZhSearchIndex get _traits => _traitIndex ??= _ZhSearchIndex(kTraitZh);
+
   static String? tag(String? id) {
     if (id == null) return null;
     return kTagZh[id];
   }
 
-  /// 特征的中文译名;未收录时返回 null。
   static String? trait(String? id) {
     if (id == null) return null;
     return kTraitZh[id];
   }
 
-  /// 特征分组名的中文译名;未收录时返回原文。
   static String traitGroup(String? name) {
     if (name == null || name.isEmpty) return '';
     return kTraitGroupZh[name] ?? name;
   }
 
-  /// 标签分类的中文译名。
   static String tagCategory(String? category) {
     switch (category) {
       case 'cont':
@@ -43,101 +119,62 @@ class VndbZh {
     }
   }
 
-  /// 列表条目的主标题:有译名时显示「中文 (English)」,否则显示英文。
   static String tagTitle(String id, String english) {
     final zh = kTagZh[id];
     if (zh == null || zh == english) return english;
     return '$zh ($english)';
   }
 
-  /// 特征条目的主标题,同 [tagTitle]。
   static String traitTitle(String id, String english) {
     final zh = kTraitZh[id];
     if (zh == null || zh == english) return english;
     return '$zh ($english)';
   }
 
-  /// 紧凑场景(标签小徽章、对话框)使用的短标题:优先中文,回退英文。
   static String tagShort(String id, String english) {
     return kTagZh[id] ?? english;
   }
 
-  /// 特征小徽章短标题:优先中文,回退英文。
   static String traitShort(String id, String english) {
     return kTraitZh[id] ?? english;
   }
 
-  /// 按中文关键词搜索匹配的标签 ID 列表（精确匹配 > 前缀匹配 > 子串匹配）。
   static List<String> searchTagIdsByZh(String query, {int limit = 100}) {
-    return _searchIdsByZh(kTagZh, query, prefix: 'g', limit: limit);
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) return const [];
+    if (_tagIdRe.hasMatch(q)) return [q];
+    return _tags.search(q, limit: limit);
   }
 
-  /// 按中文关键词搜索匹配的特征 ID 列表（精确匹配 > 前缀匹配 > 子串匹配）。
   static List<String> searchTraitIdsByZh(String query, {int limit = 100}) {
-    return _searchIdsByZh(kTraitZh, query, prefix: 'i', limit: limit);
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) return const [];
+    if (_traitIdRe.hasMatch(q)) return [q];
+    return _traits.search(q, limit: limit);
   }
 
-  /// 解析用户输入的标签过滤条件：已是 `g123` 原样返回；否则尝试匹配中文词典返回最相关 ID。
   static String resolveTagFilter(String raw) {
     final trimmed = raw.trim();
-    if (RegExp(r'^g\d+$', caseSensitive: false).hasMatch(trimmed)) {
+    if (_tagIdRe.hasMatch(trimmed)) {
       return trimmed.toLowerCase();
     }
     final hits = searchTagIdsByZh(trimmed, limit: 1);
     return hits.isNotEmpty ? hits.first : trimmed;
   }
 
-  /// 解析用户输入的特征过滤条件：已是 `i123` 原样返回；否则尝试匹配中文词典返回最相关 ID。
   static String resolveTraitFilter(String raw) {
     final trimmed = raw.trim();
-    if (RegExp(r'^i\d+$', caseSensitive: false).hasMatch(trimmed)) {
+    if (_traitIdRe.hasMatch(trimmed)) {
       return trimmed.toLowerCase();
     }
     final hits = searchTraitIdsByZh(trimmed, limit: 1);
     return hits.isNotEmpty ? hits.first : trimmed;
   }
 
-  /// 判断搜索词是否包含可用于 VNDB 英文/罗马音 `search` 过滤器的 ASCII 字母或数字。
   static bool hasAsciiSearchToken(String query) {
-    return RegExp(r'[A-Za-z0-9]').hasMatch(query);
+    return _asciiRe.hasMatch(query);
   }
 
-  static List<String> _searchIdsByZh(
-    Map<String, String> dict,
-    String query, {
-    required String prefix,
-    required int limit,
-  }) {
-    final q = query.trim().toLowerCase();
-    if (q.isEmpty) return const [];
-
-    if (RegExp('^$prefix\\d+\$').hasMatch(q)) {
-      return [q];
-    }
-
-    final exact = <String>[];
-    final startsWith = <String>[];
-    final contains = <String>[];
-
-    for (final entry in dict.entries) {
-      final zh = entry.value.toLowerCase();
-      if (zh == q) {
-        exact.add(entry.key);
-      } else if (zh.startsWith(q)) {
-        startsWith.add(entry.key);
-      } else if (zh.contains(q)) {
-        contains.add(entry.key);
-      }
-    }
-
-    final combined = <String>[...exact, ...startsWith, ...contains];
-    if (combined.length > limit) {
-      return combined.sublist(0, limit);
-    }
-    return combined;
-  }
-
-  /// 制作方类型的中文译名。
   static String producerType(String? type) {
     switch (type) {
       case 'co':
@@ -151,7 +188,6 @@ class VndbZh {
     }
   }
 
-  /// 角色 steam 身份(role)的中文译名。
   static String characterRole(String? role) {
     switch (role) {
       case 'main':
@@ -167,7 +203,6 @@ class VndbZh {
     }
   }
 
-  /// 发行版在用户列表中的状态(rlist status)。
   static String releaseListStatus(int status) {
     switch (status) {
       case 1:
@@ -183,7 +218,6 @@ class VndbZh {
     }
   }
 
-  /// 制作人员职务(staff role)的中文译名。
   static String staffRole(String role) {
     const map = {
       'scenario': '剧本',

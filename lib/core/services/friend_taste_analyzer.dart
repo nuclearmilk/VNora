@@ -42,27 +42,32 @@ String translateListLabel(int id, String fallback) {
   };
 }
 
-/// Infers the most meaningful activity kind for a single [UlistEntry].
+/// Infers the most meaningful activity kind for a single [UlistEntry]
+/// without allocating a temporary `Set<int>`.
 FriendActivityKind inferActivityKind(UlistEntry entry) {
-  final ids = entry.labels.map((l) => l.id).toSet();
-  if (ids.contains(AppConstants.labelPlaying)) {
-    return FriendActivityKind.playing;
+  var hasFinished = false;
+  var hasWishlist = false;
+  var hasStalled = false;
+  var hasDropped = false;
+  for (final l in entry.labels) {
+    switch (l.id) {
+      case AppConstants.labelPlaying:
+        return FriendActivityKind.playing;
+      case AppConstants.labelFinished:
+        hasFinished = true;
+      case AppConstants.labelWishlist:
+        hasWishlist = true;
+      case AppConstants.labelStalled:
+        hasStalled = true;
+      case AppConstants.labelDropped:
+        hasDropped = true;
+    }
   }
-  if (ids.contains(AppConstants.labelFinished)) {
-    return FriendActivityKind.finished;
-  }
-  if (ids.contains(AppConstants.labelWishlist)) {
-    return FriendActivityKind.wishlist;
-  }
-  if (ids.contains(AppConstants.labelStalled)) {
-    return FriendActivityKind.stalled;
-  }
-  if (ids.contains(AppConstants.labelDropped)) {
-    return FriendActivityKind.dropped;
-  }
-  if (entry.vote != null) {
-    return FriendActivityKind.voted;
-  }
+  if (hasFinished) return FriendActivityKind.finished;
+  if (hasWishlist) return FriendActivityKind.wishlist;
+  if (hasStalled) return FriendActivityKind.stalled;
+  if (hasDropped) return FriendActivityKind.dropped;
+  if (entry.vote != null) return FriendActivityKind.voted;
   return FriendActivityKind.updated;
 }
 
@@ -268,19 +273,46 @@ class FriendTasteAnalyzer {
     int? compatibilityPercent;
     double? meanVoteDiff;
     if (sharedVoted.isNotEmpty) {
-      final diffs = sharedVoted
-          .map((s) => (s.friendEntry.vote! - s.myEntry.vote!) / 10.0)
-          .toList();
-      meanVoteDiff =
-          diffs.reduce((a, b) => a + b) / diffs.length;
+      final n = sharedVoted.length;
+      var sumDiff = 0.0;
+      var sumAbsDiff = 0.0;
+      var sumX = 0.0;
+      var sumY = 0.0;
+      for (final s in sharedVoted) {
+        final x = s.myEntry.vote!.toDouble();
+        final y = s.friendEntry.vote!.toDouble();
+        final diff = (y - x) / 10.0;
+        sumDiff += diff;
+        sumAbsDiff += diff.abs();
+        sumX += x;
+        sumY += y;
+      }
+      meanVoteDiff = sumDiff / n;
 
-      if (sharedVoted.length >= minSharedVotesForCompatibility) {
-        final mad = diffs.map((d) => d.abs()).reduce((a, b) => a + b) /
-            diffs.length;
+      if (n >= minSharedVotesForCompatibility) {
+        final mad = sumAbsDiff / n;
         // MAD of 0.0 -> 1.0, MAD of 4.5+ -> 0.0
         final diffScore = (1.0 - (mad / 4.5)).clamp(0.0, 1.0);
 
-        final pearson = _pearsonCorrelation(sharedVoted);
+        double? pearson;
+        if (n >= 3) {
+          final meanX = sumX / n;
+          final meanY = sumY / n;
+          var num = 0.0;
+          var denX = 0.0;
+          var denY = 0.0;
+          for (final s in sharedVoted) {
+            final dx = s.myEntry.vote!.toDouble() - meanX;
+            final dy = s.friendEntry.vote!.toDouble() - meanY;
+            num += dx * dy;
+            denX += dx * dx;
+            denY += dy * dy;
+          }
+          if (denX > 0 && denY > 0) {
+            pearson = (num / math.sqrt(denX * denY)).clamp(-1.0, 1.0);
+          }
+        }
+
         final blended = pearson == null
             ? diffScore
             : (0.65 * diffScore + 0.35 * ((pearson + 1.0) / 2.0));
@@ -304,26 +336,5 @@ class FriendTasteAnalyzer {
       meanVoteDiff: meanVoteDiff,
       recommendations: recommendations,
     );
-  }
-
-  static double? _pearsonCorrelation(List<SharedVnComparison> pairs) {
-    if (pairs.length < 3) return null;
-    final xs = pairs.map((p) => p.myEntry.vote!.toDouble()).toList();
-    final ys = pairs.map((p) => p.friendEntry.vote!.toDouble()).toList();
-    final meanX = xs.reduce((a, b) => a + b) / xs.length;
-    final meanY = ys.reduce((a, b) => a + b) / ys.length;
-
-    var num = 0.0;
-    var denX = 0.0;
-    var denY = 0.0;
-    for (var i = 0; i < pairs.length; i++) {
-      final dx = xs[i] - meanX;
-      final dy = ys[i] - meanY;
-      num += dx * dy;
-      denX += dx * dx;
-      denY += dy * dy;
-    }
-    if (denX <= 0 || denY <= 0) return null;
-    return (num / math.sqrt(denX * denY)).clamp(-1.0, 1.0);
   }
 }

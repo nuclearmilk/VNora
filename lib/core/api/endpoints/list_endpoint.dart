@@ -13,8 +13,18 @@ class ListEndpoint extends BaseEndpoint<UlistEntry> {
   static const String listFields =
       'id, added, voted, lastmod, vote, started, finished, notes,'
       'labels{id,label},'
-      'vn{title, alttitle, titles{lang,title,main}, released, image{id,url,thumbnail,thumbnail_dims},'
+      'vn{title, alttitle, titles{lang,title,main}, released, image{id,url,thumbnail},'
       'languages, platforms, devstatus, rating, votecount}';
+
+  /// Slimmer snapshot fields for friend list caching (drops unused languages/platforms).
+  static const String friendSnapshotFields =
+      'id, added, voted, lastmod, vote, started, finished, notes,'
+      'labels{id,label},'
+      'vn{title, alttitle, titles{lang,title,main}, released, image{id,url,thumbnail},'
+      'rating, votecount}';
+
+  /// Minimal fields for computing taste similarity against the current user's votes.
+  static const String tasteFields = 'id, vote';
 
   static const String exportFields =
       'id, added, voted, lastmod, vote, started, finished, notes,'
@@ -32,10 +42,6 @@ class ListEndpoint extends BaseEndpoint<UlistEntry> {
   @override
   UlistEntry fromJson(Map<String, dynamic> json) => UlistEntry.fromJson(json);
 
-  /// Fetches a user's list.
-  ///
-  /// [labelId] optionally restricts results to a single label (e.g. `7` for
-  /// voted entries, `5` for the wishlist).
   Future<QueryResult<UlistEntry>> getList(
     String userId, {
     int? labelId,
@@ -71,11 +77,11 @@ class ListEndpoint extends BaseEndpoint<UlistEntry> {
     );
   }
 
-  /// 查询某 VN 在当前用户列表中的记录 (无则返回空 results)。
   Future<QueryResult<UlistEntry>> getEntry(
     String userId,
-    String vnId,
-  ) {
+    String vnId, {
+    CancelToken? cancelToken,
+  }) {
     return query(
       filters: ['id', '=', vnId],
       fields: entryFields,
@@ -83,15 +89,15 @@ class ListEndpoint extends BaseEndpoint<UlistEntry> {
       results: 1,
       page: 1,
       user: userId,
+      cancelToken: cancelToken,
     );
   }
 
-  /// Fetches minimal VN tag IDs across the specified labels in a single request
-  /// for building recommendation tag profiles.
   Future<QueryResult<UlistEntry>> getTagProfile(
     String userId, {
     required List<int> labelIds,
     int results = 100,
+    CancelToken? cancelToken,
   }) {
     final Object filters = labelIds.isEmpty
         ? []
@@ -106,12 +112,15 @@ class ListEndpoint extends BaseEndpoint<UlistEntry> {
       results: results,
       page: 1,
       user: userId,
+      cancelToken: cancelToken,
     );
   }
 
-  /// 查询用户列表条目总数(用于"我的列表"各栏数量显示)。
-  /// [labelId] 为空时统计全部条目。
-  Future<int> getCount(String userId, {int? labelId}) async {
+  Future<int> getCount(
+    String userId, {
+    int? labelId,
+    CancelToken? cancelToken,
+  }) async {
     final result = await query(
       filters: labelId == null ? [] : ['label', '=', labelId],
       fields: 'id',
@@ -120,29 +129,37 @@ class ListEndpoint extends BaseEndpoint<UlistEntry> {
       page: 1,
       user: userId,
       count: true,
+      cancelToken: cancelToken,
     );
     return result.count ?? 0;
   }
 
-  /// Fetches raw JSON for `/ulist_labels` (used for SWR caching).
-  Future<Map<String, dynamic>> getLabelsRaw(String? userId) {
+  Future<Map<String, dynamic>> getLabelsRaw(
+    String? userId, {
+    CancelToken? cancelToken,
+  }) {
     final params = <String, dynamic>{
       if (userId != null) 'user': userId,
       'fields': 'count',
     };
-    return client.get('/ulist_labels', queryParameters: params);
+    return client.get(
+      '/ulist_labels',
+      queryParameters: params,
+      cancelToken: cancelToken,
+    );
   }
 
-  /// Fetches the user's list labels.
-  Future<List<UlistLabelDef>> getLabels(String? userId) async {
-    final json = await getLabelsRaw(userId);
+  Future<List<UlistLabelDef>> getLabels(
+    String? userId, {
+    CancelToken? cancelToken,
+  }) async {
+    final json = await getLabelsRaw(userId, cancelToken: cancelToken);
     final list = (json['labels'] as List? ?? [])
         .map((e) => UlistLabelDef.fromJson(e as Map<String, dynamic>))
         .toList();
     return list;
   }
 
-  /// Creates or updates a list entry for [vnId].
   Future<void> patchList(
     String vnId, {
     int? vote,
@@ -156,10 +173,9 @@ class ListEndpoint extends BaseEndpoint<UlistEntry> {
     List<int>? labels,
     List<int>? labelsSet,
     List<int>? labelsUnset,
+    CancelToken? cancelToken,
   }) async {
     final body = <String, dynamic>{};
-    // A missing field means "leave unchanged" in VNDB's PATCH API.
-    // Send an explicit null when the user chooses to clear a field.
     if (removeVote) {
       body['vote'] = null;
     } else if (vote != null) {
@@ -183,27 +199,32 @@ class ListEndpoint extends BaseEndpoint<UlistEntry> {
     if (labels != null) body['labels'] = labels;
     if (labelsSet != null) body['labels_set'] = labelsSet;
     if (labelsUnset != null) body['labels_unset'] = labelsUnset;
-    await client.patch('/ulist/$vnId', body: body);
+    await client.patch('/ulist/$vnId', body: body, cancelToken: cancelToken);
   }
 
-  /// Removes [vnId] from the user's list.
-  Future<void> deleteList(String vnId) async {
-    await client.delete('/ulist/$vnId');
+  Future<void> deleteList(String vnId, {CancelToken? cancelToken}) async {
+    await client.delete('/ulist/$vnId', cancelToken: cancelToken);
   }
 
-  /// Updates a release's status in the user's release list.
-  Future<void> patchRelease(String releaseId, {int status = 0}) async {
-    await client.patch('/rlist/$releaseId', body: {'status': status});
+  Future<void> patchRelease(
+    String releaseId, {
+    int status = 0,
+    CancelToken? cancelToken,
+  }) async {
+    await client.patch(
+      '/rlist/$releaseId',
+      body: {'status': status},
+      cancelToken: cancelToken,
+    );
   }
 
-  /// Removes a release from the user's release list.
-  Future<void> deleteRelease(String releaseId) async {
-    await client.delete('/rlist/$releaseId');
+  Future<void> deleteRelease(
+    String releaseId, {
+    CancelToken? cancelToken,
+  }) async {
+    await client.delete('/rlist/$releaseId', cancelToken: cancelToken);
   }
 }
 
-/// Re-export so callers can construct the endpoint with the shared client.
 typedef VnListEntry = UlistEntry;
-
-/// Stand-alone helper exposing the type to callers that import [Vn] too.
 typedef VnListResult = QueryResult<Vn>;

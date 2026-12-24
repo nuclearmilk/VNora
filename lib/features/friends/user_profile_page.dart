@@ -46,10 +46,7 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this)
-      ..addListener(() {
-        if (mounted) setState(() {});
-      });
+    _tabController = TabController(length: 3, vsync: this);
   }
 
   @override
@@ -59,14 +56,15 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
   }
 
   Future<void> _refreshProfile() async {
-    ref.invalidate(userRecordProvider(_uid));
-    ref.invalidate(otherUserLabelsProvider(_uid));
-    ref.invalidate(otherUserSnapshotProvider(_uid));
     if (ref.read(friendServiceProvider).isFollowing(_uid)) {
       await ref
           .read(friendServiceProvider.notifier)
           .syncFriend(_uid, force: true);
     }
+    if (!mounted) return;
+    ref.invalidate(userRecordProvider(_uid));
+    ref.invalidate(otherUserLabelsProvider(_uid));
+    ref.invalidate(otherUserSnapshotProvider(_uid));
   }
 
   @override
@@ -74,8 +72,12 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     final authUserId =
         ref.watch(authNotifierProvider.select((s) => s.user?.id));
     final isSelf = authUserId != null && authUserId.toLowerCase() == _uid;
-    final friendState = ref.watch(friendServiceProvider);
-    final followed = friendState.findFriend(_uid);
+    final friendSlice = ref.watch(
+      friendServiceProvider
+          .select((s) => (s.findFriend(_uid), s.syncingFriendIds.contains(_uid))),
+    );
+    final followed = friendSlice.$1;
+    final isSyncing = friendSlice.$2;
     final userAsync = ref.watch(userRecordProvider(_uid));
     final user = userAsync.valueOrNull;
 
@@ -90,7 +92,6 @@ class _UserProfilePageState extends ConsumerState<UserProfilePage>
     final lengthVotes = user?.lengthvotes ?? followed?.lengthvotes;
     final lengthMinutes = user?.lengthvotesSum ?? followed?.lengthvotesSum;
     final playtimeText = formatPlaytimeMinutes(lengthMinutes);
-    final isSyncing = friendState.syncingFriendIds.contains(_uid);
 
     return Scaffold(
       appBar: AppBar(
@@ -349,7 +350,7 @@ class _UserCollectionTabState extends ConsumerState<_UserCollectionTab>
   }
 
   void _onScroll() {
-    if (_loading || !_hasMore) return;
+    if (_loading || !_hasMore || _error != null) return;
     if (_scrollController.position.pixels >=
         _scrollController.position.maxScrollExtent - 320) {
       _fetch(reset: false);
@@ -435,7 +436,7 @@ class _UserCollectionTabState extends ConsumerState<_UserCollectionTab>
                 selected: _selectedLabelId == null,
                 onTap: () {
                   if (_selectedLabelId == null) return;
-                  setState(() => _selectedLabelId = null);
+                  _selectedLabelId = null;
                   _fetch(reset: true);
                 },
               ),
@@ -447,7 +448,7 @@ class _UserCollectionTabState extends ConsumerState<_UserCollectionTab>
                   selected: _selectedLabelId == l.id,
                   onTap: () {
                     if (_selectedLabelId == l.id) return;
-                    setState(() => _selectedLabelId = l.id);
+                    _selectedLabelId = l.id;
                     _fetch(reset: true);
                   },
                 ),
@@ -478,12 +479,10 @@ class _UserCollectionTabState extends ConsumerState<_UserCollectionTab>
                       selected: selected,
                       onTap: () {
                         if (selected) {
-                          setState(() => _reverse = !_reverse);
+                          _reverse = !_reverse;
                         } else {
-                          setState(() {
-                            _sort = s.value;
-                            _reverse = s.value != 'title';
-                          });
+                          _sort = s.value;
+                          _reverse = s.value != 'title';
                         }
                         _fetch(reset: true);
                       },
@@ -502,7 +501,7 @@ class _UserCollectionTabState extends ConsumerState<_UserCollectionTab>
                   color: scheme.primary,
                 ),
                 onPressed: () {
-                  setState(() => _reverse = !_reverse);
+                  _reverse = !_reverse;
                   _fetch(reset: true);
                 },
               ),
@@ -578,6 +577,8 @@ class _UserCollectionTabState extends ConsumerState<_UserCollectionTab>
       itemCount: _items.length,
       columns: columns,
       hasMore: _hasMore,
+      errorText: _error != null ? '加载更多失败，请重试' : null,
+      onRetryMore: () => _fetch(reset: false),
       itemBuilder: (context, i) => _FriendCollectionTile(
         entry: _items[i],
         compactGrid: columns > 1,
@@ -610,15 +611,18 @@ class _FriendCollectionTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final vn = entry.vn;
-    final titleMode =
-        ref.watch(themeNotifierProvider.select((s) => s.titleDisplay));
-    final hideLangPlat =
-        ref.watch(themeNotifierProvider.select((s) => s.hideListLangPlat));
-    final showInlineRelease = ref.watch(
-      themeNotifierProvider.select((s) => s.showListReleaseDateAfterIcons),
+    final prefs = ref.watch(
+      themeNotifierProvider.select((s) => (
+            s.titleDisplay,
+            s.hideListLangPlat,
+            s.showListReleaseDateAfterIcons,
+            s.effectiveCoverScale,
+          )),
     );
-    final coverScale =
-        ref.watch(themeNotifierProvider.select((s) => s.effectiveCoverScale));
+    final titleMode = prefs.$1;
+    final hideLangPlat = prefs.$2;
+    final showInlineRelease = prefs.$3;
+    final coverScale = prefs.$4;
     final coverW = 56.0 * coverScale;
     final releasedText = vn?.released?.trim() ?? '';
     final renderInlineRelease =
@@ -627,8 +631,7 @@ class _FriendCollectionTile extends ConsumerWidget {
     final labels = entry.labels
         .where((l) => l.id != 0 && l.id != AppConstants.labelVoted)
         .toList();
-    final voteDateStr =
-        showVoteDate ? _formatUnixDate(entry.voted) : '';
+    final voteDateStr = showVoteDate ? _formatUnixDate(entry.voted) : '';
     final playDates = [
       if (voteDateStr.isNotEmpty) '评分 $voteDateStr',
       if (entry.started != null && entry.started!.trim().isNotEmpty)
@@ -641,6 +644,169 @@ class _FriendCollectionTile extends ConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
     final fallbackBg = scheme.surfaceContainerHighest.withValues(alpha: 0.5);
 
+    Widget buildBody(double? maxWidth) {
+      final useVertical = compactGrid && maxWidth != null && maxWidth < 230;
+      final effectiveW = maxWidth == null
+          ? coverW
+          : (useVertical
+              ? coverW.clamp(48.0, maxWidth)
+              : (coverW > maxWidth * 0.42 ? maxWidth * 0.42 : coverW));
+      final effectiveH = effectiveW * (80.0 / 56.0);
+      final effectiveRadius = (14.0 * (effectiveW / 56.0)).clamp(10.0, 22.0);
+      final effectiveCacheW = (effectiveW * 3).round().clamp(112, 560);
+
+      final coverWidget = vn?.image?.thumbnail != null
+          ? ClipRRect(
+              borderRadius: BorderRadius.circular(effectiveRadius),
+              child: CachedNetworkImage(
+                imageUrl: vn!.image!.thumbnail!,
+                width: effectiveW,
+                height: effectiveH,
+                memCacheWidth: effectiveCacheW,
+                fit: BoxFit.cover,
+                placeholder: (_, __) => Container(
+                  width: effectiveW,
+                  height: effectiveH,
+                  color: fallbackBg,
+                ),
+                errorWidget: (_, __, ___) => Container(
+                  width: effectiveW,
+                  height: effectiveH,
+                  color: fallbackBg,
+                  child: const Icon(Icons.broken_image_outlined, size: 20),
+                ),
+              ),
+            )
+          : ClipRRect(
+              borderRadius: BorderRadius.circular(effectiveRadius),
+              child: Container(
+                width: effectiveW,
+                height: effectiveH,
+                color: fallbackBg,
+                child: const Icon(Icons.book_outlined),
+              ),
+            );
+
+      final info = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: useVertical ? 13 : 14,
+                    height: 1.25,
+                  ),
+                ),
+              ),
+              if (entry.vote != null) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: glass.pillBg,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '★ ${(entry.vote! / 10).toStringAsFixed(1)}',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: scheme.primary,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          if (labels.isNotEmpty || renderInlineRelease) ...[
+            const SizedBox(height: 5),
+            Wrap(
+              spacing: 5,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                for (final l in labels)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: glass.pillBg,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      translateListLabel(l.id, l.label),
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.primary,
+                      ),
+                    ),
+                  ),
+                if (renderInlineRelease)
+                  Text(
+                    releasedText,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          fontSize: 10.5,
+                        ),
+                  ),
+              ],
+            ),
+          ],
+          if (playDates.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              playDates,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontSize: 11,
+                  ),
+            ),
+          ],
+          if (!useVertical &&
+              entry.notes != null &&
+              entry.notes!.trim().isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              entry.notes!.trim(),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontSize: 11.5,
+                  ),
+            ),
+          ],
+        ],
+      );
+
+      if (useVertical) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(child: coverWidget),
+            const SizedBox(height: 8),
+            info,
+          ],
+        );
+      }
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          coverWidget,
+          const SizedBox(width: 12),
+          Expanded(child: info),
+        ],
+      );
+    }
+
     return GlassCard(
       margin: compactGrid
           ? const EdgeInsets.symmetric(horizontal: 4, vertical: 5)
@@ -649,183 +815,33 @@ class _FriendCollectionTile extends ConsumerWidget {
       borderRadius: compactGrid ? 18 : 22,
       enableBlur: false,
       onTap: () => context.push('/vn/${entry.id}'),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final useVertical = compactGrid && constraints.maxWidth < 230;
-          final effectiveW = useVertical
-              ? coverW.clamp(48.0, constraints.maxWidth)
-              : (coverW > constraints.maxWidth * 0.42
-                  ? constraints.maxWidth * 0.42
-                  : coverW);
-          final effectiveH = effectiveW * (80.0 / 56.0);
-          final effectiveRadius =
-              (14.0 * (effectiveW / 56.0)).clamp(10.0, 22.0);
-          final effectiveCacheW = (effectiveW * 3).round().clamp(112, 560);
-
-          final coverWidget = vn?.image?.thumbnail != null
-              ? ClipRRect(
-                  borderRadius: BorderRadius.circular(effectiveRadius),
-                  child: CachedNetworkImage(
-                    imageUrl: vn!.image!.thumbnail!,
-                    width: effectiveW,
-                    height: effectiveH,
-                    memCacheWidth: effectiveCacheW,
-                    fit: BoxFit.cover,
-                    placeholder: (_, __) => Container(
-                      width: effectiveW,
-                      height: effectiveH,
-                      color: fallbackBg,
-                    ),
-                    errorWidget: (_, __, ___) => Container(
-                      width: effectiveW,
-                      height: effectiveH,
-                      color: fallbackBg,
-                      child: const Icon(Icons.broken_image_outlined, size: 20),
-                    ),
-                  ),
-                )
-              : ClipRRect(
-                  borderRadius: BorderRadius.circular(effectiveRadius),
-                  child: Container(
-                    width: effectiveW,
-                    height: effectiveH,
-                    color: fallbackBg,
-                    child: const Icon(Icons.book_outlined),
-                  ),
-                );
-
-          final info = Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Text(
-                      title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: useVertical ? 13 : 14,
-                        height: 1.25,
-                      ),
-                    ),
-                  ),
-                  if (entry.vote != null) ...[
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 7, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: glass.pillBg,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        '★ ${(entry.vote! / 10).toStringAsFixed(1)}',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w700,
-                          color: scheme.primary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-              if (labels.isNotEmpty || renderInlineRelease) ...[
-                const SizedBox(height: 5),
-                Wrap(
-                  spacing: 5,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    for (final l in labels)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 7, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: glass.pillBg,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          translateListLabel(l.id, l.label),
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w600,
-                            color: scheme.primary,
-                          ),
-                        ),
-                      ),
-                    if (renderInlineRelease)
-                      Text(
-                        releasedText,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              fontSize: 10.5,
-                            ),
-                      ),
-                  ],
-                ),
-              ],
-              if (playDates.isNotEmpty) ...[
-                const SizedBox(height: 4),
-                Text(
-                  playDates,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        fontSize: 11,
-                      ),
-                ),
-              ],
-              if (!useVertical &&
-                  entry.notes != null &&
-                  entry.notes!.trim().isNotEmpty) ...[
-                const SizedBox(height: 4),
-                Text(
-                  entry.notes!.trim(),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        fontSize: 11.5,
-                      ),
-                ),
-              ],
-            ],
-          );
-
-          if (useVertical) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(child: coverWidget),
-                const SizedBox(height: 8),
-                info,
-              ],
-            );
-          }
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              coverWidget,
-              const SizedBox(width: 12),
-              Expanded(child: info),
-            ],
-          );
-        },
-      ),
+      child: compactGrid
+          ? LayoutBuilder(
+              builder: (_, constraints) => buildBody(constraints.maxWidth),
+            )
+          : buildBody(null),
     );
   }
 }
 
 /// Tab 2: Shows what this user is currently playing and their most recent list updates.
-class _UserRecentTab extends ConsumerWidget {
+class _UserRecentTab extends ConsumerStatefulWidget {
   const _UserRecentTab({required this.userId});
   final String userId;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final snapshotAsync = ref.watch(otherUserSnapshotProvider(userId));
+  ConsumerState<_UserRecentTab> createState() => _UserRecentTabState();
+}
+
+class _UserRecentTabState extends ConsumerState<_UserRecentTab>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final snapshotAsync = ref.watch(otherUserSnapshotProvider(widget.userId));
     final titleMode =
         ref.watch(themeNotifierProvider.select((s) => s.titleDisplay));
     final scheme = Theme.of(context).colorScheme;
@@ -834,7 +850,7 @@ class _UserRecentTab extends ConsumerWidget {
 
     return AsyncValueWidget<List<UlistEntry>>(
       value: snapshotAsync,
-      errorRetry: () => ref.invalidate(otherUserSnapshotProvider(userId)),
+      errorRetry: () => ref.invalidate(otherUserSnapshotProvider(widget.userId)),
       data: (entries) {
         if (entries.isEmpty) {
           return Center(
@@ -861,133 +877,157 @@ class _UserRecentTab extends ConsumerWidget {
             (a, b) =>
                 effectiveEntryTimestamp(b).compareTo(effectiveEntryTimestamp(a)),
           );
-        final topRecent = recent.take(50).toList();
+        final topRecent = recent.take(50).toList(growable: false);
 
-        return ListView(
-          padding: EdgeInsets.fromLTRB(12, 4, 12, bottomInset + 32),
-          children: [
-            if (playing.isNotEmpty) ...[
-              const SectionHeader(
-                title: '当前正在玩',
-                icon: Icons.play_circle_outline_rounded,
-                padding: EdgeInsets.fromLTRB(4, 4, 4, 8),
-              ),
-              GlassGroupCard(
-                children: [
-                  for (final entry in playing)
-                    ListTile(
-                      dense: true,
-                      leading: VndbIcons.listImage(
-                        AppConstants.labelPlaying,
-                        size: 18,
+        return CustomScrollView(
+          key: PageStorageKey('user_recent_${widget.userId}'),
+          slivers: [
+            if (playing.isNotEmpty)
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+                sliver: SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SectionHeader(
+                        title: '当前正在玩',
+                        icon: Icons.play_circle_outline_rounded,
+                        padding: EdgeInsets.fromLTRB(4, 4, 4, 8),
                       ),
-                      title: Text(
-                        entry.vn != null
-                            ? TitleResolver.resolve(entry.vn!, titleMode)
-                            : entry.id,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                      subtitle: entry.started != null &&
-                              entry.started!.trim().isNotEmpty
-                          ? Text('开始于 ${entry.started!.trim()}')
-                          : null,
-                      trailing: entry.vote != null
-                          ? Text(
-                              '★ ${(entry.vote! / 10).toStringAsFixed(1)}',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                color: scheme.primary,
+                      GlassGroupCard(
+                        children: [
+                          for (final entry in playing)
+                            ListTile(
+                              dense: true,
+                              leading: VndbIcons.listImage(
+                                AppConstants.labelPlaying,
+                                size: 18,
                               ),
-                            )
-                          : const Icon(Icons.chevron_right_rounded, size: 18),
-                      onTap: () => context.push('/vn/${entry.id}'),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 10),
-            ],
-            const SectionHeader(
-              title: '最近更新动态',
-              icon: Icons.history_rounded,
-              padding: EdgeInsets.fromLTRB(4, 4, 4, 8),
-            ),
-            for (final entry in topRecent)
-              GlassCard(
-                margin: const EdgeInsets.only(bottom: 8),
-                padding: const EdgeInsets.all(12),
-                borderRadius: 18,
-                enableBlur: false,
-                onTap: () => context.push('/vn/${entry.id}'),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: glass.pillBg,
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            activityKindLabel(inferActivityKind(entry)),
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w700,
-                              color: scheme.primary,
+                              title: Text(
+                                entry.vn != null
+                                    ? TitleResolver.resolve(entry.vn!, titleMode)
+                                    : entry.id,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w600),
+                              ),
+                              subtitle: entry.started != null &&
+                                      entry.started!.trim().isNotEmpty
+                                  ? Text('开始于 ${entry.started!.trim()}')
+                                  : null,
+                              trailing: entry.vote != null
+                                  ? Text(
+                                      '★ ${(entry.vote! / 10).toStringAsFixed(1)}',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        color: scheme.primary,
+                                      ),
+                                    )
+                                  : const Icon(Icons.chevron_right_rounded,
+                                      size: 18),
+                              onTap: () => context.push('/vn/${entry.id}'),
                             ),
-                          ),
-                        ),
-                        if (entry.vote != null) ...[
-                          const SizedBox(width: 6),
-                          Text(
-                            '★ ${(entry.vote! / 10).toStringAsFixed(1)}',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: scheme.primary,
-                            ),
-                          ),
                         ],
-                        const Spacer(),
-                        Text(
-                          formatRelativeUnixTime(
-                            effectiveEntryTimestamp(entry),
-                          ),
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                fontSize: 11,
-                              ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      entry.vn != null
-                          ? TitleResolver.resolve(entry.vn!, titleMode)
-                          : entry.id,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    if (entry.notes != null &&
-                        entry.notes!.trim().isNotEmpty) ...[
-                      const SizedBox(height: 5),
-                      Text(
-                        '“${entry.notes!.trim()}”',
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],
-                  ],
+                  ),
                 ),
               ),
+            const SliverPadding(
+              padding: EdgeInsets.fromLTRB(12, 0, 12, 0),
+              sliver: SliverToBoxAdapter(
+                child: SectionHeader(
+                  title: '最近更新动态',
+                  icon: Icons.history_rounded,
+                  padding: EdgeInsets.fromLTRB(4, 4, 4, 8),
+                ),
+              ),
+            ),
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(12, 0, 12, bottomInset + 32),
+              sliver: SliverList.builder(
+                itemCount: topRecent.length,
+                itemBuilder: (context, i) {
+                  final entry = topRecent[i];
+                  return GlassCard(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.all(12),
+                    borderRadius: 18,
+                    enableBlur: false,
+                    onTap: () => context.push('/vn/${entry.id}'),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: glass.pillBg,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                activityKindLabel(inferActivityKind(entry)),
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: scheme.primary,
+                                ),
+                              ),
+                            ),
+                            if (entry.vote != null) ...[
+                              const SizedBox(width: 6),
+                              Text(
+                                '★ ${(entry.vote! / 10).toStringAsFixed(1)}',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: scheme.primary,
+                                ),
+                              ),
+                            ],
+                            const Spacer(),
+                            Text(
+                              formatRelativeUnixTime(
+                                effectiveEntryTimestamp(entry),
+                              ),
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(fontSize: 11),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          entry.vn != null
+                              ? TitleResolver.resolve(entry.vn!, titleMode)
+                              : entry.id,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        if (entry.notes != null &&
+                            entry.notes!.trim().isNotEmpty) ...[
+                          const SizedBox(height: 5),
+                          Text(
+                            '“${entry.notes!.trim()}”',
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
           ],
         );
       },
@@ -1006,27 +1046,38 @@ class _UserTasteTab extends ConsumerStatefulWidget {
   ConsumerState<_UserTasteTab> createState() => _UserTasteTabState();
 }
 
-class _UserTasteTabState extends ConsumerState<_UserTasteTab> {
+class _UserTasteTabState extends ConsumerState<_UserTasteTab>
+    with AutomaticKeepAliveClientMixin {
   bool _showAllShared = false;
   bool _showAllRecs = false;
 
   @override
+  bool get wantKeepAlive => true;
+
+  @override
   Widget build(BuildContext context) {
-    final snapshotAsync = ref.watch(otherUserSnapshotProvider(widget.userId));
-    final myEntriesAsync = widget.isSelf
-        ? const AsyncValue<List<UlistEntry>>.data([])
-        : ref.watch(myTasteEntriesProvider);
+    super.build(context);
+    final tasteAsync = ref.watch(
+      friendTasteSummaryProvider((userId: widget.userId, isSelf: widget.isSelf)),
+    );
+    final mySlice = widget.isSelf
+        ? (false, false)
+        : ref.watch(
+            myTasteEntriesProvider.select(
+              (a) => (a.isLoading, a.valueOrNull?.isNotEmpty == true),
+            ),
+          );
     final titleMode =
         ref.watch(themeNotifierProvider.select((s) => s.titleDisplay));
     final scheme = Theme.of(context).colorScheme;
     final glass = AppGlassTheme.of(context);
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
-    return AsyncValueWidget<List<UlistEntry>>(
-      value: snapshotAsync,
+    return AsyncValueWidget<FriendTasteSummary>(
+      value: tasteAsync,
       errorRetry: () => ref.invalidate(otherUserSnapshotProvider(widget.userId)),
-      data: (friendEntries) {
-        if (friendEntries.isEmpty) {
+      data: (taste) {
+        if (taste.totalPublicEntries == 0) {
           return Center(
             child: Padding(
               padding: const EdgeInsets.all(24),
@@ -1039,12 +1090,6 @@ class _UserTasteTabState extends ConsumerState<_UserTasteTab> {
           );
         }
 
-        final myEntries = myEntriesAsync.valueOrNull ?? const <UlistEntry>[];
-        final taste = FriendTasteAnalyzer.analyze(
-          friendEntries: friendEntries,
-          myEntries: myEntries,
-        );
-
         final maxBucket = taste.voteBuckets.values.fold<int>(
           1,
           (a, b) => a > b ? a : b,
@@ -1053,199 +1098,338 @@ class _UserTasteTabState extends ConsumerState<_UserTasteTab> {
         String resolveEntryTitle(UlistEntry e) =>
             e.vn != null ? TitleResolver.resolve(e.vn!, titleMode) : e.id;
 
-        return ListView(
-          padding: EdgeInsets.fromLTRB(12, 4, 12, bottomInset + 32),
-          children: [
+        final recs = _showAllRecs
+            ? taste.recommendations
+            : taste.recommendations.take(8).toList(growable: false);
+        final sharedVisible = _showAllShared
+            ? taste.sharedEntries
+            : taste.sharedEntries.take(8).toList(growable: false);
+
+        return CustomScrollView(
+          key: PageStorageKey('user_taste_${widget.userId}'),
+          slivers: [
             // 1. Friend's rating profile & distribution
-            GlassCard(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+              sliver: SliverToBoxAdapter(
+                child: GlassCard(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(Icons.bar_chart_rounded,
-                          size: 18, color: scheme.primary),
-                      const SizedBox(width: 6),
-                      const Text(
-                        'TA 的评分画像',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                        ),
+                      Row(
+                        children: [
+                          Icon(Icons.bar_chart_rounded,
+                              size: 18, color: scheme.primary),
+                          const SizedBox(width: 6),
+                          const Text(
+                            'TA 的评分画像',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
                       ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          _statMetric(
+                            context,
+                            '${taste.totalPublicEntries}',
+                            '公开作品',
+                          ),
+                          _statMetric(
+                            context,
+                            '${taste.votedCount}',
+                            '已评分',
+                          ),
+                          _statMetric(
+                            context,
+                            taste.averageVote != null
+                                ? taste.averageVote!.toStringAsFixed(2)
+                                : '-',
+                            '平均分',
+                          ),
+                        ],
+                      ),
+                      if (taste.votedCount > 0) ...[
+                        const SizedBox(height: 14),
+                        for (var score = 10; score >= 1; score--)
+                          _histogramRow(
+                            context,
+                            score: score,
+                            count: taste.voteBuckets[score] ?? 0,
+                            maxCount: maxBucket,
+                            primary: scheme.primary,
+                            trackColor: glass.pillBg,
+                          ),
+                      ],
                     ],
                   ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      _statMetric(
-                        context,
-                        '${taste.totalPublicEntries}',
-                        '公开作品',
-                      ),
-                      _statMetric(
-                        context,
-                        '${taste.votedCount}',
-                        '已评分',
-                      ),
-                      _statMetric(
-                        context,
-                        taste.averageVote != null
-                            ? taste.averageVote!.toStringAsFixed(2)
-                            : '-',
-                        '平均分',
-                      ),
-                    ],
-                  ),
-                  if (taste.votedCount > 0) ...[
-                    const SizedBox(height: 14),
-                    for (var score = 10; score >= 1; score--)
-                      _histogramRow(
-                        context,
-                        score: score,
-                        count: taste.voteBuckets[score] ?? 0,
-                        maxCount: maxBucket,
-                        primary: scheme.primary,
-                        trackColor: glass.pillBg,
-                      ),
-                  ],
-                ],
+                ),
               ),
             ),
 
-            // 2. Taste compatibility with current user
+            // 2. Taste compatibility summary card + virtualized shared comparisons
             if (!widget.isSelf) ...[
-              const SizedBox(height: 12),
-              _buildCompatibilityCard(
-                context,
-                taste: taste,
-                myEntriesLoading: myEntriesAsync.isLoading,
-                myHasEntries: myEntries.isNotEmpty,
-                resolveTitle: resolveEntryTitle,
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                sliver: SliverToBoxAdapter(
+                  child: _buildCompatibilityHeaderCard(
+                    context,
+                    taste: taste,
+                    myEntriesLoading: mySlice.$1,
+                    myHasEntries: mySlice.$2,
+                  ),
+                ),
               ),
-            ],
-
-            // 3. High-score recommendations for current user (>= 8.5 & unplayed)
-            if (!widget.isSelf && taste.recommendations.isNotEmpty) ...[
-              const SectionHeader(
-                title: 'TA 的高分种草 (≥ 8.5 · 你未收录)',
-                icon: Icons.auto_awesome_rounded,
-                padding: EdgeInsets.fromLTRB(4, 14, 4, 8),
-              ),
-              GlassGroupCard(
-                children: [
-                  for (final entry in (_showAllRecs
-                      ? taste.recommendations
-                      : taste.recommendations.take(8)))
-                    ListTile(
-                      dense: true,
-                      leading: _miniCover(entry, scheme),
-                      title: Text(
-                        resolveEntryTitle(entry),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                      subtitle: entry.notes != null &&
-                              entry.notes!.trim().isNotEmpty
-                          ? Text(
-                              entry.notes!.trim(),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            )
-                          : (entry.vn?.rating != null
-                              ? Text(
-                                  '全站 ${(entry.vn!.rating! / 10).toStringAsFixed(1)}',
-                                )
-                              : null),
-                      trailing: Container(
+              if (mySlice.$2 && sharedVisible.isNotEmpty) ...[
+                const SliverPadding(
+                  padding: EdgeInsets.fromLTRB(12, 0, 12, 0),
+                  sliver: SliverToBoxAdapter(
+                    child: SectionHeader(
+                      title: '共同作品评分对比',
+                      icon: Icons.compare_arrows_rounded,
+                      padding: EdgeInsets.fromLTRB(4, 14, 4, 8),
+                    ),
+                  ),
+                ),
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  sliver: SliverList.builder(
+                    itemCount: sharedVisible.length,
+                    itemBuilder: (context, i) {
+                      final s = sharedVisible[i];
+                      return GlassCard(
+                        margin: const EdgeInsets.only(bottom: 6),
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: glass.pillBg,
-                          borderRadius: BorderRadius.circular(999),
+                            horizontal: 12, vertical: 9),
+                        borderRadius: 16,
+                        enableBlur: false,
+                        onTap: () => context.push('/vn/${s.vnId}'),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                resolveEntryTitle(s.friendEntry),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              '你 ${s.myEntry.vote != null ? (s.myEntry.vote! / 10).toStringAsFixed(1) : '-'}',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(fontSize: 11.5),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              'TA ${s.friendEntry.vote != null ? (s.friendEntry.vote! / 10).toStringAsFixed(1) : '-'}',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: scheme.primary,
+                              ),
+                            ),
+                          ],
                         ),
-                        child: Text(
-                          '★ ${(entry.vote! / 10).toStringAsFixed(1)}',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            color: scheme.primary,
+                      );
+                    },
+                  ),
+                ),
+                if (taste.sharedEntries.length > 8)
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    sliver: SliverToBoxAdapter(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton(
+                          onPressed: () =>
+                              setState(() => _showAllShared = !_showAllShared),
+                          child: Text(
+                            _showAllShared
+                                ? '收起'
+                                : '查看全部 ${taste.sharedEntries.length} 部共同作品',
                           ),
                         ),
                       ),
-                      onTap: () => context.push('/vn/${entry.id}'),
                     ),
-                ],
+                  ),
+              ],
+            ],
+
+            // 3. High-score recommendations for current user (>= 8.5 & unplayed)
+            if (!widget.isSelf && recs.isNotEmpty) ...[
+              const SliverPadding(
+                padding: EdgeInsets.symmetric(horizontal: 12),
+                sliver: SliverToBoxAdapter(
+                  child: SectionHeader(
+                    title: 'TA 的高分种草 (≥ 8.5 · 你未收录)',
+                    icon: Icons.auto_awesome_rounded,
+                    padding: EdgeInsets.fromLTRB(4, 14, 4, 8),
+                  ),
+                ),
+              ),
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                sliver: SliverList.builder(
+                  itemCount: recs.length,
+                  itemBuilder: (context, i) {
+                    final entry = recs[i];
+                    return GlassCard(
+                      margin: const EdgeInsets.only(bottom: 6),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 6),
+                      borderRadius: 16,
+                      enableBlur: false,
+                      onTap: () => context.push('/vn/${entry.id}'),
+                      child: Row(
+                        children: [
+                          _miniCover(entry, scheme),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  resolveEntryTitle(entry),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                if (entry.notes != null &&
+                                    entry.notes!.trim().isNotEmpty)
+                                  Text(
+                                    entry.notes!.trim(),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style:
+                                        Theme.of(context).textTheme.bodySmall,
+                                  )
+                                else if (entry.vn?.rating != null)
+                                  Text(
+                                    '全站 ${(entry.vn!.rating! / 10).toStringAsFixed(1)}',
+                                    style:
+                                        Theme.of(context).textTheme.bodySmall,
+                                  ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: glass.pillBg,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              '★ ${(entry.vote! / 10).toStringAsFixed(1)}',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: scheme.primary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
               ),
               if (taste.recommendations.length > 8)
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton(
-                    onPressed: () =>
-                        setState(() => _showAllRecs = !_showAllRecs),
-                    child: Text(
-                      _showAllRecs
-                          ? '收起'
-                          : '展开全部 ${taste.recommendations.length} 部',
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  sliver: SliverToBoxAdapter(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: () =>
+                            setState(() => _showAllRecs = !_showAllRecs),
+                        child: Text(
+                          _showAllRecs
+                              ? '收起'
+                              : '展开全部 ${taste.recommendations.length} 部',
+                        ),
+                      ),
                     ),
                   ),
                 ),
             ],
 
             // 4. Friend's top-rated favorites (always useful, even for guests)
-            if (taste.topPicks.isNotEmpty) ...[
-              const SectionHeader(
-                title: 'TA 的高分代表作 (≥ 8.5)',
-                icon: Icons.workspace_premium_rounded,
-                padding: EdgeInsets.fromLTRB(4, 14, 4, 8),
-              ),
-              GlassGroupCard(
-                children: [
-                  for (final entry in taste.topPicks.take(8))
-                    ListTile(
-                      dense: true,
-                      leading: _miniCover(entry, scheme),
-                      title: Text(
-                        resolveEntryTitle(entry),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w600),
+            if (taste.topPicks.isNotEmpty)
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                sliver: SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SectionHeader(
+                        title: 'TA 的高分代表作 (≥ 8.5)',
+                        icon: Icons.workspace_premium_rounded,
+                        padding: EdgeInsets.fromLTRB(4, 14, 4, 8),
                       ),
-                      subtitle: entry.notes != null &&
-                              entry.notes!.trim().isNotEmpty
-                          ? Text(
-                              entry.notes!.trim(),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            )
-                          : null,
-                      trailing: Text(
-                        '★ ${(entry.vote! / 10).toStringAsFixed(1)}',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: scheme.primary,
-                        ),
+                      GlassGroupCard(
+                        children: [
+                          for (final entry in taste.topPicks.take(8))
+                            ListTile(
+                              dense: true,
+                              leading: _miniCover(entry, scheme),
+                              title: Text(
+                                resolveEntryTitle(entry),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w600),
+                              ),
+                              subtitle: entry.notes != null &&
+                                      entry.notes!.trim().isNotEmpty
+                                  ? Text(
+                                      entry.notes!.trim(),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    )
+                                  : null,
+                              trailing: Text(
+                                '★ ${(entry.vote! / 10).toStringAsFixed(1)}',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: scheme.primary,
+                                ),
+                              ),
+                              onTap: () => context.push('/vn/${entry.id}'),
+                            ),
+                        ],
                       ),
-                      onTap: () => context.push('/vn/${entry.id}'),
-                    ),
-                ],
+                    ],
+                  ),
+                ),
               ),
-            ],
+            SliverToBoxAdapter(child: SizedBox(height: bottomInset + 32)),
           ],
         );
       },
     );
   }
 
-  Widget _buildCompatibilityCard(
+  Widget _buildCompatibilityHeaderCard(
     BuildContext context, {
     required FriendTasteSummary taste,
     required bool myEntriesLoading,
     required bool myHasEntries,
-    required String Function(UlistEntry) resolveTitle,
   }) {
     final scheme = Theme.of(context).colorScheme;
     final glass = AppGlassTheme.of(context);
@@ -1295,9 +1479,6 @@ class _UserTasteTabState extends ConsumerState<_UserTasteTab> {
     }
 
     final pct = taste.compatibilityPercent;
-    final sharedList = _showAllShared
-        ? taste.sharedEntries
-        : taste.sharedEntries.take(8).toList();
 
     return GlassCard(
       padding: const EdgeInsets.all(16),
@@ -1382,70 +1563,6 @@ class _UserTasteTabState extends ConsumerState<_UserTasteTab> {
                 backgroundColor: glass.pillBg,
               ),
             ),
-          ],
-          if (sharedList.isNotEmpty) ...[
-            const SizedBox(height: 14),
-            Text(
-              '共同作品评分对比',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 6),
-            for (final s in sharedList)
-              InkWell(
-                borderRadius: BorderRadius.circular(10),
-                onTap: () => context.push('/vn/${s.vnId}'),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          resolveTitle(s.friendEntry),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        '你 ${s.myEntry.vote != null ? (s.myEntry.vote! / 10).toStringAsFixed(1) : '-'}',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              fontSize: 11.5,
-                            ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'TA ${s.friendEntry.vote != null ? (s.friendEntry.vote! / 10).toStringAsFixed(1) : '-'}',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                          color: scheme.primary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            if (taste.sharedEntries.length > 8)
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                  onPressed: () =>
-                      setState(() => _showAllShared = !_showAllShared),
-                  child: Text(
-                    _showAllShared
-                        ? '收起'
-                        : '查看全部 ${taste.sharedEntries.length} 部共同作品',
-                  ),
-                ),
-              ),
           ],
         ],
       ),

@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -13,7 +16,7 @@ import '../providers/endpoints_provider.dart';
 
 /// Immutable snapshot of the local (guest/offline) VN list.
 class LocalListState {
-  const LocalListState({
+  LocalListState({
     this.loaded = false,
     this.entries = const {},
     this.labels = const [],
@@ -37,7 +40,9 @@ class LocalListState {
   int get lengthVoteCount =>
       lengthVotes.values.fold<int>(0, (sum, list) => sum + list.length);
 
-  Map<int, String> get labelNameMap {
+  late final Map<int, String> labelNameMap = _buildLabelNameMap();
+
+  Map<int, String> _buildLabelNameMap() {
     final map = <int, String>{
       for (final l in kDefaultVndbLabels) l.id: l.label,
     };
@@ -49,8 +54,10 @@ class LocalListState {
     return map;
   }
 
-  /// Returns all available labels (defaults + custom) with live counts.
-  List<UlistLabelDef> get labelDefsWithCounts {
+  /// Cached label definitions with live counts (computed once per state).
+  late final List<UlistLabelDef> labelDefsWithCounts = _buildLabelDefs();
+
+  List<UlistLabelDef> _buildLabelDefs() {
     final labelMap = <int, VndbExportLabel>{
       for (final l in kDefaultVndbLabels) l.id: l,
     };
@@ -83,7 +90,7 @@ class LocalListState {
         )
         .toList()
       ..sort((a, b) => a.id.compareTo(b.id));
-    return defs;
+    return List.unmodifiable(defs);
   }
 
   UlistEntry? getUlistEntry(String vnId) {
@@ -98,7 +105,8 @@ class LocalListState {
   int totalLengthMinutesFor(String vnId) =>
       lengthVotesFor(vnId).fold<int>(0, (sum, v) => sum + v.minutes);
 
-  /// Queries local entries with optional label filter, search term, and sorting.
+  /// Queries local entries with label pre-filtering (before `toUlistEntry()`)
+  /// and precomputed sort keys (Schwartzian transform).
   List<UlistEntry> queryEntries({
     int? labelId,
     String searchTerm = '',
@@ -110,22 +118,27 @@ class LocalListState {
 
     final list = <UlistEntry>[];
     for (final item in entries.values) {
-      final u = item.toUlistEntry(labelNames: names);
-      if (labelId != null && !u.labels.any((l) => l.id == labelId)) {
+      if (labelId != null && !item.hasLabelId(labelId)) {
         continue;
       }
+      final u = item.toUlistEntry(labelNames: names);
       if (needle.isNotEmpty) {
         final vn = u.vn;
-        final haystack = [
-          u.id,
-          item.entry.title,
-          item.entry.originalTitle ?? '',
-          vn?.title ?? '',
-          vn?.alttitle ?? '',
-          u.notes ?? '',
-          if (vn != null) ...vn.titles.map((t) => t.title),
-        ].join(' ').toLowerCase();
-        if (!haystack.contains(needle)) continue;
+        var matched = u.id.toLowerCase().contains(needle) ||
+            item.entry.title.toLowerCase().contains(needle) ||
+            (item.entry.originalTitle?.toLowerCase().contains(needle) ?? false) ||
+            (vn?.title.toLowerCase().contains(needle) ?? false) ||
+            (vn?.alttitle?.toLowerCase().contains(needle) ?? false) ||
+            (u.notes?.toLowerCase().contains(needle) ?? false);
+        if (!matched && vn != null) {
+          for (final t in vn.titles) {
+            if (t.title.toLowerCase().contains(needle)) {
+              matched = true;
+              break;
+            }
+          }
+        }
+        if (!matched) continue;
       }
       list.add(u);
     }
@@ -137,15 +150,42 @@ class LocalListState {
       return reverse ? b.compareTo(a) : a.compareTo(b);
     }
 
-    int compareNullableStr(String? a, String? b) {
-      final sa = (a ?? '').trim();
-      final sb = (b ?? '').trim();
-      if (sa.isEmpty && sb.isEmpty) return 0;
-      if (sa.isEmpty) return 1;
-      if (sb.isEmpty) return -1;
-      return reverse
-          ? sb.toLowerCase().compareTo(sa.toLowerCase())
-          : sa.toLowerCase().compareTo(sb.toLowerCase());
+    int compareNullableStr(String a, String b) {
+      if (a.isEmpty && b.isEmpty) return 0;
+      if (a.isEmpty) return 1;
+      if (b.isEmpty) return -1;
+      return reverse ? b.compareTo(a) : a.compareTo(b);
+    }
+
+    if (sort == 'id' ||
+        sort == 'title' ||
+        sort == 'released' ||
+        sort == 'started' ||
+        sort == 'finished') {
+      final keyed = <({UlistEntry entry, num? numKey, String strKey})>[
+        for (final u in list)
+          (
+            entry: u,
+            numKey: sort == 'id'
+                ? int.tryParse(u.id.startsWith('v') ? u.id.substring(1) : u.id)
+                : null,
+            strKey: switch (sort) {
+              'title' => (u.vn?.title ?? u.id).trim().toLowerCase(),
+              'released' => (u.vn?.released ?? '').trim().toLowerCase(),
+              'started' => (u.started ?? '').trim().toLowerCase(),
+              'finished' => (u.finished ?? '').trim().toLowerCase(),
+              _ => '',
+            },
+          ),
+      ];
+      keyed.sort((a, b) {
+        final primary = sort == 'id'
+            ? compareNullableNum(a.numKey, b.numKey)
+            : compareNullableStr(a.strKey, b.strKey);
+        if (primary != 0) return primary;
+        return a.entry.id.compareTo(b.entry.id);
+      });
+      return [for (final k in keyed) k.entry];
     }
 
     list.sort((a, b) {
@@ -153,16 +193,8 @@ class LocalListState {
         'vote' => compareNullableNum(a.vote, b.vote),
         'rating' => compareNullableNum(a.vn?.rating, b.vn?.rating),
         'votecount' => compareNullableNum(a.vn?.votecount, b.vn?.votecount),
-        'released' => compareNullableStr(a.vn?.released, b.vn?.released),
-        'title' => compareNullableStr(a.vn?.title ?? a.id, b.vn?.title ?? b.id),
-        'id' => compareNullableNum(
-            int.tryParse(a.id.replaceFirst('v', '')),
-            int.tryParse(b.id.replaceFirst('v', '')),
-          ),
         'added' => compareNullableNum(a.added, b.added),
         'lastmod' => compareNullableNum(a.lastmod, b.lastmod),
-        'started' => compareNullableStr(a.started, b.started),
-        'finished' => compareNullableStr(a.finished, b.finished),
         _ => compareNullableNum(a.vote, b.vote),
       };
       if (primary != 0) return primary;
@@ -224,7 +256,7 @@ class LocalListNotifier extends StateNotifier<LocalListState> {
     Future<File> Function()? fileResolver,
     bool autoLoad = true,
   })  : _fileResolver = fileResolver ?? _defaultFileResolver,
-        super(const LocalListState()) {
+        super(LocalListState()) {
     if (autoLoad) {
       Future.microtask(load);
     }
@@ -243,6 +275,71 @@ class LocalListNotifier extends StateNotifier<LocalListState> {
     await (_loadingFuture ??= load());
   }
 
+  Future<void> _writeChain = Future<void>.value();
+
+  static LocalListState _decodeLocalListJson(String raw) {
+    final decoded = jsonDecode(raw) as Map<String, dynamic>;
+    final entriesJson =
+        decoded['entries'] as Map<String, dynamic>? ?? const {};
+    final entries = <String, LocalGuestEntry>{};
+    entriesJson.forEach((key, value) {
+      if (value is Map) {
+        entries[key] = LocalGuestEntry.fromJson(
+          Map<String, dynamic>.from(value),
+        );
+      }
+    });
+
+    final labels = (decoded['labels'] as List? ?? [])
+        .whereType<Map>()
+        .map((e) => VndbExportLabel.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
+
+    final lvJson =
+        decoded['lengthVotes'] as Map<String, dynamic>? ?? const {};
+    final lengthVotes = <String, List<VndbExportLengthVote>>{};
+    lvJson.forEach((key, value) {
+      if (value is List) {
+        lengthVotes[key] = value
+            .whereType<Map>()
+            .map((e) => VndbExportLengthVote.fromJson(
+                  Map<String, dynamic>.from(e),
+                ))
+            .toList();
+      }
+    });
+
+    final reviews = (decoded['reviewsRawXml'] as List? ?? [])
+        .map((e) => e.toString())
+        .toList();
+
+    return LocalListState(
+      loaded: true,
+      entries: entries,
+      labels: labels,
+      lengthVotes: lengthVotes,
+      reviewsRawXml: reviews,
+      lastUpdatedAt: decoded['lastUpdatedAt']?.toString(),
+      sourceUserName: decoded['sourceUserName']?.toString(),
+      sourceUserUrl: decoded['sourceUserUrl']?.toString(),
+    );
+  }
+
+  static Future<LocalListState> _decodeOffMain(String raw) {
+    if (raw.length <= 32768) {
+      return Future<LocalListState>.value(_decodeLocalListJson(raw));
+    }
+    return Isolate.run(() => _decodeLocalListJson(raw));
+  }
+
+  static Future<String> _encodeOffMain(
+    Map<String, dynamic> payload, {
+    required bool offload,
+  }) {
+    if (!offload) return Future<String>.value(jsonEncode(payload));
+    return Isolate.run(() => jsonEncode(payload));
+  }
+
   Future<void> load() async {
     try {
       final file = await _fileResolver();
@@ -257,78 +354,47 @@ class LocalListNotifier extends StateNotifier<LocalListState> {
         state = state.copyWith(loaded: true);
         return;
       }
-      final decoded = jsonDecode(raw) as Map<String, dynamic>;
-      final entriesJson =
-          decoded['entries'] as Map<String, dynamic>? ?? const {};
-      final entries = <String, LocalGuestEntry>{};
-      entriesJson.forEach((key, value) {
-        if (value is Map) {
-          entries[key] = LocalGuestEntry.fromJson(
-            Map<String, dynamic>.from(value),
-          );
-        }
-      });
-
-      final labels = (decoded['labels'] as List? ?? [])
-          .whereType<Map>()
-          .map((e) => VndbExportLabel.fromJson(Map<String, dynamic>.from(e)))
-          .toList();
-
-      final lvJson =
-          decoded['lengthVotes'] as Map<String, dynamic>? ?? const {};
-      final lengthVotes = <String, List<VndbExportLengthVote>>{};
-      lvJson.forEach((key, value) {
-        if (value is List) {
-          lengthVotes[key] = value
-              .whereType<Map>()
-              .map((e) => VndbExportLengthVote.fromJson(
-                    Map<String, dynamic>.from(e),
-                  ))
-              .toList();
-        }
-      });
-
-      final reviews = (decoded['reviewsRawXml'] as List? ?? [])
-          .map((e) => e.toString())
-          .toList();
-
+      final parsed = await _decodeOffMain(raw);
       if (!mounted) return;
-      state = LocalListState(
-        loaded: true,
-        entries: entries,
-        labels: labels,
-        lengthVotes: lengthVotes,
-        reviewsRawXml: reviews,
-        lastUpdatedAt: decoded['lastUpdatedAt']?.toString(),
-        sourceUserName: decoded['sourceUserName']?.toString(),
-        sourceUserUrl: decoded['sourceUserUrl']?.toString(),
-      );
+      state = parsed;
     } catch (_) {
       if (!mounted) return;
       state = state.copyWith(loaded: true);
     }
   }
 
-  Future<void> _persist() async {
-    try {
-      final file = await _fileResolver();
-      await file.parent.create(recursive: true);
-      final payload = <String, dynamic>{
-        'schemaVersion': 1,
-        'lastUpdatedAt': state.lastUpdatedAt,
-        if (state.sourceUserName != null) 'sourceUserName': state.sourceUserName,
-        if (state.sourceUserUrl != null) 'sourceUserUrl': state.sourceUserUrl,
-        'labels': state.labels.map((l) => l.toJson()).toList(),
-        'entries': state.entries.map((k, v) => MapEntry(k, v.toJson())),
-        'lengthVotes': state.lengthVotes.map(
-          (k, v) => MapEntry(k, v.map((e) => e.toJson()).toList()),
-        ),
-        'reviewsRawXml': state.reviewsRawXml,
-      };
-      await file.writeAsString(jsonEncode(payload), encoding: utf8);
-    } catch (_) {
-      // Best-effort persistence.
-    }
+  Future<void> _persist() {
+    final snapshot = state;
+    _writeChain = _writeChain.then((_) async {
+      try {
+        final file = await _fileResolver();
+        await file.parent.create(recursive: true);
+        final payload = <String, dynamic>{
+          'schemaVersion': 1,
+          'lastUpdatedAt': snapshot.lastUpdatedAt,
+          if (snapshot.sourceUserName != null)
+            'sourceUserName': snapshot.sourceUserName,
+          if (snapshot.sourceUserUrl != null)
+            'sourceUserUrl': snapshot.sourceUserUrl,
+          'labels': snapshot.labels.map((l) => l.toJson()).toList(),
+          'entries': snapshot.entries.map((k, v) => MapEntry(k, v.toJson())),
+          'lengthVotes': snapshot.lengthVotes.map(
+            (k, v) => MapEntry(k, v.map((e) => e.toJson()).toList()),
+          ),
+          'reviewsRawXml': snapshot.reviewsRawXml,
+        };
+        final encoded = await _encodeOffMain(
+          payload,
+          offload: snapshot.entries.length > 80,
+        );
+        final tmp = File('${file.path}.tmp');
+        await tmp.writeAsString(encoded, encoding: utf8);
+        await tmp.rename(file.path);
+      } catch (_) {
+        // Best-effort persistence.
+      }
+    });
+    return _writeChain;
   }
 
   String _nowIso() => '${DateTime.now().toUtc().toIso8601String().split('.').first}Z';
@@ -642,9 +708,11 @@ class LocalListNotifier extends StateNotifier<LocalListState> {
 
   /// Fetches VN cover art / languages / platforms / ratings anonymously via
   /// `POST /vn` in batches of up to 100 IDs for entries missing cached metadata.
+  /// Persists any fetched batches in `finally` so partial progress isn't lost.
   Future<int> fetchMissingMetadata(
     VnEndpoint vnEndpoint, {
     bool forceRefresh = false,
+    CancelToken? cancelToken,
   }) async {
     await ensureLoaded();
     final ids = state.entries.values
@@ -657,32 +725,36 @@ class LocalListNotifier extends StateNotifier<LocalListState> {
     final updated = Map<String, LocalGuestEntry>.from(state.entries);
     int fetched = 0;
 
-    for (var i = 0; i < ids.length; i += 100) {
-      final chunk = ids.sublist(i, (i + 100).clamp(0, ids.length));
-      final Object filters = chunk.length == 1
-          ? ['id', '=', chunk.first]
-          : ['or', ...chunk.map((id) => ['id', '=', id])];
-      final res = await vnEndpoint.query(
-        filters: filters,
-        fields: VnEndpoint.listFields,
-        sort: 'id',
-        results: chunk.length,
-        page: 1,
-      );
-      for (final vn in res.results) {
-        final item = updated[vn.id];
-        if (item == null) continue;
-        updated[vn.id] = item.copyWith(cachedVnJson: _vnToMinimalJson(vn));
-        fetched++;
+    try {
+      for (var i = 0; i < ids.length; i += 100) {
+        if (cancelToken?.isCancelled == true) break;
+        final chunk = ids.sublist(i, (i + 100).clamp(0, ids.length));
+        final Object filters = chunk.length == 1
+            ? ['id', '=', chunk.first]
+            : ['or', ...chunk.map((id) => ['id', '=', id])];
+        final res = await vnEndpoint.query(
+          filters: filters,
+          fields: VnEndpoint.listFields,
+          sort: 'id',
+          results: chunk.length,
+          page: 1,
+          cancelToken: cancelToken,
+        );
+        for (final vn in res.results) {
+          final item = updated[vn.id];
+          if (item == null) continue;
+          updated[vn.id] = item.copyWith(cachedVnJson: _vnToMinimalJson(vn));
+          fetched++;
+        }
       }
-    }
-
-    if (fetched > 0 && mounted) {
-      state = state.copyWith(
-        entries: updated,
-        lastUpdatedAt: _nowIso(),
-      );
-      await _persist();
+    } finally {
+      if (fetched > 0 && mounted) {
+        state = state.copyWith(
+          entries: updated,
+          lastUpdatedAt: _nowIso(),
+        );
+        await _persist();
+      }
     }
     return fetched;
   }
@@ -711,7 +783,7 @@ class LocalListNotifier extends StateNotifier<LocalListState> {
 
   Future<void> clearAll() async {
     await ensureLoaded();
-    state = const LocalListState(loaded: true);
+    state = LocalListState(loaded: true);
     await _persist();
   }
 

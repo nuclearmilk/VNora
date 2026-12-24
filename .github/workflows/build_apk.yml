@@ -105,6 +105,8 @@ jobs:
         run: |
           flutter build apk \
             --release \
+            --obfuscate \
+            --split-debug-info=build/symbols/${{ matrix.abi }} \
             --target-platform ${{ matrix.target-platform }} \
             --split-per-abi
 

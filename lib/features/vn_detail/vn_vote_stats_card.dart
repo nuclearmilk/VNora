@@ -248,29 +248,31 @@ class _VnVoteStatsSectionState extends ConsumerState<VnVoteStatsSection> {
                 const SizedBox(height: 14),
 
                 // 10 -> 1 Google Material 3 Expressive pill bar chart
-                TweenAnimationBuilder<double>(
-                  tween: Tween(begin: 0.0, end: 1.0),
-                  duration: const Duration(milliseconds: 460),
-                  curve: Curves.easeOutCubic,
-                  builder: (context, progress, _) {
-                    return Column(
-                      children: [
-                        for (var score = 10; score >= 1; score--)
-                          _buildBarRow(
-                            context,
-                            score: score,
-                            count: stats.buckets[score] ?? 0,
-                            totalVotes: stats.totalVotes,
-                            maxCount: maxCount,
-                            isPeak: score == peakScore,
-                            isSelected: _selectedScore == score,
-                            animProgress: progress,
-                            scheme: scheme,
-                            glass: glass,
-                          ),
-                      ],
-                    );
-                  },
+                RepaintBoundary(
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(begin: 0.0, end: 1.0),
+                    duration: const Duration(milliseconds: 460),
+                    curve: Curves.easeOutCubic,
+                    builder: (context, progress, _) {
+                      return Column(
+                        children: [
+                          for (var score = 10; score >= 1; score--)
+                            _buildBarRow(
+                              context,
+                              score: score,
+                              count: stats.buckets[score] ?? 0,
+                              totalVotes: stats.totalVotes,
+                              maxCount: maxCount,
+                              isPeak: score == peakScore,
+                              isSelected: _selectedScore == score,
+                              animProgress: progress,
+                              scheme: scheme,
+                              glass: glass,
+                            ),
+                        ],
+                      );
+                    },
+                  ),
                 ),
 
                 // Recent votes sub-section (stacked cleanly for mobile)
@@ -463,93 +465,90 @@ class _VnVoteStatsSectionState extends ConsumerState<VnVoteStatsSection> {
             alpha: (0.30 + 0.42 * rawRatio).clamp(0.30, 0.78),
           );
 
-    return Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(10),
-        onTap: () {
-          setState(() {
-            _selectedScore = _selectedScore == score ? null : score;
-          });
-        },
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 3.5, horizontal: 2),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 24,
-                child: Text(
-                  '$score',
-                  textAlign: TextAlign.right,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: emphasized ? FontWeight.w800 : FontWeight.w600,
-                    color: emphasized
-                        ? scheme.primary
-                        : scheme.onSurface.withValues(alpha: 0.78),
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: () {
+        setState(() {
+          _selectedScore = _selectedScore == score ? null : score;
+        });
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3.5, horizontal: 2),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 24,
+              child: Text(
+                '$score',
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: emphasized ? FontWeight.w800 : FontWeight.w600,
+                  color: emphasized
+                      ? scheme.primary
+                      : scheme.onSurface.withValues(alpha: 0.78),
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
-              const SizedBox(width: 9),
-              Expanded(
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(999),
-                  child: Stack(
-                    children: [
-                      Container(
-                        height: 11,
-                        decoration: BoxDecoration(
-                          color: trackColor,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(999),
+                child: Stack(
+                  children: [
+                    Container(
+                      height: 11,
+                      decoration: BoxDecoration(
+                        color: trackColor,
+                        borderRadius: BorderRadius.circular(999),
                       ),
-                      if (count > 0)
-                        FractionallySizedBox(
-                          widthFactor: fillRatio < 0.025 ? 0.025 : fillRatio,
-                          child: Container(
-                            height: 11,
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                colors: [barEndColor, barStartColor],
-                              ),
-                              borderRadius: BorderRadius.circular(999),
+                    ),
+                    if (count > 0)
+                      FractionallySizedBox(
+                        widthFactor: fillRatio < 0.025 ? 0.025 : fillRatio,
+                        child: Container(
+                          height: 11,
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [barEndColor, barStartColor],
                             ),
+                            borderRadius: BorderRadius.circular(999),
                           ),
                         ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 9),
-              SizedBox(
-                width: 42,
-                child: Text(
-                  '$count',
-                  textAlign: TextAlign.right,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: emphasized ? FontWeight.w800 : FontWeight.w600,
-                    color: emphasized ? scheme.primary : scheme.onSurface,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 4),
-              SizedBox(
-                width: 38,
-                child: Text(
-                  '${pct.toStringAsFixed(pct >= 10 ? 0 : 1)}%',
-                  textAlign: TextAlign.right,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        fontSize: 10.5,
-                        color: scheme.onSurfaceVariant,
-                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
+                  ],
                 ),
               ),
-            ],
-          ),
+            ),
+            const SizedBox(width: 9),
+            SizedBox(
+              width: 42,
+              child: Text(
+                '$count',
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: emphasized ? FontWeight.w800 : FontWeight.w600,
+                  color: emphasized ? scheme.primary : scheme.onSurface,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            SizedBox(
+              width: 38,
+              child: Text(
+                '${pct.toStringAsFixed(pct >= 10 ? 0 : 1)}%',
+                textAlign: TextAlign.right,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      fontSize: 10.5,
+                      color: scheme.onSurfaceVariant,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+              ),
+            ),
+          ],
         ),
       ),
     );

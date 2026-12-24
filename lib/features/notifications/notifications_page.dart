@@ -13,8 +13,9 @@ class NotificationsPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(followServiceProvider);
-    final notifs = state.notifications;
+    final notifs =
+        ref.watch(followServiceProvider.select((s) => s.notifications));
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     return Scaffold(
       appBar: AppBar(
@@ -38,7 +39,7 @@ class NotificationsPage extends ConsumerWidget {
       body: notifs.isEmpty
           ? _buildEmpty(context, ref)
           : ListView.builder(
-              padding: const EdgeInsets.symmetric(vertical: 8),
+              padding: EdgeInsets.fromLTRB(0, 8, 0, bottomInset + 24),
               itemCount: notifs.length,
               itemBuilder: (context, i) {
                 final n = notifs[i];
@@ -60,6 +61,7 @@ class NotificationsPage extends ConsumerWidget {
                     margin:
                         const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                     borderRadius: 20,
+                    enableBlur: false,
                     onTap: () {
                       ref
                           .read(followServiceProvider.notifier)
@@ -105,7 +107,8 @@ class NotificationsPage extends ConsumerWidget {
   }
 
   Widget _buildEmpty(BuildContext context, WidgetRef ref) {
-    final followed = ref.watch(followServiceProvider).followed;
+    final followedCount =
+        ref.watch(followServiceProvider.select((s) => s.followed.length));
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -114,14 +117,14 @@ class NotificationsPage extends ConsumerWidget {
           const SizedBox(height: 12),
           const Text('暂无消息'),
           const SizedBox(height: 8),
-          if (followed.isEmpty)
+          if (followedCount == 0)
             const Text(
               '在制作商详情页点击"关注制作方",\n有新作品时将在此提醒。',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 12),
             )
           else
-            Text('已关注 ${followed.length} 个制作商, 暂无新作品。',
+            Text('已关注 $followedCount 个制作商, 暂无新作品。',
                 style: const TextStyle(fontSize: 12)),
         ],
       ),

@@ -50,9 +50,9 @@ class VnDetailPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final vn = ref.watch(vnDetailProvider(id));
-    // Kick off releases, characters, user list entry, and vote stats in parallel.
+    // Kick off overview dependencies in parallel; characters load lazily when
+    // the user opens the Characters tab.
     ref.listen(releasesByVnProvider(id), (_, __) {});
-    ref.listen(charactersByVnProvider(id), (_, __) {});
     ref.listen(userVnListEntryProvider(id), (_, __) {});
     ref.listen(vnVoteStatsProvider(id), (_, __) {});
     return Scaffold(
@@ -124,21 +124,27 @@ class _VnDetailViewState extends ConsumerState<_VnDetailView>
     );
     // Record this VN in the browsing history (most-recent first).
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       ref.read(browsingHistoryProvider.notifier).record(widget.id);
     });
   }
 
   void _syncTabControllerLength(bool showReviewsTab) {
     if (_hasReviewsTab == showReviewsTab) return;
-    final prevIndex = _tabController.index;
-    _tabController.dispose();
+    final oldController = _tabController;
+    final prevIndex = oldController.index;
     _hasReviewsTab = showReviewsTab;
     final nextLen = showReviewsTab ? 5 : 4;
-    _tabController = TabController(
-      length: nextLen,
-      initialIndex: prevIndex.clamp(0, nextLen - 1),
-      vsync: this,
-    );
+    setState(() {
+      _tabController = TabController(
+        length: nextLen,
+        initialIndex: prevIndex.clamp(0, nextLen - 1),
+        vsync: this,
+      );
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      oldController.dispose();
+    });
   }
 
   @override
@@ -150,17 +156,14 @@ class _VnDetailViewState extends ConsumerState<_VnDetailView>
   @override
   Widget build(BuildContext context) {
     final vn = widget.vn;
-    final releases = ref.watch(releasesByVnProvider(widget.id));
-    final characters = ref.watch(charactersByVnProvider(widget.id));
-    final ratingRank = ref.watch(vnRatingRankProvider(widget.id));
-    final userListEntry = ref.watch(userVnListEntryProvider(widget.id));
-    final auth = ref.watch(authNotifierProvider);
-    final canWriteList = !auth.isAuthenticated || auth.canWriteList;
     final titleMode =
         ref.watch(themeNotifierProvider.select((s) => s.titleDisplay));
     final showReviewsTab =
         ref.watch(themeNotifierProvider.select((s) => s.showDetailReviewsTab));
-    _syncTabControllerLength(showReviewsTab);
+    ref.listen<bool>(
+      themeNotifierProvider.select((s) => s.showDetailReviewsTab),
+      (_, next) => _syncTabControllerLength(next),
+    );
     final displayTitle = TitleResolver.resolve(vn, titleMode);
     final secondaryTitle = TitleResolver.secondary(vn, titleMode);
 
@@ -335,11 +338,22 @@ class _VnDetailViewState extends ConsumerState<_VnDetailView>
                           ],
                         ),
                       ],
-                      _UserListStatusBadges(
-                        vnId: vn.id,
-                        entryAsync: userListEntry,
-                        initialEntry: widget.initialListEntry,
-                        canEdit: canWriteList,
+                      Consumer(
+                        builder: (context, badgeRef, _) {
+                          final userListEntry =
+                              badgeRef.watch(userVnListEntryProvider(vn.id));
+                          final canWriteList = badgeRef.watch(
+                            authNotifierProvider.select(
+                              (a) => !a.isAuthenticated || a.canWriteList,
+                            ),
+                          );
+                          return _UserListStatusBadges(
+                            vnId: vn.id,
+                            entryAsync: userListEntry,
+                            initialEntry: widget.initialListEntry,
+                            canEdit: canWriteList,
+                          );
+                        },
                       ),
                     ],
                   ),
@@ -392,13 +406,18 @@ class _VnDetailViewState extends ConsumerState<_VnDetailView>
                     '/vn/${vn.id}/votes?title=${Uri.encodeComponent(displayTitle)}',
                   ),
                 ),
-                _StatColumn(
-                  label: '贝叶斯排名',
-                  value: ratingRank.when(
-                    data: (rank) => rank != null ? '#$rank' : '-',
-                    loading: () => '...',
-                    error: (_, __) => '-',
-                  ),
+                Consumer(
+                  builder: (context, rankRef, _) {
+                    final ratingRank = rankRef.watch(vnRatingRankProvider(vn.id));
+                    return _StatColumn(
+                      label: '贝叶斯排名',
+                      value: ratingRank.when(
+                        data: (rank) => rank != null ? '#$rank' : '-',
+                        loading: () => '...',
+                        error: (_, __) => '-',
+                      ),
+                    );
+                  },
                 ),
                 _StatColumn(
                   label: '时长',
@@ -452,16 +471,14 @@ class _VnDetailViewState extends ConsumerState<_VnDetailView>
               _OverviewTab(
                 vn: vn,
                 displayTitle: displayTitle,
-                releases: releases,
-                characters: characters,
                 onOpenReviewsTab: showReviewsTab
                     ? () => _tabController.animateTo(4)
                     : null,
               ),
-              // Characters tab
-              _CharactersTab(characters: characters),
+              // Characters tab (lazy-fetched on tab mount)
+              _CharactersTab(vnId: vn.id),
               // Releases tab
-              _ReleasesTab(releases: releases),
+              _ReleasesTab(vnId: vn.id),
               // Staff tab
               _StaffTab(vn: vn),
               // Reviews tab (optional, disabled by default in Settings)
@@ -734,23 +751,33 @@ class _StatColumn extends StatelessWidget {
 // ---- Tab content widgets ----
 
 /// Overview tab: description, tags, screenshots, relations, extlinks.
-class _OverviewTab extends ConsumerWidget {
+class _OverviewTab extends ConsumerStatefulWidget {
   const _OverviewTab({
     required this.vn,
     required this.displayTitle,
-    required this.releases,
-    required this.characters,
     this.onOpenReviewsTab,
   });
 
   final Vn vn;
   final String displayTitle;
-  final AsyncValue<List<Release>> releases;
-  final AsyncValue<List<Character>> characters;
   final VoidCallback? onOpenReviewsTab;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_OverviewTab> createState() => _OverviewTabState();
+}
+
+class _OverviewTabState extends ConsumerState<_OverviewTab>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final vn = widget.vn;
+    final displayTitle = widget.displayTitle;
+    final onOpenReviewsTab = widget.onOpenReviewsTab;
+    final releases = ref.watch(releasesByVnProvider(vn.id));
     final hideDetailLangPlat =
         ref.watch(themeNotifierProvider.select((s) => s.hideDetailLangPlat));
     return ListView(
@@ -1068,23 +1095,34 @@ class _FriendReviewsCard extends ConsumerWidget {
   }
 }
 
-/// Characters tab.
-class _CharactersTab extends StatelessWidget {
-  const _CharactersTab({required this.characters});
-  final AsyncValue<List<Character>> characters;
+/// Characters tab (lazy-loads characters when first opened & kept alive).
+class _CharactersTab extends ConsumerStatefulWidget {
+  const _CharactersTab({required this.vnId});
+  final String vnId;
+
+  @override
+  ConsumerState<_CharactersTab> createState() => _CharactersTabState();
+}
+
+class _CharactersTabState extends ConsumerState<_CharactersTab>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
+    final characters = ref.watch(charactersByVnProvider(widget.vnId));
     return AsyncValueWidget(
       value: characters,
+      errorRetry: () => ref.invalidate(charactersByVnProvider(widget.vnId)),
       data: (list) {
         if (list.isEmpty) {
           return const Center(child: Text('暂无角色'));
         }
         return GridView.builder(
           padding: const EdgeInsets.all(16),
-          gridDelegate:
-              const SliverGridDelegateWithMaxCrossAxisExtent(
+          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
             maxCrossAxisExtent: 140,
             mainAxisSpacing: 8,
             crossAxisSpacing: 8,
@@ -1098,42 +1136,58 @@ class _CharactersTab extends StatelessWidget {
   }
 }
 
-/// Releases tab.
-class _ReleasesTab extends StatelessWidget {
-  const _ReleasesTab({required this.releases});
-  final AsyncValue<List<Release>> releases;
+/// Releases tab (kept alive across tab switches).
+class _ReleasesTab extends ConsumerStatefulWidget {
+  const _ReleasesTab({required this.vnId});
+  final String vnId;
+
+  @override
+  ConsumerState<_ReleasesTab> createState() => _ReleasesTabState();
+}
+
+class _ReleasesTabState extends ConsumerState<_ReleasesTab>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
+    final releases = ref.watch(releasesByVnProvider(widget.vnId));
     return AsyncValueWidget(
       value: releases,
+      errorRetry: () => ref.invalidate(releasesByVnProvider(widget.vnId)),
       data: (list) {
         if (list.isEmpty) {
           return const Center(child: Text('暂无发行版本'));
         }
-        return ListView(
-          padding: const EdgeInsets.all(16),
-          children: [_ReleaseGroups(releases: list)],
-        );
+        return _ReleaseGroupsListView(vnId: widget.vnId, releases: list);
       },
     );
   }
 }
 
-/// Staff tab.
-class _StaffTab extends StatelessWidget {
+/// Staff tab (kept alive & virtualized by role).
+class _StaffTab extends StatefulWidget {
   const _StaffTab({required this.vn});
   final Vn vn;
 
   @override
+  State<_StaffTab> createState() => _StaffTabState();
+}
+
+class _StaffTabState extends State<_StaffTab>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
   Widget build(BuildContext context) {
-    if (vn.staff.isEmpty) {
+    super.build(context);
+    if (widget.vn.staff.isEmpty) {
       return const Center(child: Text('暂无制作人员'));
     }
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [_StaffByRole(staff: vn.staff)],
-    );
+    return _StaffByRoleListView(vnId: widget.vn.id, staff: widget.vn.staff);
   }
 }
 
@@ -1189,7 +1243,6 @@ class _DescriptionSection extends ConsumerStatefulWidget {
 }
 
 class _DescriptionSectionState extends ConsumerState<_DescriptionSection> {
-  static final _translator = TranslationService();
   CancelToken? _cancelToken;
   String? _translated;
   bool _humanTranslated = false;
@@ -1214,16 +1267,15 @@ class _DescriptionSectionState extends ConsumerState<_DescriptionSection> {
       _error = null;
     });
     try {
-      // The community mirror only holds Chinese texts, so it is consulted
-      // only when the app language is Chinese.
       final isZh =
           ref.read(localeNotifierProvider).languageCode == 'zh';
-      final result = await _translator.translateVnDescription(
-        widget.vnId ?? '',
-        desc,
-        useHumanTranslation: isZh,
-        cancelToken: cancelToken,
-      );
+      final result =
+          await ref.read(translationServiceProvider).translateVnDescription(
+                widget.vnId ?? '',
+                desc,
+                useHumanTranslation: isZh,
+                cancelToken: cancelToken,
+              );
       if (!mounted || cancelToken.isCancelled) return;
       setState(() {
         _translated = result.text;
@@ -1265,82 +1317,20 @@ class _DescriptionSectionState extends ConsumerState<_DescriptionSection> {
                 ),
               ),
               const Spacer(),
-              if (hasDescription) ...[
-                if (_showTranslated && _translated != null)
-                  InkWell(
-                    borderRadius: BorderRadius.circular(999),
-                    onTap: () => setState(() => _showTranslated = false),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: glass.pillBg,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.translate_rounded,
-                              size: 14, color: scheme.primary),
-                          const SizedBox(width: 4),
-                          Text(
-                            '原文',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: scheme.primary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                else
-                  InkWell(
-                    borderRadius: BorderRadius.circular(999),
-                    onTap: _translating
-                        ? null
-                        : () {
-                            if (_translated != null) {
-                              setState(() => _showTranslated = true);
-                            } else {
-                              _translate();
-                            }
-                          },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: glass.pillBg,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (_translating)
-                            const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child:
-                                  CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          else
-                            Icon(Icons.translate_rounded,
-                                size: 14, color: scheme.primary),
-                          const SizedBox(width: 4),
-                          Text(
-                            _translating ? '翻译中…' : '翻译',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: scheme.primary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
+              if (hasDescription)
+                TranslatePillButton(
+                  translating: _translating,
+                  showingTranslated: _showTranslated && _translated != null,
+                  onTap: () {
+                    if (_showTranslated && _translated != null) {
+                      setState(() => _showTranslated = false);
+                    } else if (_translated != null) {
+                      setState(() => _showTranslated = true);
+                    } else {
+                      _translate();
+                    }
+                  },
+                ),
             ],
           ),
           const SizedBox(height: 10),
@@ -1413,15 +1403,33 @@ class _CollapsibleTagsSectionState extends State<_CollapsibleTagsSection> {
   bool _summary = true;
   static const int _summaryCount = 8;
 
-  @override
-  Widget build(BuildContext context) {
-    final filtered = widget.tags.where((t) {
+  List<VnTag>? _cachedFiltered;
+  List<VnTag>? _lastTags;
+  String? _lastCategory;
+  int _lastSpoilerLevel = -1;
+
+  List<VnTag> _getFilteredTags() {
+    if (_cachedFiltered != null &&
+        identical(_lastTags, widget.tags) &&
+        _lastCategory == _category &&
+        _lastSpoilerLevel == _spoilerLevel) {
+      return _cachedFiltered!;
+    }
+    _lastTags = widget.tags;
+    _lastCategory = _category;
+    _lastSpoilerLevel = _spoilerLevel;
+    final list = widget.tags.where((t) {
       if (_category != null && t.category != _category) return false;
-      // Hide tags whose spoiler level exceeds the chosen threshold.
       if (t.spoiler > _spoilerLevel) return false;
       return true;
     }).toList()
       ..sort((a, b) => b.rating.compareTo(a.rating));
+    return _cachedFiltered = list;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filtered = _getFilteredTags();
 
     final visible = _summary && filtered.length > _summaryCount
         ? filtered.sublist(0, _summaryCount)
@@ -1645,12 +1653,35 @@ class _CharacterTile extends StatelessWidget {
   }
 }
 
-class _ReleaseGroups extends StatelessWidget {
-  const _ReleaseGroups({required this.releases});
+class _ReleaseGroupsListView extends StatefulWidget {
+  const _ReleaseGroupsListView({required this.vnId, required this.releases});
+  final String vnId;
   final List<Release> releases;
 
   @override
-  Widget build(BuildContext context) {
+  State<_ReleaseGroupsListView> createState() => _ReleaseGroupsListViewState();
+}
+
+class _ReleaseGroupsListViewState extends State<_ReleaseGroupsListView> {
+  late List<({String lang, List<Release> items})> _groups;
+
+  @override
+  void initState() {
+    super.initState();
+    _groups = _buildGroups(widget.releases);
+  }
+
+  @override
+  void didUpdateWidget(_ReleaseGroupsListView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.releases, widget.releases)) {
+      _groups = _buildGroups(widget.releases);
+    }
+  }
+
+  static List<({String lang, List<Release> items})> _buildGroups(
+    List<Release> releases,
+  ) {
     final groups = <String, List<Release>>{};
     final seenIdsByLang = <String, Set<String>>{};
     for (final r in releases) {
@@ -1664,45 +1695,58 @@ class _ReleaseGroups extends StatelessWidget {
       }
     }
     final keys = groups.keys.toList()..sort();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (final key in keys) ...[
-          SectionHeader(
-            title: '$key (${groups[key]!.length})',
-            icon: Icons.album_outlined,
-            padding: const EdgeInsets.fromLTRB(2, 10, 2, 8),
-          ),
-          GlassGroupCard(
-            children: [
-              for (final r in groups[key]!)
-                ListTile(
-                  dense: true,
-                  contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-                  title: Text(
-                    r.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        fontSize: 14, fontWeight: FontWeight.w600),
+    return [for (final k in keys) (lang: k, items: groups[k]!)];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+      itemCount: _groups.length,
+      itemBuilder: (context, idx) {
+        final g = _groups[idx];
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SectionHeader(
+              title: '${g.lang} (${g.items.length})',
+              icon: Icons.album_outlined,
+              padding: const EdgeInsets.fromLTRB(2, 10, 2, 8),
+            ),
+            GlassGroupCard(
+              children: [
+                for (final r in g.items)
+                  ListTile(
+                    dense: true,
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                    title: Text(
+                      r.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    subtitle: Text(
+                      [
+                        if (r.released != null) r.released,
+                        if (r.platforms.isNotEmpty) r.platforms.join(', '),
+                        if (r.official) 'Official' else 'Unofficial',
+                      ].join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing:
+                        const Icon(Icons.chevron_right_rounded, size: 18),
+                    onTap: () => context.push('/release/${r.id}'),
                   ),
-                  subtitle: Text(
-                    [
-                      if (r.released != null) r.released,
-                      if (r.platforms.isNotEmpty) r.platforms.join(', '),
-                      if (r.official) 'Official' else 'Unofficial',
-                    ].join(' · '),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  trailing: const Icon(Icons.chevron_right_rounded, size: 18),
-                  onTap: () => context.push('/release/${r.id}'),
-                ),
-            ],
-          ),
-        ],
-      ],
+              ],
+            ),
+          ],
+        );
+      },
     );
   }
 }
@@ -1772,48 +1816,86 @@ class _PublisherRow extends StatelessWidget {
   }
 }
 
-class _StaffByRole extends StatelessWidget {
-  const _StaffByRole({required this.staff});
+class _StaffByRoleListView extends StatefulWidget {
+  const _StaffByRoleListView({required this.vnId, required this.staff});
+  final String vnId;
   final List<VnStaff> staff;
 
   @override
-  Widget build(BuildContext context) {
+  State<_StaffByRoleListView> createState() => _StaffByRoleListViewState();
+}
+
+class _StaffByRoleListViewState extends State<_StaffByRoleListView> {
+  late List<({String role, List<VnStaff> items})> _groups;
+
+  @override
+  void initState() {
+    super.initState();
+    _groups = _buildGroups(widget.staff);
+  }
+
+  @override
+  void didUpdateWidget(_StaffByRoleListView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.staff, widget.staff)) {
+      _groups = _buildGroups(widget.staff);
+    }
+  }
+
+  static List<({String role, List<VnStaff> items})> _buildGroups(
+    List<VnStaff> staff,
+  ) {
     final byRole = <String, List<VnStaff>>{};
     for (final s in staff) {
       final role = s.role.isEmpty ? '其他' : s.role;
       byRole.putIfAbsent(role, () => []).add(s);
     }
     final roles = byRole.keys.toList()..sort();
+    return [for (final r in roles) (role: r, items: byRole[r]!)];
+  }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (final role in roles) ...[
-          SectionHeader(
-            title: '$role (${byRole[role]!.length})',
-            icon: Icons.person_outline_rounded,
-            padding: const EdgeInsets.fromLTRB(2, 10, 2, 8),
-          ),
-          GlassGroupCard(
-            children: [
-              for (final s in byRole[role]!)
-                ListTile(
-                  dense: true,
-                  contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-                  title: Text(s.name,
-                      style: const TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: s.note != null && s.note!.isNotEmpty
-                      ? Text(s.note!,
-                          maxLines: 1, overflow: TextOverflow.ellipsis)
-                      : null,
-                  trailing: const Icon(Icons.chevron_right_rounded, size: 18),
-                  onTap: () => context.push('/staff/${s.id}'),
-                ),
-            ],
-          ),
-        ],
-      ],
+  @override
+  Widget build(BuildContext context) {
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+      itemCount: _groups.length,
+      itemBuilder: (context, idx) {
+        final g = _groups[idx];
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SectionHeader(
+              title: '${g.role} (${g.items.length})',
+              icon: Icons.person_outline_rounded,
+              padding: const EdgeInsets.fromLTRB(2, 10, 2, 8),
+            ),
+            GlassGroupCard(
+              children: [
+                for (final s in g.items)
+                  ListTile(
+                    dense: true,
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                    title: Text(
+                      s.name,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: s.note != null && s.note!.isNotEmpty
+                        ? Text(
+                            s.note!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          )
+                        : null,
+                    trailing:
+                        const Icon(Icons.chevron_right_rounded, size: 18),
+                    onTap: () => context.push('/staff/${s.id}'),
+                  ),
+              ],
+            ),
+          ],
+        );
+      },
     );
   }
 }

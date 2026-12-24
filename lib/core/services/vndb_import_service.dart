@@ -1,3 +1,5 @@
+import 'package:dio/dio.dart';
+
 import '../api/endpoints/list_endpoint.dart';
 import '../api/vndb_client.dart';
 import '../constants/app_constants.dart';
@@ -122,7 +124,20 @@ class VndbImportService {
     int relOk = 0, relFail = 0;
     int lvOk = 0, lvSkip = 0, lvFail = 0;
 
+    List<String> cachedWarnings = const [];
+    List<String> cachedErrors = const [];
+    var lastWarnLen = 0;
+    var lastErrLen = 0;
+
     void emit(String phase, String label, {bool done = false, bool cancelled = false}) {
+      if (warnings.length != lastWarnLen) {
+        cachedWarnings = List.unmodifiable(warnings);
+        lastWarnLen = warnings.length;
+      }
+      if (errors.length != lastErrLen) {
+        cachedErrors = List.unmodifiable(errors);
+        lastErrLen = errors.length;
+      }
       onProgress(
         VndbImportProgress(
           phase: phase,
@@ -137,8 +152,8 @@ class VndbImportService {
           lengthSucceeded: lvOk,
           lengthSkipped: lvSkip,
           lengthFailed: lvFail,
-          warnings: List.unmodifiable(warnings),
-          errors: List.unmodifiable(errors),
+          warnings: cachedWarnings,
+          errors: cachedErrors,
           cancelled: cancelled,
           done: done,
         ),
@@ -168,19 +183,24 @@ class VndbImportService {
       warnings.add('无法读取目标账号标签列表（仅同步系统标签 1~6）：${friendlyErrorMessage(e)}');
     }
 
-    // 2. Fetch existing entries for merge / skipExisting checks.
+    // 2. Fetch existing entries for merge / skipExisting checks using slim fields.
     final existingIds = <String, UlistEntry>{};
     if (options.conflictStrategy != ImportConflictStrategy.overwrite) {
       emit('检查现有列表…', '正在拉取目标账号已有条目');
+      final checkFields =
+          options.conflictStrategy == ImportConflictStrategy.skipExisting
+              ? 'id'
+              : ListEndpoint.entryFields;
       try {
         int page = 1;
-        while (true) {
+        while (!isCancelled()) {
           final res = await listEndpoint.getList(
             userId,
             sort: 'id',
             reverse: false,
             page: page,
             results: 100,
+            fields: checkFields,
           );
           for (final item in res.results) {
             existingIds[item.id] = item;
@@ -198,6 +218,14 @@ class VndbImportService {
         '检测到 ${doc.reviewsRawXml.length} 条评测（<reviews>），VNDB Kana API 暂不支持写入评测，已跳过。',
       );
     }
+
+    // Adaptive inter-request pacing for huge imports (>180 requests) so we ride
+    // smoothly inside VNDB's 200 req / 300s sliding window instead of spiking 429s.
+    final effectiveVnDelay =
+        (vnsToProcess.length + releasesToProcess.length) > 180 &&
+                options.vnDelay.inMilliseconds < 1550
+            ? const Duration(milliseconds: 1550)
+            : options.vnDelay;
 
     // 3. Sync VN entries via PATCH /ulist/<id>.
     for (final vn in vnsToProcess) {
@@ -236,41 +264,69 @@ class VndbImportService {
           .where((id) => validLabelIds.contains(id))
           .toList();
 
+      // In merge mode, diff against existing server entry and skip no-op PATCHes.
+      if (existing != null &&
+          options.conflictStrategy == ImportConflictStrategy.merge) {
+        final existingLabelSet = existing.labels.map((l) => l.id).toSet();
+        final newLabels = filteredLabelIds
+            .where((id) => !existingLabelSet.contains(id))
+            .toList();
+        final voteDiff = vn.vote != null && vn.vote != existing.vote;
+        final notesDiff = vn.notes != null && vn.notes != existing.notes;
+        final startedDiff =
+            vn.started != null && vn.started != existing.started;
+        final finishedDiff =
+            vn.finished != null && vn.finished != existing.finished;
+        if (!voteDiff &&
+            !notesDiff &&
+            !startedDiff &&
+            !finishedDiff &&
+            newLabels.isEmpty) {
+          vnSkip++;
+          step++;
+          continue;
+        }
+      }
+
       try {
-        await _runWithRateRetry(() {
-          if (options.conflictStrategy == ImportConflictStrategy.overwrite) {
+        await _runWithRateRetry(
+          () {
+            if (options.conflictStrategy == ImportConflictStrategy.overwrite) {
+              return listEndpoint.patchList(
+                vn.id,
+                vote: vn.vote,
+                removeVote: vn.vote == null,
+                notes: vn.notes,
+                clearNotes: vn.notes == null,
+                started: vn.started,
+                clearStarted: vn.started == null,
+                finished: vn.finished,
+                clearFinished: vn.finished == null,
+                labels: filteredLabelIds,
+              );
+            }
             return listEndpoint.patchList(
               vn.id,
               vote: vn.vote,
-              removeVote: vn.vote == null,
               notes: vn.notes,
-              clearNotes: vn.notes == null,
               started: vn.started,
-              clearStarted: vn.started == null,
               finished: vn.finished,
-              clearFinished: vn.finished == null,
-              labels: filteredLabelIds,
+              labelsSet: filteredLabelIds.isNotEmpty ? filteredLabelIds : null,
             );
-          }
-          // Merge strategy: only add labels / update non-null fields.
-          return listEndpoint.patchList(
-            vn.id,
-            vote: vn.vote,
-            notes: vn.notes,
-            started: vn.started,
-            finished: vn.finished,
-            labelsSet: filteredLabelIds.isNotEmpty ? filteredLabelIds : null,
-          );
-        }, isCancelled: isCancelled);
+          },
+          isCancelled: isCancelled,
+          onWaiting: (sec) => emit('限流保护，等待 $sec 秒后继续…', display),
+        );
         vnOk++;
       } catch (e) {
+        if (isCancelled()) break;
         vnFail++;
         errors.add('作品 $display (${vn.id}) 同步失败：${friendlyErrorMessage(e)}');
       }
 
       step++;
-      if (options.vnDelay > Duration.zero) {
-        await Future<void>.delayed(options.vnDelay);
+      if (effectiveVnDelay > Duration.zero) {
+        await _cancellableDelay(effectiveVnDelay, isCancelled);
       }
     }
 
@@ -531,12 +587,47 @@ class VndbImportService {
     );
   }
 
+  static final _waitSecondsRe = RegExp(r'(\d+)\s*秒');
+
+  Future<void> _cancellableDelay(
+    Duration duration,
+    bool Function() isCancelled, {
+    void Function(int remainingSec)? onWaiting,
+  }) async {
+    var remainingMs = duration.inMilliseconds;
+    while (remainingMs > 0 && !isCancelled()) {
+      if (onWaiting != null) {
+        onWaiting((remainingMs / 1000).ceil());
+      }
+      final stepMs = remainingMs > 500 ? 500 : remainingMs;
+      await Future<void>.delayed(Duration(milliseconds: stepMs));
+      remainingMs -= stepMs;
+    }
+  }
+
   Future<void> _runWithRateRetry(
     Future<void> Function() action, {
     required bool Function() isCancelled,
+    void Function(int remainingSec)? onWaiting,
   }) async {
-    const maxRetries = 2;
+    const maxRetries = 3;
     for (int attempt = 0; attempt <= maxRetries; attempt++) {
+      if (isCancelled()) {
+        throw DioException.requestCancelled(
+          requestOptions: RequestOptions(),
+          reason: 'cancelled',
+        );
+      }
+      await listEndpoint.client.waitForRateLimitSlot(
+        isCancelled: isCancelled,
+        onWaiting: onWaiting,
+      );
+      if (isCancelled()) {
+        throw DioException.requestCancelled(
+          requestOptions: RequestOptions(),
+          reason: 'cancelled',
+        );
+      }
       try {
         await action();
         return;
@@ -544,10 +635,17 @@ class VndbImportService {
         if (!e.isThrottled || attempt == maxRetries || isCancelled()) {
           rethrow;
         }
-        // Extract wait hint if present (e.g. "约 42 秒后再试"), else back off 15s.
-        final match = RegExp(r'(\d+)\s*秒').firstMatch(e.message);
-        final waitSec = (int.tryParse(match?.group(1) ?? '') ?? 15).clamp(3, 65);
-        await Future<void>.delayed(Duration(seconds: waitSec));
+        // Respect full rate-limit window (up to 305s) in cancellable 500ms ticks
+        // instead of clamping to 65s which caused cascading failures past item #200.
+        final clientDelay = listEndpoint.client.nextAvailableSlotDelay();
+        final match = _waitSecondsRe.firstMatch(e.message);
+        final parsedSec = int.tryParse(match?.group(1) ?? '');
+        final waitSec = (clientDelay?.inSeconds ?? parsedSec ?? 15).clamp(3, 305);
+        await _cancellableDelay(
+          Duration(seconds: waitSec),
+          isCancelled,
+          onWaiting: onWaiting,
+        );
       }
     }
   }

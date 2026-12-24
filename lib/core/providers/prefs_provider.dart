@@ -13,10 +13,18 @@ final sharedPreferencesProvider = Provider<SharedPreferences>((ref) {
 /// Authentication metadata preloaded before `runApp` so the first frame
 /// already knows whether a persisted session exists.
 class PreloadedAuth {
-  const PreloadedAuth({this.token, this.user});
+  const PreloadedAuth({
+    this.token,
+    this.user,
+    this.hasDeferredToken = false,
+  });
 
   final String? token;
   final UserInfo? user;
+
+  /// True when a token exists in [FlutterSecureStorage] and should be hydrated
+  /// asynchronously after `runApp()` so cold start never blocks on Android KeyStore.
+  final bool hasDeferredToken;
 }
 
 /// Provides the preloaded authentication state (overridden in `main()`).

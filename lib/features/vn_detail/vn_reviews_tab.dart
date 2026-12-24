@@ -26,31 +26,45 @@ class _VnReviewsTabState extends ConsumerState<VnReviewsTab>
   ReviewLengthFilter _filter = ReviewLengthFilter.all;
   final Set<String> _revealedSpoilers = {};
   final Map<String, String> _translatedExcerpts = {};
+  final Set<String> _showingTranslatedIds = {};
   final Set<String> _translatingIds = {};
-  final TranslationService _translationService = TranslationService();
+  final CancelToken _cancelToken = CancelToken();
 
   @override
   bool get wantKeepAlive => true;
+
+  @override
+  void dispose() {
+    _cancelToken.cancel('disposed');
+    super.dispose();
+  }
 
   Future<void> _toggleTranslate(VnReviewItem review) async {
     final key = review.reviewId.isNotEmpty
         ? review.reviewId
         : '${review.userId}_${review.date}';
+    if (_showingTranslatedIds.contains(key)) {
+      setState(() => _showingTranslatedIds.remove(key));
+      return;
+    }
     if (_translatedExcerpts.containsKey(key)) {
-      setState(() => _translatedExcerpts.remove(key));
+      setState(() => _showingTranslatedIds.add(key));
       return;
     }
     if (_translatingIds.contains(key)) return;
     setState(() => _translatingIds.add(key));
     try {
-      final translated = await _translationService.translate(
-        review.excerpt,
-        sourceLang: 'en',
-        targetLang: 'zh',
-      );
+      final translated =
+          await ref.read(translationServiceProvider).translate(
+                review.excerpt,
+                sourceLang: 'en',
+                targetLang: 'zh',
+                cancelToken: _cancelToken,
+              );
       if (!mounted) return;
       setState(() {
         _translatedExcerpts[key] = translated;
+        _showingTranslatedIds.add(key);
         _translatingIds.remove(key);
       });
     } catch (_) {
@@ -68,7 +82,7 @@ class _VnReviewsTabState extends ConsumerState<VnReviewsTab>
       backgroundColor: Colors.transparent,
       builder: (_) => _FullReviewSheet(
         item: item,
-        translationService: _translationService,
+        translationService: ref.read(translationServiceProvider),
       ),
     );
   }
@@ -194,7 +208,8 @@ class _VnReviewsTabState extends ConsumerState<VnReviewsTab>
         : '${review.userId}_${review.date}';
     final isHiddenSpoiler =
         review.hasSpoilers && !_revealedSpoilers.contains(key);
-    final translated = _translatedExcerpts[key];
+    final translated =
+        _showingTranslatedIds.contains(key) ? _translatedExcerpts[key] : null;
     final isTranslating = _translatingIds.contains(key);
 
     return GlassCard(
@@ -425,27 +440,11 @@ class _VnReviewsTabState extends ConsumerState<VnReviewsTab>
               ),
               const Spacer(),
               if (!isHiddenSpoiler && review.excerpt.isNotEmpty)
-                InkWell(
-                  borderRadius: BorderRadius.circular(999),
-                  onTap: isTranslating ? null : () => _toggleTranslate(review),
-                  child: Padding(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    child: isTranslating
-                        ? const SizedBox(
-                            width: 13,
-                            height: 13,
-                            child: CircularProgressIndicator(strokeWidth: 1.8),
-                          )
-                        : Text(
-                            translated != null ? '原文' : '翻译',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                              color: scheme.primary,
-                            ),
-                          ),
-                  ),
+                TranslatePillButton(
+                  compact: true,
+                  translating: isTranslating,
+                  showingTranslated: translated != null,
+                  onTap: () => _toggleTranslate(review),
                 ),
               if (review.isTruncated && review.reviewId.isNotEmpty) ...[
                 const SizedBox(width: 4),
@@ -488,6 +487,7 @@ class _FullReviewSheet extends ConsumerStatefulWidget {
 
 class _FullReviewSheetState extends ConsumerState<_FullReviewSheet> {
   String? _translated;
+  bool _showTranslated = false;
   bool _translating = false;
   CancelToken? _cancelToken;
 
@@ -498,8 +498,12 @@ class _FullReviewSheetState extends ConsumerState<_FullReviewSheet> {
   }
 
   Future<void> _toggleTranslate(String body) async {
+    if (_showTranslated) {
+      setState(() => _showTranslated = false);
+      return;
+    }
     if (_translated != null) {
-      setState(() => _translated = null);
+      setState(() => _showTranslated = true);
       return;
     }
     if (_translating) return;
@@ -516,6 +520,7 @@ class _FullReviewSheetState extends ConsumerState<_FullReviewSheet> {
       if (!mounted) return;
       setState(() {
         _translated = result;
+        _showTranslated = true;
         _translating = false;
       });
     } catch (_) {
@@ -579,21 +584,12 @@ class _FullReviewSheetState extends ConsumerState<_FullReviewSheet> {
                       ),
                     ),
                     if (fullAsync.valueOrNull != null)
-                      TextButton.icon(
-                        onPressed: _translating
-                            ? null
-                            : () => _toggleTranslate(
-                                  fullAsync.valueOrNull!.body,
-                                ),
-                        icon: _translating
-                            ? const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child:
-                                    CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.translate_rounded, size: 17),
-                        label: Text(_translated != null ? '原文' : '翻译'),
+                      TranslatePillButton(
+                        translating: _translating,
+                        showingTranslated: _showTranslated,
+                        onTap: () => _toggleTranslate(
+                          fullAsync.valueOrNull!.body,
+                        ),
                       ),
                     IconButton(
                       icon: const Icon(Icons.public_rounded, size: 20),
@@ -617,7 +613,7 @@ class _FullReviewSheetState extends ConsumerState<_FullReviewSheet> {
                   errorRetry: () => ref
                       .invalidate(vnFullReviewProvider(widget.item.reviewId)),
                   data: (full) {
-                    final text = _translated ??
+                    final text = (_showTranslated ? _translated : null) ??
                         full?.body ??
                         widget.item.excerpt;
                     return ListView(
@@ -636,6 +632,7 @@ class _FullReviewSheetState extends ConsumerState<_FullReviewSheet> {
                         ],
                         SelectableText(
                           text,
+                          scrollPhysics: const NeverScrollableScrollPhysics(),
                           style:
                               Theme.of(context).textTheme.bodyMedium?.copyWith(
                                     fontSize: 14,

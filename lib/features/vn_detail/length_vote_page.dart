@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -121,8 +122,10 @@ class _LengthVotePageState extends ConsumerState<LengthVotePage> {
   String? _loadError;
 
   LengthVoteFormData? _formData;
+  Map<String, LengthVoteRelease> _releaseById = const {};
   final List<_EditablePlaythrough> _items = [];
   int _nextTempId = -1;
+  CancelToken? _cancelToken;
 
   bool _submitting = false;
   String? _submitError;
@@ -143,6 +146,7 @@ class _LengthVotePageState extends ConsumerState<LengthVotePage> {
 
   @override
   void dispose() {
+    _cancelToken?.cancel('disposed');
     _clearPlaythroughs();
     _userController.dispose();
     _passController.dispose();
@@ -165,6 +169,9 @@ class _LengthVotePageState extends ConsumerState<LengthVotePage> {
   }
 
   Future<void> _load() async {
+    _cancelToken?.cancel('reload');
+    final token = CancelToken();
+    _cancelToken = token;
     setState(() {
       _loading = true;
       _needsLogin = false;
@@ -174,8 +181,9 @@ class _LengthVotePageState extends ConsumerState<LengthVotePage> {
     });
 
     try {
-      final data =
-          await ref.read(vndbWebLengthServiceProvider).fetchForm(widget.vnId);
+      final data = await ref
+          .read(vndbWebLengthServiceProvider)
+          .fetchForm(widget.vnId, cancelToken: token);
       if (!mounted) return;
       _initFromFormData(data);
     } on VndbWebAuthRequiredException catch (e) {
@@ -194,6 +202,7 @@ class _LengthVotePageState extends ConsumerState<LengthVotePage> {
       });
     } catch (e) {
       if (!mounted) return;
+      if (e is DioException && e.type == DioExceptionType.cancel) return;
       setState(() {
         _loading = false;
         _loadError = e.toString();
@@ -205,6 +214,7 @@ class _LengthVotePageState extends ConsumerState<LengthVotePage> {
     _clearPlaythroughs();
     _nextTempId = -1;
     _formData = data;
+    _releaseById = {for (final r in data.releases) r.id: r};
 
     if (data.votes.isEmpty) {
       _addPlaythrough(data);
@@ -287,6 +297,9 @@ class _LengthVotePageState extends ConsumerState<LengthVotePage> {
   }
 
   Future<void> _performLogin() async {
+    _cancelToken?.cancel('login');
+    final token = CancelToken();
+    _cancelToken = token;
     setState(() {
       _loggingIn = true;
       _loginError = null;
@@ -296,12 +309,14 @@ class _LengthVotePageState extends ConsumerState<LengthVotePage> {
             _userController.text,
             _passController.text,
             saveCredentials: _saveCredentials,
+            cancelToken: token,
           );
       if (!mounted) return;
       setState(() => _loggingIn = false);
       await _load();
     } catch (e) {
       if (!mounted) return;
+      if (e is DioException && e.type == DioExceptionType.cancel) return;
       setState(() {
         _loggingIn = false;
         _loginError = e.toString();
@@ -351,6 +366,9 @@ class _LengthVotePageState extends ConsumerState<LengthVotePage> {
 
   Future<void> _submit() async {
     if (!_canSubmit) return;
+    _cancelToken?.cancel('submit');
+    final token = CancelToken();
+    _cancelToken = token;
     setState(() {
       _submitting = true;
       _submitError = null;
@@ -360,7 +378,7 @@ class _LengthVotePageState extends ConsumerState<LengthVotePage> {
       final entries = _items.map((e) => e.toEntry()).toList();
       await ref
           .read(vndbWebLengthServiceProvider)
-          .submitVotes(widget.vnId, entries);
+          .submitVotes(widget.vnId, entries, cancelToken: token);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -379,6 +397,7 @@ class _LengthVotePageState extends ConsumerState<LengthVotePage> {
       });
     } catch (e) {
       if (!mounted) return;
+      if (e is DioException && e.type == DioExceptionType.cancel) return;
       setState(() {
         _submitting = false;
         _submitError = e.toString();
@@ -678,7 +697,6 @@ class _LengthVotePageState extends ConsumerState<LengthVotePage> {
     _EditablePlaythrough item,
     int index,
   ) {
-    final releaseById = {for (final r in data.releases) r.id: r};
     final availLangs = _availableLangsFor(item, data.releases).toList()..sort();
     final canChangeRelease = !(data.releases.length == 1 &&
         item.rid.length == 1 &&
@@ -709,6 +727,8 @@ class _LengthVotePageState extends ConsumerState<LengthVotePage> {
                   onPressed: () {
                     setState(() {
                       _items.removeAt(index);
+                    });
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
                       item.dispose();
                     });
                   },
@@ -753,7 +773,7 @@ class _LengthVotePageState extends ConsumerState<LengthVotePage> {
                           Expanded(
                             child: _ReleaseSummaryRow(
                               rid: rid,
-                              release: releaseById[rid],
+                              release: _releaseById[rid],
                             ),
                           ),
                           if (canChangeRelease)
@@ -1175,6 +1195,7 @@ class _ReleasePickerSheetState extends State<_ReleasePickerSheet> {
   late final Set<String> _selected = Set<String>.from(widget.initialSelected);
   final _searchController = TextEditingController();
   String _query = '';
+  late List<LengthVoteRelease> _filtered = widget.releases;
 
   @override
   void dispose() {
@@ -1182,16 +1203,26 @@ class _ReleasePickerSheetState extends State<_ReleasePickerSheet> {
     super.dispose();
   }
 
+  void _updateQuery(String next) {
+    if (next == _query) return;
+    final q = next.toLowerCase();
+    final filtered = q.isEmpty
+        ? widget.releases
+        : widget.releases.where((r) {
+            return r.title.toLowerCase().contains(q) ||
+                r.alttitle.toLowerCase().contains(q) ||
+                r.id.toLowerCase().contains(q) ||
+                r.lang.any((l) => l.toLowerCase().contains(q));
+          }).toList(growable: false);
+    setState(() {
+      _query = next;
+      _filtered = filtered;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
-    final filtered = widget.releases.where((r) {
-      if (_query.isEmpty) return true;
-      final q = _query.toLowerCase();
-      return r.title.toLowerCase().contains(q) ||
-          r.alttitle.toLowerCase().contains(q) ||
-          r.id.toLowerCase().contains(q) ||
-          r.lang.any((l) => l.toLowerCase().contains(q));
-    }).toList();
+    final filtered = _filtered;
 
     return SizedBox(
       height: MediaQuery.sizeOf(context).height * 0.78,
@@ -1227,12 +1258,12 @@ class _ReleasePickerSheetState extends State<_ReleasePickerSheet> {
                         icon: const Icon(Icons.clear, size: 18),
                         onPressed: () {
                           _searchController.clear();
-                          setState(() => _query = '');
+                          _updateQuery('');
                         },
                       )
                     : null,
               ),
-              onChanged: (v) => setState(() => _query = v.trim()),
+              onChanged: (v) => _updateQuery(v.trim()),
             ),
           ),
           Expanded(

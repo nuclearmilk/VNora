@@ -214,7 +214,11 @@ class _HomeBranchPageContainerState
         for (var i = 0; i < widget.children.length; i++)
           _BranchKeepAlive(
             key: ValueKey('branch_keepalive_$i'),
-            child: widget.children[i],
+            child: TickerMode(
+              enabled: i == widget.navigationShell.currentIndex ||
+                  i == _programmaticTarget,
+              child: widget.children[i],
+            ),
           ),
       ],
     );
@@ -274,77 +278,73 @@ class _FloatingFrostedNavBar extends StatelessWidget {
     return Padding(
       padding: EdgeInsets.fromLTRB(16, 0, 16, bottomPad + 12),
       child: RepaintBoundary(
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(999),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-            child: Container(
-              height: 58,
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: glass.glassHigh,
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: glass.glassBorder, width: 1),
-                boxShadow: [
-                  BoxShadow(
-                    color: scheme.primary.withValues(
-                      alpha: glass.isLight ? 0.14 : 0.24,
-                    ),
-                    blurRadius: 24,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            boxShadow: [
+              BoxShadow(
+                color: scheme.primary.withValues(
+                  alpha: glass.isLight ? 0.14 : 0.24,
+                ),
+                blurRadius: 24,
+                offset: const Offset(0, 8),
               ),
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final count = destinations.length;
-                  final slotWidth = constraints.maxWidth / count;
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+              child: Container(
+                height: 58,
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: glass.glassHigh,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: glass.glassBorder, width: 1),
+                ),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final count = destinations.length;
+                    final slotWidth = constraints.maxWidth / count;
 
-                  return ValueListenableBuilder<double>(
-                    valueListenable: pageProgress,
-                    builder: (context, rawPage, _) {
-                      final clampedPage = rawPage.clamp(0.0, count - 1.0);
-                      final clampedIndex = clampedPage.round();
-                      return Stack(
-                        children: [
-                          Positioned(
-                            left: clampedPage * slotWidth,
-                            top: 0,
-                            bottom: 0,
-                            width: slotWidth,
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: scheme.primary,
-                                borderRadius: BorderRadius.circular(999),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color:
-                                        scheme.primary.withValues(alpha: 0.30),
-                                    blurRadius: 10,
-                                    offset: const Offset(0, 2),
-                                  ),
-                                ],
-                              ),
+                    return Stack(
+                      children: [
+                        ValueListenableBuilder<double>(
+                          valueListenable: pageProgress,
+                          builder: (context, rawPage, child) {
+                            final clampedPage = rawPage.clamp(0.0, count - 1.0);
+                            return Positioned(
+                              left: clampedPage * slotWidth,
+                              top: 0,
+                              bottom: 0,
+                              width: slotWidth,
+                              child: child!,
+                            );
+                          },
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: scheme.primary,
+                              borderRadius: BorderRadius.circular(999),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: scheme.primary.withValues(alpha: 0.30),
+                                  blurRadius: 10,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ],
                             ),
                           ),
-                          Row(
-                            children: [
-                              for (var i = 0; i < count; i++)
-                                Expanded(
-                                  child: _buildNavButton(
-                                    context,
-                                    destinations[i],
-                                    i == clampedIndex,
-                                    () => onSelected(i),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ],
-                      );
-                    },
-                  );
-                },
+                        ),
+                        _NavBarButtonsRow(
+                          pageProgress: pageProgress,
+                          destinations: destinations,
+                          onSelected: onSelected,
+                        ),
+                      ],
+                    );
+                  },
+                ),
               ),
             ),
           ),
@@ -352,14 +352,85 @@ class _FloatingFrostedNavBar extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Rebuilds the 4 nav buttons only when the rounded active tab index changes,
+/// avoiding redundant text/icon widget rebuilds on every swipe pixel.
+class _NavBarButtonsRow extends StatefulWidget {
+  const _NavBarButtonsRow({
+    required this.pageProgress,
+    required this.destinations,
+    required this.onSelected,
+  });
+
+  final ValueNotifier<double> pageProgress;
+  final List<_NavItem> destinations;
+  final ValueChanged<int> onSelected;
+
+  @override
+  State<_NavBarButtonsRow> createState() => _NavBarButtonsRowState();
+}
+
+class _NavBarButtonsRowState extends State<_NavBarButtonsRow> {
+  late int _activeIndex;
+
+  @override
+  void initState() {
+    super.initState();
+    _activeIndex = _clampedIndex();
+    widget.pageProgress.addListener(_onProgress);
+  }
+
+  @override
+  void didUpdateWidget(_NavBarButtonsRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.pageProgress != widget.pageProgress) {
+      oldWidget.pageProgress.removeListener(_onProgress);
+      widget.pageProgress.addListener(_onProgress);
+    }
+    _activeIndex = _clampedIndex();
+  }
+
+  @override
+  void dispose() {
+    widget.pageProgress.removeListener(_onProgress);
+    super.dispose();
+  }
+
+  int _clampedIndex() =>
+      widget.pageProgress.value.round().clamp(0, widget.destinations.length - 1);
+
+  void _onProgress() {
+    final next = _clampedIndex();
+    if (next != _activeIndex) {
+      setState(() => _activeIndex = next);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Row(
+      children: [
+        for (var i = 0; i < widget.destinations.length; i++)
+          Expanded(
+            child: _buildNavButton(
+              scheme,
+              widget.destinations[i],
+              i == _activeIndex,
+              () => widget.onSelected(i),
+            ),
+          ),
+      ],
+    );
+  }
 
   Widget _buildNavButton(
-    BuildContext context,
+    ColorScheme scheme,
     _NavItem item,
     bool selected,
     VoidCallback onTap,
   ) {
-    final scheme = Theme.of(context).colorScheme;
     final fg = selected ? scheme.onPrimary : scheme.onSurfaceVariant;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -427,12 +498,24 @@ class _HomePageState extends ConsumerState<HomePage> {
 
   @override
   Widget build(BuildContext context) {
-    final auth = ref.watch(authNotifierProvider);
+    final authSlice = ref.watch(
+      authNotifierProvider.select((s) => (s.isAuthenticated, s.user?.username)),
+    );
+    final isAuthenticated = authSlice.$1;
+    final username = authSlice.$2;
     final l10n = ref.watch(l10nProvider);
-    final followState = ref.watch(followServiceProvider);
+    final unreadCount =
+        ref.watch(followServiceProvider.select((s) => s.unreadCount));
+    final layoutSlice = ref.watch(
+      themeNotifierProvider
+          .select((s) => (s.homeModuleOrder, s.hiddenHomeModules)),
+    );
+    final visibleModules = [
+      for (final m in layoutSlice.$1)
+        if (!layoutSlice.$2.contains(m)) m,
+    ];
     final scheme = Theme.of(context).colorScheme;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
-    final user = auth.user;
 
     return Scaffold(
       appBar: AppBar(
@@ -445,9 +528,9 @@ class _HomePageState extends ConsumerState<HomePage> {
               'VNora',
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
             ),
-            if (auth.isAuthenticated && user != null)
+            if (isAuthenticated && username != null)
               Text(
-                'Hello, ${user.username}',
+                'Hello, $username',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       fontSize: 11,
                     ),
@@ -468,7 +551,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                   size: 22,
                   color: scheme.onSurface,
                 ),
-                if (followState.hasUnread)
+                if (unreadCount > 0)
                   Positioned(
                     right: -4,
                     top: -4,
@@ -484,9 +567,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                         ),
                       ),
                       child: Text(
-                        followState.unreadCount > 9
-                            ? '9+'
-                            : '${followState.unreadCount}',
+                        unreadCount > 9 ? '9+' : '$unreadCount',
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 9,
@@ -528,11 +609,9 @@ class _HomePageState extends ConsumerState<HomePage> {
           scrollCacheExtent: const ScrollCacheExtent.pixels(600),
           padding: EdgeInsets.only(top: 6, bottom: bottomInset + 104),
           children: [
-            for (final module in ref.watch(
-              themeNotifierProvider.select((s) => s.visibleHomeModules),
-            ))
-              _buildModule(module, auth.isAuthenticated),
-            _DonationCard(),
+            for (final module in visibleModules)
+              _buildModule(module, isAuthenticated),
+            const _DonationCard(),
             const _FooterSection(),
           ],
         ),
@@ -543,7 +622,7 @@ class _HomePageState extends ConsumerState<HomePage> {
   Widget _buildModule(HomeModule module, bool isAuthenticated) {
     switch (module) {
       case HomeModule.menuGrid:
-        return _MenuGrid();
+        return const _MenuGrid();
       case HomeModule.recentChanges:
         return const _RecentChangesSection();
       case HomeModule.recommendations:
@@ -576,80 +655,75 @@ class _HomePageState extends ConsumerState<HomePage> {
   }
 }
 
-/// A menu grid entry with Chinese label, Squircle gradient tint, and route action.
-class _MenuEntry {
-  const _MenuEntry({
-    required this.translatedLabel,
-    required this.icon,
-    required this.tint,
-    required this.onTap,
-  });
-  final String translatedLabel;
-  final IconData icon;
-  final Color tint;
-  final VoidCallback onTap;
-}
+/// Database menu section rendered inside a single frosted glass card.
 
 class _MenuGrid extends StatelessWidget {
+  const _MenuGrid();
+
+  static const _entries = <({String label, IconData icon, Color tint, String route})>[
+    (label: '视觉小说', icon: Icons.menu_book_rounded, tint: Color(0xFF0EA5E9), route: '/vns'),
+    (label: '标签词典', icon: Icons.label_rounded, tint: Color(0xFF8B5CF6), route: '/tags'),
+    (label: '发行版本', icon: Icons.album_rounded, tint: Color(0xFF10B981), route: '/releases'),
+    (label: '制作商', icon: Icons.business_rounded, tint: Color(0xFFF59E0B), route: '/producers'),
+    (label: '制作人员', icon: Icons.palette_rounded, tint: Color(0xFFEC4899), route: '/staff'),
+    (label: '角色图鉴', icon: Icons.face_rounded, tint: Color(0xFF06B6D4), route: '/characters'),
+    (label: '角色特征', icon: Icons.auto_awesome_rounded, tint: Color(0xFF6366F1), route: '/traits'),
+    (label: '名言语录', icon: Icons.format_quote_rounded, tint: Color(0xFFF97316), route: '/quotes'),
+    (label: '用户查询', icon: Icons.group_rounded, tint: Color(0xFF14B8A6), route: '/users'),
+  ];
+
   @override
   Widget build(BuildContext context) {
     final glass = AppGlassTheme.of(context);
-    final entries = <_MenuEntry>[
-      _MenuEntry(
-        translatedLabel: '视觉小说',
-        icon: Icons.menu_book_rounded,
-        tint: const Color(0xFF0EA5E9),
-        onTap: () => context.push('/vns'),
-      ),
-      _MenuEntry(
-        translatedLabel: '标签词典',
-        icon: Icons.label_rounded,
-        tint: const Color(0xFF8B5CF6),
-        onTap: () => context.push('/tags'),
-      ),
-      _MenuEntry(
-        translatedLabel: '发行版本',
-        icon: Icons.album_rounded,
-        tint: const Color(0xFF10B981),
-        onTap: () => context.push('/releases'),
-      ),
-      _MenuEntry(
-        translatedLabel: '制作商',
-        icon: Icons.business_rounded,
-        tint: const Color(0xFFF59E0B),
-        onTap: () => context.push('/producers'),
-      ),
-      _MenuEntry(
-        translatedLabel: '制作人员',
-        icon: Icons.palette_rounded,
-        tint: const Color(0xFFEC4899),
-        onTap: () => context.push('/staff'),
-      ),
-      _MenuEntry(
-        translatedLabel: '角色图鉴',
-        icon: Icons.face_rounded,
-        tint: const Color(0xFF06B6D4),
-        onTap: () => context.push('/characters'),
-      ),
-      _MenuEntry(
-        translatedLabel: '角色特征',
-        icon: Icons.auto_awesome_rounded,
-        tint: const Color(0xFF6366F1),
-        onTap: () => context.push('/traits'),
-      ),
-      _MenuEntry(
-        translatedLabel: '名言语录',
-        icon: Icons.format_quote_rounded,
-        tint: const Color(0xFFF97316),
-        onTap: () => context.push('/quotes'),
-      ),
-      _MenuEntry(
-        translatedLabel: '用户查询',
-        icon: Icons.group_rounded,
-        tint: const Color(0xFF14B8A6),
-        onTap: () => context.push('/users'),
-      ),
-    ];
+
+    Widget buildCell(
+      ({String label, IconData icon, Color tint, String route}) e,
+    ) {
+      return Expanded(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: () => context.push(e.route),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(15),
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        e.tint.withValues(alpha: glass.isLight ? 0.22 : 0.34),
+                        e.tint.withValues(alpha: glass.isLight ? 0.08 : 0.14),
+                      ],
+                    ),
+                    border: Border.all(
+                      color: e.tint.withValues(alpha: 0.32),
+                      width: 1,
+                    ),
+                  ),
+                  child: Icon(e.icon, color: e.tint, size: 22),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  e.label,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -659,64 +733,26 @@ class _MenuGrid extends StatelessWidget {
           icon: Icons.explore_outlined,
           padding: EdgeInsets.fromLTRB(16, 12, 16, 8),
         ),
-        // Single-layer frosted card with borderless squircle cells (zero nested boxes).
+        // Single-layer frosted card with static 3x3 row/column grid (zero shrinkWrap overhead).
         GlassCard(
           margin: const EdgeInsets.symmetric(horizontal: 12),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
-          child: GridView.count(
-            crossAxisCount: 3,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            childAspectRatio: 1.25,
-            mainAxisSpacing: 4,
-            crossAxisSpacing: 4,
-            children: entries
-                .map(
-                  (e) => InkWell(
-                    borderRadius: BorderRadius.circular(18),
-                    onTap: e.onTap,
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Container(
-                          width: 44,
-                          height: 44,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(15),
-                            gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: [
-                                e.tint.withValues(
-                                  alpha: glass.isLight ? 0.22 : 0.34,
-                                ),
-                                e.tint.withValues(
-                                  alpha: glass.isLight ? 0.08 : 0.14,
-                                ),
-                              ],
-                            ),
-                            border: Border.all(
-                              color: e.tint.withValues(alpha: 0.32),
-                              width: 1,
-                            ),
-                          ),
-                          child: Icon(e.icon, color: e.tint, size: 22),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          e.translatedLabel,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ),
-                )
-                .toList(),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var row = 0; row < 3; row++) ...[
+                if (row > 0) const SizedBox(height: 4),
+                Row(
+                  children: [
+                    buildCell(_entries[row * 3]),
+                    const SizedBox(width: 4),
+                    buildCell(_entries[row * 3 + 1]),
+                    const SizedBox(width: 4),
+                    buildCell(_entries[row * 3 + 2]),
+                  ],
+                ),
+              ],
+            ],
           ),
         ),
       ],
@@ -724,9 +760,11 @@ class _MenuGrid extends StatelessWidget {
   }
 }
 
-class _DonationCard extends ConsumerWidget {
+class _DonationCard extends StatelessWidget {
+  const _DonationCard();
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return GlassCard(
       margin: const EdgeInsets.fromLTRB(12, 16, 12, 0),
@@ -1317,8 +1355,7 @@ class _UserMenuSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final auth = ref.watch(authNotifierProvider);
-    final user = auth.user;
+    final user = ref.watch(authNotifierProvider.select((s) => s.user));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [

@@ -65,6 +65,12 @@ class _ListEditDialogState extends ConsumerState<ListEditDialog> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    Future.microtask(_prefill);
+  }
+
+  @override
   void dispose() {
     _notesController.dispose();
     _startedController.dispose();
@@ -75,15 +81,12 @@ class _ListEditDialogState extends ConsumerState<ListEditDialog> {
   /// 从服务器读取该 VN 当前的列表记录并预填表单。
   Future<void> _prefill() async {
     if (_loaded) return;
+    _loaded = true;
     final entry = await ref
         .read(userVnListEntryProvider(widget.vnId).future)
         .catchError((_) => null);
-    if (!mounted || entry == null) {
-      _loaded = true;
-      return;
-    }
+    if (!mounted || entry == null) return;
     setState(() {
-      _loaded = true;
       if (entry.notes != null) {
         _notesController.text = entry.notes!;
         _initialNotes = entry.notes!.trim();
@@ -303,14 +306,18 @@ class _ListEditDialogState extends ConsumerState<ListEditDialog> {
             );
       }
     }
-    hoursCtrl.dispose();
-    minsCtrl.dispose();
-    noteCtrl.dispose();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      hoursCtrl.dispose();
+      minsCtrl.dispose();
+      noteCtrl.dispose();
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    final isGuest = !ref.watch(authNotifierProvider).isAuthenticated;
+    final isGuest = !ref.watch(
+      authNotifierProvider.select((s) => s.isAuthenticated),
+    );
     final labels = ref.watch(userLabelsProvider);
     final entryAsync = ref.watch(userVnListEntryProvider(widget.vnId));
     final localLengthVotes = isGuest
@@ -319,8 +326,6 @@ class _ListEditDialogState extends ConsumerState<ListEditDialog> {
                 .select((s) => s.lengthVotesFor(widget.vnId)),
           )
         : const <VndbExportLengthVote>[];
-    // 首次构建时拉取已有记录。
-    entryAsync.whenData((_) => _prefill());
 
     return AlertDialog(
       title: Text(isGuest ? '编辑本地列表条目' : '编辑列表条目'),
@@ -400,8 +405,7 @@ class _ListEditDialogState extends ConsumerState<ListEditDialog> {
                         : IconButton(
                             icon: const Icon(Icons.clear_rounded, size: 18),
                             tooltip: '清除日期',
-                            onPressed: () =>
-                                setState(() => _startedController.clear()),
+                            onPressed: _startedController.clear,
                           ),
                   ),
                 ),
@@ -422,8 +426,7 @@ class _ListEditDialogState extends ConsumerState<ListEditDialog> {
                         : IconButton(
                             icon: const Icon(Icons.clear_rounded, size: 18),
                             tooltip: '清除日期',
-                            onPressed: () =>
-                                setState(() => _finishedController.clear()),
+                            onPressed: _finishedController.clear,
                           ),
                   ),
                 ),

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -26,6 +27,7 @@ final homeStatsProvider =
   return SwrNotifier<Stats>(
     prefs: prefs,
     cacheKey: AppConstants.cacheHomeStatsKey,
+    staleAfter: const Duration(minutes: 15),
     fetcher: endpoint.getStatsRaw,
     parser: Stats.fromJson,
   );
@@ -40,6 +42,7 @@ final homeRecentVnsProvider = StateNotifierProvider.autoDispose<
   return SwrNotifier<List<Vn>>(
     prefs: prefs,
     cacheKey: AppConstants.cacheHomeRecentKey,
+    staleAfter: const Duration(minutes: 15),
     fetcher: () => endpoint.getRecentRaw(limit: 10),
     parser: (json) => QueryResult.fromJson(json, Vn.fromJson).results,
   );
@@ -54,6 +57,7 @@ final homeJustReleasedProvider = StateNotifierProvider.autoDispose<
   return SwrNotifier<List<Release>>(
     prefs: prefs,
     cacheKey: AppConstants.cacheHomeJustReleasedKey,
+    staleAfter: const Duration(minutes: 15),
     fetcher: () => endpoint.getJustReleasedRaw(limit: 10),
     parser: (json) => QueryResult.fromJson(json, Release.fromJson).results,
   );
@@ -68,13 +72,14 @@ final homeUpcomingProvider = StateNotifierProvider.autoDispose<
   return SwrNotifier<List<Release>>(
     prefs: prefs,
     cacheKey: AppConstants.cacheHomeUpcomingKey,
+    staleAfter: const Duration(minutes: 15),
     fetcher: () => endpoint.getUpcomingRaw(limit: 10),
     parser: (json) => QueryResult.fromJson(json, Release.fromJson).results,
   );
 });
 
-/// Personalized recommendations with local SWR cache + in-memory candidate pool
-/// so "换一批" shuffles instantly without re-fetching 200 entries each time.
+/// Personalized recommendations with local file-backed SWR cache, freshness
+/// TTL, and an in-memory candidate pool so "换一批" shuffles instantly.
 class RecommendationsNotifier extends StateNotifier<AsyncValue<List<Vn>>> {
   RecommendationsNotifier({
     required SharedPreferences prefs,
@@ -86,7 +91,7 @@ class RecommendationsNotifier extends StateNotifier<AsyncValue<List<Vn>>> {
         _vnEndpoint = vnEndpoint,
         _userId = userId,
         super(_readInitial(prefs, userId)) {
-    if (_userId != null) {
+    if (_userId != null && !(_isFreshByTtl() && state.hasValue)) {
       refresh();
     }
   }
@@ -96,6 +101,7 @@ class RecommendationsNotifier extends StateNotifier<AsyncValue<List<Vn>>> {
   final VnEndpoint _vnEndpoint;
   final String? _userId;
   final _rng = Random();
+  final CancelToken _cancelToken = CancelToken();
 
   List<String>? _topTags;
   Set<String>? _ownedVnIds;
@@ -104,13 +110,34 @@ class RecommendationsNotifier extends StateNotifier<AsyncValue<List<Vn>>> {
   Future<void>? _inFlight;
 
   static const int _displayCount = 10;
+  static const Duration _staleAfter = Duration(minutes: 20);
+
+  String get _cacheKey => '${AppConstants.cacheRecommendationsPrefix}$_userId';
+  String get _tsKey => '${_cacheKey}_ts';
+
+  bool _isFreshByTtl() {
+    if (_userId == null) return true;
+    final savedAt = _prefs.getInt(_tsKey);
+    if (savedAt == null) return false;
+    final ageMs = DateTime.now().millisecondsSinceEpoch - savedAt;
+    return ageMs >= 0 && ageMs < _staleAfter.inMilliseconds;
+  }
+
+  @override
+  void dispose() {
+    _cancelToken.cancel('disposed');
+    super.dispose();
+  }
 
   static AsyncValue<List<Vn>> _readInitial(
     SharedPreferences prefs,
     String? userId,
   ) {
     if (userId == null) return const AsyncValue.data([]);
-    final raw = prefs.getString('${AppConstants.cacheRecommendationsPrefix}$userId');
+    final raw = SwrFileStore.readSync(
+      '${AppConstants.cacheRecommendationsPrefix}$userId',
+      prefs,
+    );
     if (raw == null || raw.isEmpty) {
       return const AsyncValue.loading();
     }
@@ -135,23 +162,27 @@ class RecommendationsNotifier extends StateNotifier<AsyncValue<List<Vn>>> {
                   'id': vn.id,
                   'title': vn.title,
                   if (vn.alttitle != null) 'alttitle': vn.alttitle,
+                  if (vn.titles.isNotEmpty)
+                    'titles': vn.titles
+                        .map((t) => {
+                              'lang': t.lang,
+                              'title': t.title,
+                              'main': t.main,
+                            })
+                        .toList(),
                   if (vn.released != null) 'released': vn.released,
+                  if (vn.rating != null) 'rating': vn.rating,
                   if (vn.image != null) 'image': vn.image!.toJson(),
                 })
             .toList(),
       );
-      await _prefs.setString(
-        '${AppConstants.cacheRecommendationsPrefix}$userId',
-        encoded,
-      );
+      await SwrFileStore.writeAsync(_cacheKey, encoded, _prefs);
+      await _prefs.setInt(_tsKey, DateTime.now().millisecondsSinceEpoch);
     } catch (_) {
       // Cache persistence is best-effort.
     }
   }
 
-  /// Refreshes recommendations. When [forceReloadProfile] is true (or profile
-  /// hasn't been loaded yet), reloads the user's lightweight tag profile in
-  /// one `/ulist` call; otherwise reuses the in-memory tag profile.
   Future<void> refresh({bool forceReloadProfile = false}) {
     final userId = _userId;
     if (userId == null) return Future.value();
@@ -179,6 +210,7 @@ class RecommendationsNotifier extends StateNotifier<AsyncValue<List<Vn>>> {
             AppConstants.labelFinished,
           ],
           results: 100,
+          cancelToken: _cancelToken,
         );
         if (!mounted) return;
         final owned = <String>{};
@@ -211,7 +243,11 @@ class RecommendationsNotifier extends StateNotifier<AsyncValue<List<Vn>>> {
       final pickCount = (4 + _rng.nextInt(5)).clamp(1, shuffledTags.length);
       final selectedTags = shuffledTags.take(pickCount).toList();
 
-      final result = await _vnEndpoint.byTags(selectedTags, results: 50);
+      final result = await _vnEndpoint.byTags(
+        selectedTags,
+        results: 50,
+        cancelToken: _cancelToken,
+      );
       if (!mounted) return;
 
       final owned = _ownedVnIds ?? const <String>{};
@@ -241,8 +277,6 @@ class RecommendationsNotifier extends StateNotifier<AsyncValue<List<Vn>>> {
     return batch;
   }
 
-  /// Immediately serves the next 10 items from the in-memory pool, or fetches
-  /// a fresh sample using the cached tag profile once the pool is exhausted.
   Future<void> shuffleNext() async {
     if (_userId == null) return;
     if (_pool.length - _poolOffset >= _displayCount) {

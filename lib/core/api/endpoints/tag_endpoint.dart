@@ -1,3 +1,5 @@
+import 'package:dio/dio.dart';
+
 import '../../i18n/vndb_zh.dart';
 import '../../models/query_result.dart';
 import '../../models/tag.dart';
@@ -7,6 +9,8 @@ import 'base_endpoint.dart';
 /// Encapsulates queries against the `/tag` endpoint.
 class TagEndpoint extends BaseEndpoint<Tag> {
   TagEndpoint(super.client);
+
+  static final _tagIdRe = RegExp(r'^g\d+$', caseSensitive: false);
 
   static const String listFields =
       'name, category, searchable, applicable, vn_count';
@@ -22,11 +26,12 @@ class TagEndpoint extends BaseEndpoint<Tag> {
   @override
   String get defaultSort => 'name';
 
-  Future<Tag> getById(String id) async {
+  Future<Tag> getById(String id, {CancelToken? cancelToken}) async {
     final result = await query(
       filters: ['id', '=', id],
       fields: detailFields,
       results: 1,
+      cancelToken: cancelToken,
     );
     if (result.results.isEmpty) {
       throw VndbApiException(404, 'Tag $id not found');
@@ -39,6 +44,7 @@ class TagEndpoint extends BaseEndpoint<Tag> {
     int page = 1,
     int results = 20,
     String? fields,
+    CancelToken? cancelToken,
   }) async {
     final trimmed = term.trim();
     final useFields = fields ?? listFields;
@@ -50,11 +56,11 @@ class TagEndpoint extends BaseEndpoint<Tag> {
         reverse: true,
         results: results,
         page: page,
+        cancelToken: cancelToken,
       );
     }
 
-    // Direct VNDB tag ID (e.g. g32).
-    if (RegExp(r'^g\d+$', caseSensitive: false).hasMatch(trimmed)) {
+    if (_tagIdRe.hasMatch(trimmed)) {
       if (page > 1) return QueryResult(results: const [], more: false);
       return query(
         filters: ['id', '=', trimmed.toLowerCase()],
@@ -62,14 +68,13 @@ class TagEndpoint extends BaseEndpoint<Tag> {
         sort: 'id',
         results: 1,
         page: 1,
+        cancelToken: cancelToken,
       );
     }
 
     final zhIds = VndbZh.searchTagIdsByZh(trimmed, limit: 200);
     final hasAscii = VndbZh.hasAsciiSearchToken(trimmed);
 
-    // Pure non-ASCII (Chinese) query: resolve strictly via local zh dictionary
-    // because VNDB Kana `search` ignores non-ASCII tokens and matches all tags.
     if (!hasAscii) {
       if (zhIds.isEmpty) {
         return QueryResult(results: const [], more: false);
@@ -90,6 +95,7 @@ class TagEndpoint extends BaseEndpoint<Tag> {
         reverse: true,
         results: slice.length,
         page: 1,
+        cancelToken: cancelToken,
       );
       final rankById = {for (var i = 0; i < slice.length; i++) slice[i]: i};
       final sorted = List<Tag>.from(res.results)
@@ -102,41 +108,42 @@ class TagEndpoint extends BaseEndpoint<Tag> {
       return QueryResult(results: sorted, more: end < zhIds.length);
     }
 
-    // ASCII / mixed query: query VNDB English search AND merge Chinese dict hits
-    // on page 1 (covers abbreviations like "3P", "ADV", "Meta", "NTR", etc.).
-    final apiRes = await query(
+    // ASCII / mixed query: parallelize English search & page-1 Chinese dict hits.
+    final apiFuture = query(
       filters: ['search', '=', trimmed],
       fields: useFields,
       sort: 'searchrank',
       results: results,
       page: page,
+      cancelToken: cancelToken,
     );
-    if (page != 1 || zhIds.isEmpty) return apiRes;
+    if (page != 1 || zhIds.isEmpty) return apiFuture;
+
+    final candidateExtra = zhIds.take(40).toList();
+    final Object extraFilters = candidateExtra.length == 1
+        ? ['id', '=', candidateExtra.first]
+        : ['or', ...candidateExtra.map((id) => ['id', '=', id])];
+    final extraFuture = query(
+      filters: extraFilters,
+      fields: useFields,
+      sort: 'vn_count',
+      reverse: true,
+      results: candidateExtra.length,
+      page: 1,
+      cancelToken: cancelToken,
+    ).then<QueryResult<Tag>?>((r) => r, onError: (_, __) => null);
+
+    final apiRes = await apiFuture;
+    final extraRes = await extraFuture;
+    if (extraRes == null || extraRes.results.isEmpty) return apiRes;
 
     final existingIds = apiRes.results.map((t) => t.id).toSet();
-    final extraIds =
-        zhIds.where((id) => !existingIds.contains(id)).take(40).toList();
-    if (extraIds.isEmpty) return apiRes;
-
-    try {
-      final Object extraFilters = extraIds.length == 1
-          ? ['id', '=', extraIds.first]
-          : ['or', ...extraIds.map((id) => ['id', '=', id])];
-      final extraRes = await query(
-        filters: extraFilters,
-        fields: useFields,
-        sort: 'vn_count',
-        reverse: true,
-        results: extraIds.length,
-        page: 1,
-      );
-      return QueryResult(
-        results: [...apiRes.results, ...extraRes.results],
-        more: apiRes.more,
-      );
-    } catch (_) {
-      return apiRes;
-    }
+    final dedupExtra =
+        extraRes.results.where((t) => !existingIds.contains(t.id));
+    return QueryResult(
+      results: [...apiRes.results, ...dedupExtra],
+      more: apiRes.more,
+    );
   }
 
   Future<QueryResult<Tag>> list({
@@ -144,6 +151,7 @@ class TagEndpoint extends BaseEndpoint<Tag> {
     int results = 50,
     String sort = 'name',
     String? category,
+    CancelToken? cancelToken,
   }) {
     final filters = category == null ? [] : ['category', '=', category];
     return query(
@@ -152,6 +160,7 @@ class TagEndpoint extends BaseEndpoint<Tag> {
       sort: sort,
       results: results,
       page: page,
+      cancelToken: cancelToken,
     );
   }
 }

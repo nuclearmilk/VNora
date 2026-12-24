@@ -6,8 +6,8 @@ import 'package:image_picker/image_picker.dart';
 
 import '../core/providers/theme_provider.dart';
 
-/// Displays either the user's custom local avatar image (when set & valid) or a
-/// gradient initial letter circle.
+/// Displays either the user's custom local avatar image (with zero synchronous
+/// `existsSync()` in `build()`) or a gradient initial letter circle.
 class ProfileAvatar extends StatelessWidget {
   const ProfileAvatar({
     super.key,
@@ -24,50 +24,61 @@ class ProfileAvatar extends StatelessWidget {
   final VoidCallback? onTap;
   final bool showEditBadge;
 
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final hasFile = customAvatarPath != null &&
-        customAvatarPath!.isNotEmpty &&
-        File(customAvatarPath!).existsSync();
-
-    Widget circle = Container(
+  Widget _buildFallbackLetter(ColorScheme scheme) {
+    return Container(
       width: size,
       height: size,
       alignment: Alignment.center,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        gradient: hasFile
-            ? null
-            : LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  scheme.primary,
-                  Color.lerp(scheme.primary, const Color(0xFF6366F1), 0.5)!,
-                ],
-              ),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            scheme.primary,
+            Color.lerp(scheme.primary, const Color(0xFF6366F1), 0.5)!,
+          ],
+        ),
+      ),
+      child: Text(
+        initial,
+        style: TextStyle(
+          fontSize: size * 0.41,
+          fontWeight: FontWeight.w800,
+          color: scheme.onPrimary,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final path = customAvatarPath;
+    final hasPath = path != null && path.isNotEmpty;
+
+    Widget circle = Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
         border: Border.all(
           color: scheme.primary.withValues(alpha: 0.45),
           width: 1.5,
         ),
-        image: hasFile
-            ? DecorationImage(
-                image: FileImage(File(customAvatarPath!)),
-                fit: BoxFit.cover,
-              )
-            : null,
       ),
-      child: hasFile
-          ? null
-          : Text(
-              initial,
-              style: TextStyle(
-                fontSize: size * 0.41,
-                fontWeight: FontWeight.w800,
-                color: scheme.onPrimary,
-              ),
-            ),
+      child: ClipOval(
+        child: hasPath
+            ? Image.file(
+                File(path),
+                width: size,
+                height: size,
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+                errorBuilder: (_, __, ___) => _buildFallbackLetter(scheme),
+              )
+            : _buildFallbackLetter(scheme),
+      ),
     );
 
     if (showEditBadge) {
@@ -113,10 +124,16 @@ Future<void> showAvatarOptionsSheet(BuildContext context, WidgetRef ref) async {
     useSafeArea: true,
     builder: (sheetCtx) => Consumer(
       builder: (ctx, sheetRef, _) {
-        final theme = sheetRef.watch(themeNotifierProvider);
-        final hasCustom = theme.customAvatarPath != null &&
-            theme.customAvatarPath!.isNotEmpty &&
-            File(theme.customAvatarPath!).existsSync();
+        final slice = sheetRef.watch(
+          themeNotifierProvider.select(
+            (s) => (
+              customAvatarPath: s.customAvatarPath,
+              showAvatar: s.showAvatar,
+            ),
+          ),
+        );
+        final hasCustom = slice.customAvatarPath != null &&
+            slice.customAvatarPath!.isNotEmpty;
 
         return Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
@@ -161,12 +178,12 @@ Future<void> showAvatarOptionsSheet(BuildContext context, WidgetRef ref) async {
                 ),
               SwitchListTile(
                 secondary: Icon(
-                  theme.showAvatar
+                  slice.showAvatar
                       ? Icons.visibility_outlined
                       : Icons.visibility_off_outlined,
                 ),
                 title: const Text('在「我的」页面显示头像'),
-                value: theme.showAvatar,
+                value: slice.showAvatar,
                 onChanged: (v) {
                   ref.read(themeNotifierProvider.notifier).setShowAvatar(v);
                 },
@@ -179,11 +196,13 @@ Future<void> showAvatarOptionsSheet(BuildContext context, WidgetRef ref) async {
   );
 }
 
-/// Launches the gallery picker and saves the chosen avatar image locally.
+/// Launches the gallery picker and saves the picked avatar image at full quality.
 Future<void> pickAndSaveAvatar(BuildContext context, WidgetRef ref) async {
   final picker = ImagePicker();
   try {
-    final xFile = await picker.pickImage(source: ImageSource.gallery);
+    final xFile = await picker.pickImage(
+      source: ImageSource.gallery,
+    );
     if (xFile == null) return;
     await ref
         .read(themeNotifierProvider.notifier)

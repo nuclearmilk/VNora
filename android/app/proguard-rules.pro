@@ -2,3 +2,6 @@
 -keep class com.pichillilorenzo.flutter_inappwebview_android.** { *; }
 -dontwarn com.google.crypto.tink.**
 -keep class com.it_nomads.fluttersecurestorage.** { *; }
+-dontwarn org.chromium.net.**
+-dontwarn com.google.android.gms.net.**
+-keep class org.chromium.net.** { *; }

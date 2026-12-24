@@ -89,38 +89,40 @@ class _NsfImageState extends ConsumerState<NsfImage> {
     );
 
     if (shouldBlur) {
-      image = Stack(
-        fit: StackFit.passthrough,
-        children: [
-          ImageFiltered(
-            imageFilter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-            child: image,
-          ),
-          Positioned.fill(
-            child: Center(
-              child: GestureDetector(
-                onTap: () => setState(() => _revealed = true),
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.55),
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.visibility_off, color: Colors.white, size: 16),
-                      SizedBox(width: 6),
-                      Text('点击查看',
-                          style: TextStyle(color: Colors.white, fontSize: 12)),
-                    ],
+      image = RepaintBoundary(
+        child: Stack(
+          fit: StackFit.passthrough,
+          children: [
+            ImageFiltered(
+              imageFilter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+              child: image,
+            ),
+            Positioned.fill(
+              child: Center(
+                child: GestureDetector(
+                  onTap: () => setState(() => _revealed = true),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.55),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.visibility_off, color: Colors.white, size: 16),
+                        SizedBox(width: 6),
+                        Text('点击查看',
+                            style: TextStyle(color: Colors.white, fontSize: 12)),
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       );
     }
 

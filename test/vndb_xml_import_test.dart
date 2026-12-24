@@ -1,10 +1,10 @@
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:vnora/core/api/endpoints/list_endpoint.dart';
 import 'package:vnora/core/api/vndb_client.dart';
-import 'package:vnora/core/models/list_entry.dart';
 import 'package:vnora/core/models/vndb_export_data.dart';
 import 'package:vnora/core/services/local_list_service.dart';
 import 'package:vnora/core/services/vndb_import_service.dart';
@@ -61,10 +61,18 @@ class _FakeWebLengthService extends VndbWebLengthService {
       onSubmitVotes;
 
   @override
-  Future<LengthVoteFormData> fetchForm(String vnId) => onFetchForm(vnId);
+  Future<LengthVoteFormData> fetchForm(
+    String vnId, {
+    CancelToken? cancelToken,
+  }) =>
+      onFetchForm(vnId);
 
   @override
-  Future<void> submitVotes(String vnId, List<LengthVoteEntry> votes) =>
+  Future<void> submitVotes(
+    String vnId,
+    List<LengthVoteEntry> votes, {
+    CancelToken? cancelToken,
+  }) =>
       onSubmitVotes(vnId, votes);
 }
 
@@ -325,7 +333,7 @@ void main() {
         },
       );
 
-      const doc = VndbExportDocument(
+      final doc = VndbExportDocument(
         labels: [
           VndbExportLabel(id: 2, label: 'Finished'),
           VndbExportLabel(id: 7, label: 'Voted'),

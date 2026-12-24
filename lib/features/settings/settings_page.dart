@@ -35,6 +35,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   final _passController = TextEditingController();
   bool _checkingUpdate = false;
   UpdateResult? _updateResult;
+  double? _coverScalePreview;
 
   @override
   void initState() {
@@ -52,6 +53,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   Future<void> _loadCredentials() async {
     final user = await _storage.read(key: 'vndb_web_user') ?? '';
     final pass = await _storage.read(key: 'vndb_web_pass') ?? '';
+    if (!mounted) return;
     _userController.text = user;
     _passController.text = pass;
   }
@@ -296,7 +298,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       label: '${(theme.glassOpacity * 100).round()}%',
                       onChanged: (v) => ref
                           .read(themeNotifierProvider.notifier)
-                          .setGlassOpacity(v),
+                          .setGlassOpacity(v, persist: false),
+                      onChangeEnd: (v) => ref
+                          .read(themeNotifierProvider.notifier)
+                          .setGlassOpacity(v, persist: true),
                     ),
                   ],
                 ),
@@ -582,7 +587,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       Row(
                         children: [
                           Text(
-                            '封面大小：${(theme.coverSizeScale * 100).round()}%',
+                            '封面大小：${((_coverScalePreview ?? theme.coverSizeScale) * 100).round()}%',
                             style: const TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w600,
@@ -590,22 +595,32 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           ),
                           const Spacer(),
                           TextButton(
-                            onPressed: () => ref
-                                .read(themeNotifierProvider.notifier)
-                                .setCoverSizeScale(1.0),
+                            onPressed: () {
+                              setState(() => _coverScalePreview = null);
+                              ref
+                                  .read(themeNotifierProvider.notifier)
+                                  .setCoverSizeScale(1.0);
+                            },
                             child: const Text('恢复默认'),
                           ),
                         ],
                       ),
                       Slider(
-                        value: theme.coverSizeScale,
+                        value: (_coverScalePreview ?? theme.coverSizeScale)
+                            .clamp(0.6, 1.8),
                         min: 0.6,
                         max: 1.8,
                         divisions: 24,
-                        label: '${(theme.coverSizeScale * 100).round()}%',
-                        onChanged: (v) => ref
-                            .read(themeNotifierProvider.notifier)
-                            .setCoverSizeScale(v),
+                        label:
+                            '${((_coverScalePreview ?? theme.coverSizeScale) * 100).round()}%',
+                        onChanged: (v) =>
+                            setState(() => _coverScalePreview = v),
+                        onChangeEnd: (v) {
+                          setState(() => _coverScalePreview = null);
+                          ref
+                              .read(themeNotifierProvider.notifier)
+                              .setCoverSizeScale(v, persist: true);
+                        },
                       ),
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -994,18 +1009,23 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     Widget? leading;
     if (isCustom) {
       final path = ref.read(themeNotifierProvider).customBackgroundPath;
+      final fallback = Container(
+        color: bg.seedColor,
+        child: const Icon(Icons.add_photo_alternate,
+            color: Colors.white, size: 20),
+      );
       leading = ClipRRect(
         borderRadius: BorderRadius.circular(6),
         child: SizedBox(
           width: 40,
           height: 40,
-          child: (path != null && path.isNotEmpty && File(path).existsSync())
-              ? Image.file(File(path), fit: BoxFit.cover)
-              : Container(
-                  color: bg.seedColor,
-                  child: const Icon(Icons.add_photo_alternate,
-                      color: Colors.white, size: 20),
-                ),
+          child: (path != null && path.isNotEmpty)
+              ? Image.file(
+                  File(path),
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => fallback,
+                )
+              : fallback,
         ),
       );
     } else {
@@ -1020,7 +1040,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   child:
                       const Icon(Icons.texture, color: Colors.white, size: 20),
                 )
-              : Image.asset(bg.asset, fit: BoxFit.cover),
+              : Image.asset(
+                  bg.asset,
+                  fit: BoxFit.cover,
+                ),
         ),
       );
     }
@@ -1305,6 +1328,7 @@ class _CustomOrderScaffold extends StatelessWidget {
                         padding: const EdgeInsets.only(bottom: 8),
                         child: GlassCard(
                           borderRadius: 18,
+                          enableBlur: false,
                           padding: const EdgeInsets.symmetric(
                               horizontal: 12, vertical: 6),
                           child: Row(
@@ -1501,8 +1525,7 @@ class _HomeLayoutOrderPageState extends ConsumerState<_HomeLayoutOrderPage> {
       _order.remove(target);
       _order.add(target);
     });
-    _saveOrder();
-    _saveHidden();
+    ref.read(themeNotifierProvider.notifier).setHomeLayout(_order, _hidden);
   }
 
   @override

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -33,16 +35,30 @@ class _WebViewPageState extends ConsumerState<WebViewPage> {
   bool _cookiesReady = false;
   bool _canGoBack = false;
   bool _canGoForward = false;
-  double _progress = 0;
+  final ValueNotifier<double> _progress = ValueNotifier<double>(0);
 
   static const _storage = FlutterSecureStorage();
   static const _cookieKey = 'vndb_web_cookies';
+  static bool _cookiesRestoredInProcess = false;
+  static String? _lastPersistedCookies;
 
   @override
   void initState() {
     super.initState();
     _title = widget.title ?? '加载中…';
-    _restoreCookies();
+    if (_cookiesRestoredInProcess || !_isVndbHost(Uri.tryParse(widget.url))) {
+      _cookiesReady = true;
+    } else {
+      _restoreCookies();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.stopLoading();
+    _controller = null;
+    _progress.dispose();
+    super.dispose();
   }
 
   static bool _isVndbHost(Uri? uri) {
@@ -57,21 +73,21 @@ class _WebViewPageState extends ConsumerState<WebViewPage> {
         final cm = CookieManager.instance();
         final cookies =
             raw.split(';').map((c) => c.trim()).where((c) => c.isNotEmpty);
-        final uri = Uri.parse(AppConstants.siteBaseUrl);
-        for (final c in cookies) {
-          final eq = c.indexOf('=');
-          if (eq <= 0) continue;
-          final name = c.substring(0, eq);
-          final value = c.substring(eq + 1);
-          await cm.setCookie(
-            url: WebUri(uri.toString()),
-            name: name,
-            value: value,
-            domain: '.vndb.org',
-            isSecure: true,
-          );
-        }
+        final uriStr = WebUri(AppConstants.siteBaseUrl);
+        await Future.wait([
+          for (final c in cookies)
+            if (c.indexOf('=') > 0)
+              cm.setCookie(
+                url: uriStr,
+                name: c.substring(0, c.indexOf('=')),
+                value: c.substring(c.indexOf('=') + 1),
+                domain: '.vndb.org',
+                isSecure: true,
+              ),
+        ]);
+        _lastPersistedCookies = raw;
       }
+      _cookiesRestoredInProcess = true;
     } catch (_) {
       // Cookie restoration is best-effort.
     } finally {
@@ -89,6 +105,8 @@ class _WebViewPageState extends ConsumerState<WebViewPage> {
       );
       if (cookies.isEmpty) return;
       final raw = cookies.map((c) => '${c.name}=${c.value}').join('; ');
+      if (raw == _lastPersistedCookies) return;
+      _lastPersistedCookies = raw;
       await _storage.write(key: _cookieKey, value: raw);
     } catch (_) {
       // Best-effort persistence.
@@ -134,8 +152,12 @@ class _WebViewPageState extends ConsumerState<WebViewPage> {
         bottom: _loading
             ? PreferredSize(
                 preferredSize: const Size.fromHeight(2),
-                child: LinearProgressIndicator(
-                    value: _progress == 0 ? null : _progress),
+                child: ValueListenableBuilder<double>(
+                  valueListenable: _progress,
+                  builder: (_, val, __) => LinearProgressIndicator(
+                    value: val <= 0 ? null : val,
+                  ),
+                ),
               )
             : null,
       ),
@@ -166,7 +188,9 @@ class _WebViewPageState extends ConsumerState<WebViewPage> {
                 setState(() => _loading = true);
               },
               onLoadStop: (controller, url) async {
-                await _persistCookies();
+                if (_isVndbHost(url)) {
+                  unawaited(_persistCookies());
+                }
                 final t = await controller.getTitle();
                 final back = await controller.canGoBack();
                 final fwd = await controller.canGoForward();
@@ -179,8 +203,7 @@ class _WebViewPageState extends ConsumerState<WebViewPage> {
                 });
               },
               onProgressChanged: (controller, progress) {
-                if (!mounted) return;
-                setState(() => _progress = progress / 100);
+                _progress.value = progress / 100;
               },
               onTitleChanged: (controller, title) {
                 if (!mounted) return;

@@ -1,10 +1,12 @@
 import 'dart:convert';
+import 'dart:isolate';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../api/http_adapter_factory.dart';
 import '../api/vndb_client.dart';
 import '../constants/app_constants.dart';
 
@@ -183,13 +185,15 @@ String formatVndbIntDate(int? dateInt) {
   return '$y-$mStr-$dStr';
 }
 
+final _pageVarsRe = RegExp(
+  r'<script[^>]*\bid="pagevars"[^>]*>([\s\S]*?)</script>',
+  caseSensitive: false,
+);
+
 /// Parses `<script type="application/json" id="pagevars">` from VNDB HTML and
 /// extracts the `VNLengthVote` widget data, or returns `null` when absent.
 LengthVoteFormData? parseLengthVoteHtml(String html) {
-  final match = RegExp(
-    r'<script[^>]*\bid="pagevars"[^>]*>([\s\S]*?)</script>',
-    caseSensitive: false,
-  ).firstMatch(html);
+  final match = _pageVarsRe.firstMatch(html);
   if (match == null) return null;
 
   final rawJson = match.group(1)?.trim();
@@ -272,7 +276,7 @@ String vndbLanguageLabel(String code) {
 class VndbWebLengthService {
   VndbWebLengthService({Dio? dio})
       : _dio = dio ??
-            Dio(
+            (Dio(
               BaseOptions(
                 baseUrl: AppConstants.siteBaseUrl,
                 connectTimeout: const Duration(seconds: 15),
@@ -284,7 +288,9 @@ class VndbWebLengthService {
                 validateStatus: (s) => s != null && s < 500,
                 followRedirects: true,
               ),
-            )..transformer = BackgroundTransformer();
+            )
+              ..httpClientAdapter = createAppHttpClientAdapter()
+              ..transformer = BackgroundTransformer());
 
   final Dio _dio;
 
@@ -294,6 +300,33 @@ class VndbWebLengthService {
   static const _cookieKey = 'vndb_web_cookies';
   static const _webUserKey = 'vndb_web_user';
   static const _webPassKey = 'vndb_web_pass';
+
+  /// Process-wide in-memory cache of the serialized VNDB web cookie header
+  /// so repeated requests (e.g. bulk length-vote import) avoid 4+ Keystore
+  /// decryption IPCs per VN.
+  static String? _cachedRawCookie;
+
+  /// Clears all persisted VNDB website cookies and saved web credentials
+  /// (called on API logout / 401 so web sessions never leak across accounts).
+  static Future<void> clearAllWebSessionData() async {
+    _cachedRawCookie = null;
+    await Future.wait([
+      _storage.delete(key: _cookieKey).then<void>((_) {}, onError: (_, __) {}),
+      _storage.delete(key: _webUserKey).then<void>((_) {}, onError: (_, __) {}),
+      _storage.delete(key: _webPassKey).then<void>((_) {}, onError: (_, __) {}),
+      () async {
+        try {
+          await CookieManager.instance().deleteCookie(
+            url: WebUri(AppConstants.siteBaseUrl),
+            name: 'vndb_auth',
+            domain: '.vndb.org',
+          );
+        } catch (_) {
+          // Ignore when WebView CookieManager is unavailable (e.g. unit tests).
+        }
+      }(),
+    ]);
+  }
 
   Future<({String user, String pass})?> readSavedCredentials() async {
     try {
@@ -315,10 +348,16 @@ class VndbWebLengthService {
   }
 
   Future<String?> _getAuthCookie() async {
+    final memCached = extractAuthCookieFromHeaderString(_cachedRawCookie);
+    if (memCached != null) return memCached;
+
     try {
       final raw = await _storage.read(key: _cookieKey);
       final fromStorage = extractAuthCookieFromHeaderString(raw);
-      if (fromStorage != null) return fromStorage;
+      if (fromStorage != null) {
+        _cachedRawCookie = raw;
+        return fromStorage;
+      }
     } catch (_) {
       // Ignore secure storage error and check WebView cookie jar.
     }
@@ -331,6 +370,7 @@ class VndbWebLengthService {
         final raw = cookies.map((c) => '${c.name}=${c.value}').join('; ');
         final fromWebView = extractAuthCookieFromHeaderString(raw);
         if (fromWebView != null) {
+          _cachedRawCookie = raw;
           await _storage
               .write(key: _cookieKey, value: raw)
               .then<void>((_) {}, onError: (_, __) {});
@@ -345,7 +385,7 @@ class VndbWebLengthService {
 
   Future<void> _saveAuthCookie(String authValue) async {
     try {
-      final existing = await _storage.read(key: _cookieKey);
+      final existing = _cachedRawCookie ?? await _storage.read(key: _cookieKey);
       final pairs = <String, String>{};
       if (existing != null && existing.isNotEmpty) {
         for (final part in existing.split(';')) {
@@ -360,9 +400,10 @@ class VndbWebLengthService {
       pairs['vndb_samesite'] = '1';
       final serialized =
           pairs.entries.map((e) => '${e.key}=${e.value}').join('; ');
+      _cachedRawCookie = serialized;
       await _storage.write(key: _cookieKey, value: serialized);
     } catch (_) {
-      // Best-effort persistence.
+      _cachedRawCookie = 'vndb_auth=$authValue; vndb_samesite=1';
     }
 
     try {
@@ -380,6 +421,7 @@ class VndbWebLengthService {
   }
 
   Future<void> _clearAuthCookie() async {
+    _cachedRawCookie = null;
     try {
       final existing = await _storage.read(key: _cookieKey);
       if (existing != null && existing.isNotEmpty) {
@@ -391,11 +433,21 @@ class VndbWebLengthService {
         if (filtered.isEmpty) {
           await _storage.delete(key: _cookieKey);
         } else {
+          _cachedRawCookie = filtered;
           await _storage.write(key: _cookieKey, value: filtered);
         }
       }
     } catch (_) {
       // Ignore storage error.
+    }
+    try {
+      await CookieManager.instance().deleteCookie(
+        url: WebUri(AppConstants.siteBaseUrl),
+        name: 'vndb_auth',
+        domain: '.vndb.org',
+      );
+    } catch (_) {
+      // Prevent expired WebView cookie resurrection when CookieManager is available.
     }
   }
 
@@ -405,6 +457,7 @@ class VndbWebLengthService {
     String username,
     String password, {
     bool saveCredentials = false,
+    CancelToken? cancelToken,
   }) async {
     final trimmedUser = username.trim();
     if (trimmedUser.isEmpty || password.isEmpty) {
@@ -414,6 +467,7 @@ class VndbWebLengthService {
       final response = await _dio.post<dynamic>(
         '/js/UserLogin.json',
         data: {'username': trimmedUser, 'password': password},
+        cancelToken: cancelToken,
         options: Options(
           headers: {
             'Content-Type': 'application/json',
@@ -426,11 +480,6 @@ class VndbWebLengthService {
       );
       if (response.statusCode == 429) {
         throw VndbLengthVoteException('登录请求过于频繁，请稍后再试');
-      }
-      if (response.statusCode == 503) {
-        throw VndbLengthVoteException(
-          'VNDB 网页端拦截了直连账号密码请求 (HTTP 503：站点反爬虫保护)。请点击下方「使用内嵌浏览器登录」。',
-        );
       }
       if (response.statusCode != 200) {
         throw VndbLengthVoteException('登录失败 (HTTP ${response.statusCode})');
@@ -462,6 +511,7 @@ class VndbWebLengthService {
         ]);
       }
     } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
       if (e.response?.statusCode == 503) {
         throw VndbLengthVoteException(
           'VNDB 网页端拦截了直连账号密码请求 (HTTP 503：站点反爬虫保护)。请点击下方「使用内嵌浏览器登录」。',
@@ -472,7 +522,10 @@ class VndbWebLengthService {
   }
 
   /// Fetches the user's current play time votes and eligible releases for [vnId].
-  Future<LengthVoteFormData> fetchForm(String vnId) async {
+  Future<LengthVoteFormData> fetchForm(
+    String vnId, {
+    CancelToken? cancelToken,
+  }) async {
     var autoLoggedIn = false;
     var authCookie = await _getAuthCookie();
     if (authCookie == null) {
@@ -480,7 +533,7 @@ class VndbWebLengthService {
       if (creds == null) {
         throw VndbWebAuthRequiredException('请先登录 VNDB 网页账号以提交游玩时长');
       }
-      await login(creds.user, creds.pass);
+      await login(creds.user, creds.pass, cancelToken: cancelToken);
       autoLoggedIn = true;
       authCookie = await _getAuthCookie();
       if (authCookie == null) {
@@ -489,7 +542,11 @@ class VndbWebLengthService {
     }
 
     try {
-      var response = await _requestLengthVotePage(vnId, authCookie);
+      var response = await _requestLengthVotePage(
+        vnId,
+        authCookie,
+        cancelToken: cancelToken,
+      );
       var html = response.data?.toString() ?? '';
       var needsAuth = response.statusCode == 403 ||
           html.contains('You need to be logged in to perform this action');
@@ -498,10 +555,14 @@ class VndbWebLengthService {
         await _clearAuthCookie();
         final creds = await readSavedCredentials();
         if (creds != null) {
-          await login(creds.user, creds.pass);
+          await login(creds.user, creds.pass, cancelToken: cancelToken);
           final refreshedCookie = await _getAuthCookie();
           if (refreshedCookie != null) {
-            response = await _requestLengthVotePage(vnId, refreshedCookie);
+            response = await _requestLengthVotePage(
+              vnId,
+              refreshedCookie,
+              cancelToken: cancelToken,
+            );
             html = response.data?.toString() ?? '';
             needsAuth = response.statusCode == 403 ||
                 html.contains('You need to be logged in to perform this action');
@@ -520,7 +581,7 @@ class VndbWebLengthService {
         throw VndbLengthVoteException('加载失败 (HTTP ${response.statusCode})');
       }
 
-      final parsed = parseLengthVoteHtml(html);
+      final parsed = await _parseLengthVoteHtmlOffMain(html);
       if (parsed == null) {
         if (html.contains('not (yet) available') ||
             html.contains('eligible for voting')) {
@@ -532,14 +593,22 @@ class VndbWebLengthService {
       }
       return parsed;
     } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
       throw VndbLengthVoteException(friendlyErrorMessage(e));
     }
   }
 
   Future<String> _buildCookieHeader(String authCookie) async {
+    final cached = _cachedRawCookie;
+    if (cached != null && cached.contains('vndb_auth=')) {
+      return cached.contains('vndb_samesite=')
+          ? cached
+          : '$cached; vndb_samesite=1';
+    }
     try {
       final raw = await _storage.read(key: _cookieKey);
       if (raw != null && raw.contains('vndb_auth=')) {
+        _cachedRawCookie = raw;
         return raw.contains('vndb_samesite=') ? raw : '$raw; vndb_samesite=1';
       }
     } catch (_) {
@@ -550,11 +619,13 @@ class VndbWebLengthService {
 
   Future<Response<String>> _requestLengthVotePage(
     String vnId,
-    String authCookie,
-  ) async {
+    String authCookie, {
+    CancelToken? cancelToken,
+  }) async {
     final cookieHeader = await _buildCookieHeader(authCookie);
     return _dio.get<String>(
       '/$vnId/lengthvote',
+      cancelToken: cancelToken,
       options: Options(
         responseType: ResponseType.plain,
         headers: {
@@ -571,8 +642,9 @@ class VndbWebLengthService {
   /// `POST /js/VNLengthVote.json`.
   Future<void> submitVotes(
     String vnId,
-    List<LengthVoteEntry> votes,
-  ) async {
+    List<LengthVoteEntry> votes, {
+    CancelToken? cancelToken,
+  }) async {
     final authCookie = await _getAuthCookie();
     if (authCookie == null) {
       throw VndbWebAuthRequiredException('请先登录 VNDB 网页账号');
@@ -582,6 +654,7 @@ class VndbWebLengthService {
       final cookieHeader = await _buildCookieHeader(authCookie);
       final response = await _dio.post<dynamic>(
         '/js/VNLengthVote.json',
+        cancelToken: cancelToken,
         data: {
           'vid': vnId,
           'votes': votes.map((v) => v.toSubmitJson()).toList(),
@@ -613,6 +686,7 @@ class VndbWebLengthService {
         throw VndbLengthVoteException(data['_err'].toString());
       }
     } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
       if (e.response?.statusCode == 503) {
         throw VndbLengthVoteException(
           'VNDB 网页端拦截了直连请求 (HTTP 503)，请尝试使用内嵌浏览器登录刷新会话。',
@@ -621,6 +695,13 @@ class VndbWebLengthService {
       throw VndbLengthVoteException(friendlyErrorMessage(e));
     }
   }
+}
+
+Future<LengthVoteFormData?> _parseLengthVoteHtmlOffMain(String html) {
+  if (html.length <= 16384) {
+    return Future<LengthVoteFormData?>.value(parseLengthVoteHtml(html));
+  }
+  return Isolate.run(() => parseLengthVoteHtml(html));
 }
 
 final vndbWebLengthServiceProvider = Provider<VndbWebLengthService>((ref) {

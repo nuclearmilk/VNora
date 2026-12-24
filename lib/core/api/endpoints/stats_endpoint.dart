@@ -1,3 +1,5 @@
+import 'package:dio/dio.dart';
+
 import '../../models/stats.dart';
 import '../vndb_client.dart';
 
@@ -7,12 +9,12 @@ class StatsEndpoint {
 
   final VndbClient client;
 
-  Future<Map<String, dynamic>> getStatsRaw() {
-    return client.get('/stats');
+  Future<Map<String, dynamic>> getStatsRaw({CancelToken? cancelToken}) {
+    return client.get('/stats', cancelToken: cancelToken);
   }
 
-  Future<Stats> getStats() async {
-    final json = await getStatsRaw();
+  Future<Stats> getStats({CancelToken? cancelToken}) async {
+    final json = await getStatsRaw(cancelToken: cancelToken);
     return Stats.fromJson(json);
   }
 }

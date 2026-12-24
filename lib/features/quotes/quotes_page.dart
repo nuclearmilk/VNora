@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -36,7 +37,9 @@ class QuotesPage extends ConsumerWidget {
 }
 
 final _randomQuoteProvider = FutureProvider.autoDispose<Quote>((ref) {
-  return ref.watch(quoteEndpointProvider).random();
+  final token = CancelToken();
+  ref.onDispose(token.cancel);
+  return ref.watch(quoteEndpointProvider).random(cancelToken: token);
 });
 
 class _QuoteCard extends StatelessWidget {

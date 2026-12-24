@@ -551,22 +551,39 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     await _prefs.setString(_keyCustomBg, destPath);
   }
 
-  /// Copies a user-picked avatar image into documents storage and displays it.
+  /// Copies a user-picked avatar image into documents storage, removes any
+  /// previous custom avatar file, and displays the new avatar.
   Future<void> setCustomAvatar(File sourceFile) async {
+    final prevPath = state.customAvatarPath;
     final dir = await getApplicationDocumentsDirectory();
     final avatarDir = Directory('${dir.path}/avatars');
-    if (!avatarDir.existsSync()) avatarDir.createSync(recursive: true);
+    if (!await avatarDir.exists()) {
+      await avatarDir.create(recursive: true);
+    }
     final destPath =
         '${avatarDir.path}/custom_avatar_${DateTime.now().millisecondsSinceEpoch}${_ext(sourceFile.path)}';
     await sourceFile.copy(destPath);
     state = state.copyWith(customAvatarPath: destPath, showAvatar: true);
     await _prefs.setString(_keyCustomAvatar, destPath);
     await _prefs.setBool(_keyShowAvatar, true);
+    if (prevPath != null && prevPath.isNotEmpty && prevPath != destPath) {
+      try {
+        final old = File(prevPath);
+        if (await old.exists()) await old.delete();
+      } catch (_) {}
+    }
   }
 
   Future<void> clearCustomAvatar() async {
+    final prevPath = state.customAvatarPath;
     state = state.copyWith(clearCustomAvatarPath: true);
     await _prefs.remove(_keyCustomAvatar);
+    if (prevPath != null && prevPath.isNotEmpty) {
+      try {
+        final old = File(prevPath);
+        if (await old.exists()) await old.delete();
+      } catch (_) {}
+    }
   }
 
   Future<void> setShowAvatar(bool value) async {
@@ -590,6 +607,28 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
       _keyHiddenHomeModules,
       normalized.map((e) => e.id).toList(),
     );
+  }
+
+  Future<void> setHomeLayout(
+    List<HomeModule> order,
+    Set<HomeModule> hidden,
+  ) async {
+    final normalizedOrder = _parseModuleOrder(order.map((e) => e.id).toList());
+    final normalizedHidden = Set<HomeModule>.unmodifiable(hidden);
+    state = state.copyWith(
+      homeModuleOrder: normalizedOrder,
+      hiddenHomeModules: normalizedHidden,
+    );
+    await Future.wait([
+      _prefs.setStringList(
+        _keyHomeModuleOrder,
+        normalizedOrder.map((e) => e.id).toList(),
+      ),
+      _prefs.setStringList(
+        _keyHiddenHomeModules,
+        normalizedHidden.map((e) => e.id).toList(),
+      ),
+    ]);
   }
 
   Future<void> resetHomeModuleOrder() async {
@@ -628,10 +667,12 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     await _prefs.setBool(_keyAuroraFlow, value);
   }
 
-  Future<void> setGlassOpacity(double value) async {
+  Future<void> setGlassOpacity(double value, {bool persist = true}) async {
     final clamped = value.clamp(0.0, 0.90);
     state = state.copyWith(glassOpacity: clamped);
-    await _prefs.setDouble(_keyGlassOpacity, clamped);
+    if (persist) {
+      await _prefs.setDouble(_keyGlassOpacity, clamped);
+    }
   }
 
   Future<void> setHorizontalSwipeMode(HorizontalSwipeMode mode) async {
@@ -716,10 +757,12 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     }
   }
 
-  Future<void> setCoverSizeScale(double value) async {
+  Future<void> setCoverSizeScale(double value, {bool persist = true}) async {
     final clamped = value.clamp(0.6, 1.8);
     state = state.copyWith(coverSizeScale: clamped);
-    await _prefs.setDouble(_keyCoverSizeScale, clamped);
+    if (persist) {
+      await _prefs.setDouble(_keyCoverSizeScale, clamped);
+    }
   }
 
   Future<void> setTabletMode(bool value) async {

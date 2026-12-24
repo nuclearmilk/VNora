@@ -25,6 +25,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   }
 
   Future<void> _submit() async {
+    if (_busy) return;
     setState(() => _busy = true);
     final ok = await ref.read(authNotifierProvider.notifier).login(
           _controller.text.trim(),
@@ -34,15 +35,41 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     if (!ok) {
       final msg = ref.read(authNotifierProvider).error ?? 'Token 无效或网络错误';
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(msg)),
+        SnackBar(
+          content: Text(msg),
+          behavior: SnackBarBehavior.floating,
+        ),
       );
+      return;
     }
+    final user = ref.read(authNotifierProvider).user;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 3),
+        content: Row(
+          children: [
+            const Icon(Icons.check_circle_rounded, color: Colors.white, size: 18),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                user != null
+                    ? 'Token 导入成功，已登录 ${user.username} (${user.id})'
+                    : 'Token 导入成功',
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
     // On success the auth state changes and the router redirects automatically.
   }
 
   @override
   Widget build(BuildContext context) {
-    final auth = ref.watch(authNotifierProvider);
+    final auth = ref.watch(
+      authNotifierProvider.select((s) => (status: s.status, error: s.error)),
+    );
     return Scaffold(
       appBar: AppBar(title: const Text('登录')),
       body: SingleChildScrollView(

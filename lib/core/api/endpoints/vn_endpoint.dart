@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:dio/dio.dart';
+
 import '../../models/query_result.dart';
 import '../../models/staff.dart';
 import '../../models/vn.dart';
@@ -12,21 +14,25 @@ class VnEndpoint extends BaseEndpoint<Vn> {
 
   /// Fields used for list/search views.
   static const String listFields =
-      'title, alttitle, titles{lang,title,main}, released, image{id,url,thumbnail,thumbnail_dims,sexual,violence},'
+      'title, alttitle, titles{lang,title,main}, released, image{id,url,thumbnail,sexual,violence},'
       'languages, platforms, devstatus, rating, votecount, length, length_minutes';
 
-  /// Full set of fields used on the VN detail page.
+  /// Slim fields used by Home compact carousels and recommendation cards.
+  static const String homeCompactFields =
+      'title, alttitle, titles{lang,title,main}, released, image{id,url,thumbnail,sexual,violence}, rating';
+
+  /// Full set of fields used on the VN detail page (unused `va` & `editions`
+  /// arrays omitted to cut payload size and JSON parsing overhead).
   static const String detailFields =
-      'title, alttitle, titles{lang,title,latin,official,main}, aliases, olang, devstatus,'
-      'released, languages, platforms, image{id,url,dims,thumbnail,thumbnail_dims,sexual,violence,votecount},'
-      'length, length_minutes, length_votes, description, average, rating, votecount,'
-      'screenshots{id,url,thumbnail,thumbnail_dims,dims,sexual,violence},'
-      'relations{id,relation,relation_official,title,alttitle,released},'
+      'title, alttitle, titles{lang,title,main}, aliases, olang, devstatus,'
+      'released, languages, platforms, image{id,url,thumbnail,sexual,violence},'
+      'length, length_minutes, length_votes, description, rating, votecount,'
+      'screenshots{id,url,thumbnail,sexual,violence},'
+      'relations{id,relation,title,released},'
       'tags{id,name,rating,spoiler,lie,category},'
-      'developers{id,name,original,type}, editions{eid,lang,name,official},'
-      'staff{id,aid,name,original,role,note,eid},'
-      'va{note,staff{id,aid,name,original},character{id,name,original}},'
-      'extlinks{url,label,name,id}';
+      'developers{id,name},'
+      'staff{id,name,role,note},'
+      'extlinks{url,label}';
 
   @override
   String get path => '/vn';
@@ -38,11 +44,12 @@ class VnEndpoint extends BaseEndpoint<Vn> {
   String get defaultSort => 'title';
 
   /// Fetches a single VN by its vndbid (e.g. `v17`).
-  Future<Vn> getById(String id) async {
+  Future<Vn> getById(String id, {CancelToken? cancelToken}) async {
     final result = await query(
       filters: ['id', '=', id],
       fields: detailFields,
       results: 1,
+      cancelToken: cancelToken,
     );
     if (result.results.isEmpty) {
       throw VndbApiException(404, 'Visual novel $id not found');
@@ -56,6 +63,7 @@ class VnEndpoint extends BaseEndpoint<Vn> {
     int page = 1,
     int results = 20,
     String sort = 'searchrank',
+    CancelToken? cancelToken,
   }) {
     return query(
       filters: term.isEmpty ? [] : ['search', '=', term],
@@ -63,6 +71,7 @@ class VnEndpoint extends BaseEndpoint<Vn> {
       sort: sort,
       results: results,
       page: page,
+      cancelToken: cancelToken,
     );
   }
 
@@ -109,11 +118,11 @@ class VnEndpoint extends BaseEndpoint<Vn> {
 
   /// Returns VNs tagged with the given tag id.
   Future<QueryResult<Vn>> byTag(
-    String tagId,
-    {
+    String tagId, {
     int page = 1,
     int results = 20,
     String sort = 'rating',
+    CancelToken? cancelToken,
   }) {
     return query(
       filters: ['tag', '=', tagId],
@@ -122,20 +131,18 @@ class VnEndpoint extends BaseEndpoint<Vn> {
       reverse: true,
       results: results,
       page: page,
+      cancelToken: cancelToken,
     );
   }
 
   /// Returns VNs developed by the given producer (identified by producer id,
   /// e.g. `p8`), paginated and sorted by [sort] (rating / released / title).
-  ///
-  /// Used by the producer detail page to show a producer's works in-app
-  /// instead of jumping to the website. The `developer` filter takes a
-  /// nested producer filter of the form `['id', '=', pid]`.
   Future<QueryResult<Vn>> byDeveloper(
     String producerId, {
     int page = 1,
     int results = 20,
     String sort = 'rating',
+    CancelToken? cancelToken,
   }) {
     return query(
       filters: ['developer', '=', ['id', '=', producerId]],
@@ -144,11 +151,15 @@ class VnEndpoint extends BaseEndpoint<Vn> {
       reverse: true,
       results: results,
       page: page,
+      cancelToken: cancelToken,
     );
   }
 
   /// Total number of VNs developed by [producerId] (for the header chip).
-  Future<int> countByDeveloper(String producerId) async {
+  Future<int> countByDeveloper(
+    String producerId, {
+    CancelToken? cancelToken,
+  }) async {
     final result = await query(
       filters: ['developer', '=', ['id', '=', producerId]],
       fields: 'id',
@@ -156,44 +167,41 @@ class VnEndpoint extends BaseEndpoint<Vn> {
       reverse: true,
       results: 1,
       count: true,
+      cancelToken: cancelToken,
     );
     return result.count ?? 0;
   }
 
   /// Returns a random VN matching the supplied filter tree.
   ///
-  /// Uses the count-based random-page algorithm (same as the web reference):
-  /// 1. Query total count with `count: true`.
-  /// 2. Pick a random page number.
-  /// 3. Fetch that page and pick a random VN from the results.
-  ///
-  /// All filtering (language, R18, freeware, engine, etc.) must be encoded
-  /// in [filters] using VNDB's native filter syntax — including release-level
-  /// nested filters like `['release','=',['engine','=','Ren\'Py']]`.
-  Future<Vn?> randomWithFilters({Object? filters}) async {
-    // 1. Get total count.
+  /// Requests only `'id'` (~98% smaller than `listFields`) since callers open
+  /// `/vn/<id>` directly.
+  Future<Vn?> randomWithFilters({
+    Object? filters,
+    CancelToken? cancelToken,
+  }) async {
     final countResult = await query(
       filters: filters ?? [],
       fields: 'id',
       sort: 'id',
       results: 1,
       count: true,
+      cancelToken: cancelToken,
     );
     final totalCount = countResult.count ?? 0;
     if (totalCount == 0) return null;
 
-    // 2. Pick a random page.
     const resultsPerPage = 100;
     final totalPages = (totalCount / resultsPerPage).ceil().clamp(1, 10000);
     final randomPage = _random.nextInt(totalPages) + 1;
 
-    // 3. Fetch that page and pick a random VN.
     final result = await query(
       filters: filters ?? [],
-      fields: listFields,
+      fields: 'id',
       sort: 'id',
       results: resultsPerPage,
       page: randomPage,
+      cancelToken: cancelToken,
     );
     if (result.results.isEmpty) return null;
     return result.results[_random.nextInt(result.results.length)];
@@ -205,59 +213,70 @@ class VnEndpoint extends BaseEndpoint<Vn> {
     List<String> tagIds, {
     int results = 20,
     int page = 1,
+    String? fields,
+    CancelToken? cancelToken,
   }) {
+    final useFields = fields ?? homeCompactFields;
     if (tagIds.isEmpty) {
       return query(
         filters: [],
-        fields: listFields,
+        fields: useFields,
         sort: 'rating',
         reverse: true,
         results: results,
         page: page,
+        cancelToken: cancelToken,
       );
     }
     final orFilters = ['or', ...tagIds.map((id) => ['tag', '=', id])];
     return query(
       filters: orFilters,
-      fields: listFields,
+      fields: useFields,
       sort: 'rating',
       reverse: true,
       results: results,
       page: page,
+      cancelToken: cancelToken,
     );
   }
 
   /// Recently added VNs (highest id first) — represents database changes.
-  Future<QueryResult<Vn>> getRecent({int limit = 10}) {
+  Future<QueryResult<Vn>> getRecent({
+    int limit = 10,
+    CancelToken? cancelToken,
+  }) {
     return query(
-      fields: listFields,
+      fields: homeCompactFields,
       sort: 'id',
       reverse: true,
       results: limit,
       page: 1,
+      cancelToken: cancelToken,
     );
   }
 
   /// Raw response for recently added VNs (for SWR caching).
-  Future<Map<String, dynamic>> getRecentRaw({int limit = 10}) {
+  Future<Map<String, dynamic>> getRecentRaw({
+    int limit = 10,
+    CancelToken? cancelToken,
+  }) {
     final params = QueryParams(
-      fields: listFields,
+      fields: homeCompactFields,
       sort: 'id',
       reverse: true,
       results: limit,
       page: 1,
     );
-    return client.post(path, body: params.toJson());
+    return client.post(path, body: params.toJson(), cancelToken: cancelToken);
   }
 
   /// Returns VNs credited to a given staff member (identified by staff id
   /// `sid`, e.g. `s81`), with the staff's role extracted from each VN's
   /// `staff` array.
-  ///
-  /// The `/vn` endpoint's `staff` filter requires a nested filter array of the
-  /// form `['staff', '=', ['id', '=', sid]]` — a plain value such as an
-  /// integer aid is rejected with "Invalid query".
-  Future<List<StaffVn>> byStaff(String staffId) async {
+  Future<List<StaffVn>> byStaff(
+    String staffId, {
+    CancelToken? cancelToken,
+  }) async {
     const fields =
         'title, titles{lang,title}, staff{id,aid,role,note}, va{staff{id},note,character{name,original}}';
     final result = await query(
@@ -267,6 +286,7 @@ class VnEndpoint extends BaseEndpoint<Vn> {
       reverse: true,
       results: 100,
       page: 1,
+      cancelToken: cancelToken,
     );
     return result.results.map((vn) {
       String role = '';
@@ -278,11 +298,12 @@ class VnEndpoint extends BaseEndpoint<Vn> {
           break;
         }
       }
-      // Voice-actor credits live in `vn.va`, not `vn.staff`.
       if (role.isEmpty) {
         final chars = <String>[];
+        var matchedVa = false;
         for (final entry in vn.va) {
           if (entry.staff?.id == staffId) {
+            matchedVa = true;
             final cName = entry.character?.original?.isNotEmpty == true
                 ? entry.character!.original!
                 : entry.character?.name ?? '';
@@ -291,37 +312,45 @@ class VnEndpoint extends BaseEndpoint<Vn> {
             }
           }
         }
-        if (chars.isNotEmpty || vn.va.any((e) => e.staff?.id == staffId)) {
+        if (matchedVa) {
           role = 'seiyuu';
           if (chars.isNotEmpty) {
             note = chars.join('、');
           }
         }
       }
+      String? titleZh;
+      String? titleJp;
+      for (final t in vn.titles) {
+        if (titleZh == null &&
+            (t.lang == 'zh-Hans' || t.lang == 'zh-Hant' || t.lang == 'zh')) {
+          titleZh = t.title;
+        } else if (titleJp == null && t.lang == 'ja') {
+          titleJp = t.title;
+        }
+        if (titleZh != null && titleJp != null) break;
+      }
       return StaffVn(
         id: vn.id,
         role: role,
         title: vn.title,
-        titleZh: vn.titles
-            .where((t) =>
-                t.lang == 'zh-Hans' || t.lang == 'zh-Hant' || t.lang == 'zh')
-            .map((t) => t.title)
-            .firstOrNull,
-        titleJp: vn.titles
-            .where((t) => t.lang == 'ja')
-            .map((t) => t.title)
-            .firstOrNull,
+        titleZh: titleZh,
+        titleJp: titleJp,
         note: note,
       );
     }).toList();
   }
 
-  Future<List<VnVaStaff>> voiceActorsByCharacter(String characterId) async {
+  Future<List<VnVaStaff>> voiceActorsByCharacter(
+    String characterId, {
+    CancelToken? cancelToken,
+  }) async {
     const fields = 'va{staff{id,name,original},character{id}}';
     final result = await query(
       filters: ['character', '=', ['id', '=', characterId]],
       fields: fields,
       results: 100,
+      cancelToken: cancelToken,
     );
     final actors = <String, VnVaStaff>{};
     for (final vn in result.results) {

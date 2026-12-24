@@ -1,3 +1,5 @@
+import 'package:dio/dio.dart';
+
 import '../../models/query_result.dart';
 import '../../models/quote.dart';
 import '../vndb_client.dart';
@@ -7,7 +9,8 @@ import 'base_endpoint.dart';
 class QuoteEndpoint extends BaseEndpoint<Quote> {
   QuoteEndpoint(super.client);
 
-  static const String listFields = 'quote, score, vn{id,title}, character{id,name}';
+  static const String listFields =
+      'quote, score, vn{id,title}, character{id,name}';
 
   @override
   String get path => '/quote';
@@ -15,12 +18,12 @@ class QuoteEndpoint extends BaseEndpoint<Quote> {
   @override
   Quote fromJson(Map<String, dynamic> json) => Quote.fromJson(json);
 
-  /// A single random quote, as used on the website footer.
-  Future<Quote> random() async {
+  Future<Quote> random({CancelToken? cancelToken}) async {
     final result = await query(
       filters: ['random', '=', 1],
       fields: listFields,
       results: 1,
+      cancelToken: cancelToken,
     );
     if (result.results.isEmpty) {
       throw VndbApiException(404, 'No quotes available');
@@ -28,13 +31,13 @@ class QuoteEndpoint extends BaseEndpoint<Quote> {
     return result.results.first;
   }
 
-  /// All quotes for a visual novel, ordered by score (desc).
-  Future<QueryResult<Quote>> byVn(String vnId) {
+  Future<QueryResult<Quote>> byVn(String vnId, {CancelToken? cancelToken}) {
     return query(
       filters: ['vn', '=', ['id', '=', vnId]],
       fields: listFields,
       sort: 'score',
       reverse: true,
+      cancelToken: cancelToken,
     );
   }
 }

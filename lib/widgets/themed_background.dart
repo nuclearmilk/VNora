@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/providers/theme_provider.dart';
+import '../core/theme/app_backgrounds.dart';
 import '../core/theme/app_theme.dart';
 
 /// Paints the application's continuous backdrop behind all routes:
@@ -12,8 +13,9 @@ import '../core/theme/app_theme.dart';
 ///   Luminous Aurora (`#060A12`) for dark mode.
 /// - When a wallpaper is selected: renders the wallpaper behind a subtle scrim.
 /// - When [ThemeSettings.auroraFlow] is enabled: overlays smooth, GPU-friendly
-///   diffused radial light orbs and a flowing aurora sweep so translucent
-///   frosted-glass cards refract ambient color softly.
+///   diffused radial light orbs and a flowing aurora sweep paced at ~20fps so
+///   the signature 16-second drift remains visually smooth while slashing
+///   120Hz GPU blur re-captures by ~83%.
 class ThemedBackground extends ConsumerStatefulWidget {
   const ThemedBackground({super.key, required this.child});
 
@@ -27,46 +29,77 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
 
+  /// Discrete ~20fps phase notifier (320 steps per 16s cycle) so downstream
+  /// `BackdropFilter` layers reuse cached blur textures across 5 out of 6
+  /// frames on 120Hz displays while keeping the slow aurora visually fluid.
+  final ValueNotifier<double> _pacedProgress = ValueNotifier<double>(0.0);
+  static const int _stepsPerCycle = 320;
+  int _lastStep = -1;
+
   @override
   void initState() {
     super.initState();
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 16),
-    );
+    )..addListener(_onTick);
     if (ref.read(themeNotifierProvider).auroraFlow) {
       _controller.repeat();
     }
   }
 
+  void _onTick() {
+    final step = (_controller.value * _stepsPerCycle).floor();
+    if (step != _lastStep) {
+      _lastStep = step;
+      _pacedProgress.value = step / _stepsPerCycle;
+    }
+  }
+
+  void _syncAnimation(bool enabled, bool disableAnimations) {
+    final shouldRun = enabled && !disableAnimations;
+    if (shouldRun && !_controller.isAnimating) {
+      _controller.repeat();
+    } else if (!shouldRun && _controller.isAnimating) {
+      _controller.stop();
+    }
+  }
+
   @override
   void dispose() {
+    _controller.removeListener(_onTick);
     _controller.dispose();
+    _pacedProgress.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
     ref.listen<bool>(
       themeNotifierProvider.select((s) => s.auroraFlow),
-      (prev, next) {
-        if (next && !_controller.isAnimating) {
-          _controller.repeat();
-        } else if (!next && _controller.isAnimating) {
-          _controller.stop();
-        }
-      },
+      (_, next) => _syncAnimation(next, disableAnimations),
     );
 
-    final theme = ref.watch(themeNotifierProvider);
-    final bg = theme.background;
+    final bgSlice = ref.watch(
+      themeNotifierProvider.select(
+        (s) => (
+          backgroundId: s.backgroundId,
+          customBackgroundPath: s.customBackgroundPath,
+          auroraFlow: s.auroraFlow,
+        ),
+      ),
+    );
+    _syncAnimation(bgSlice.auroraFlow, disableAnimations);
+
+    final bg = AppBackgrounds.byId(
+      bgSlice.backgroundId,
+      customPath: bgSlice.customBackgroundPath,
+    );
     final hasBg = bg.id != 'none';
     final glass = AppGlassTheme.of(context);
     final seed = Theme.of(context).colorScheme.primary;
     final isDark = !glass.isLight;
-
-    final mq = MediaQuery.of(context);
-    final decodeWidth = (mq.size.width * mq.devicePixelRatio).round().clamp(480, 1440);
 
     Widget? wallpaperLayer;
     if (hasBg) {
@@ -74,14 +107,13 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
           ? Image.file(
               File(bg.customPath!),
               fit: BoxFit.cover,
-              cacheWidth: decodeWidth,
               filterQuality: FilterQuality.medium,
               gaplessPlayback: true,
+              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
             )
           : Image.asset(
               bg.asset,
               fit: BoxFit.cover,
-              cacheWidth: decodeWidth,
               filterQuality: FilterQuality.medium,
               gaplessPlayback: true,
             );
@@ -106,16 +138,16 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
         ),
         if (wallpaperLayer != null) Positioned.fill(child: wallpaperLayer),
         // Diffused ambient light orbs & flowing aurora layer.
-        if (theme.auroraFlow)
+        if (bgSlice.auroraFlow)
           Positioned.fill(
             child: IgnorePointer(
               child: RepaintBoundary(
-                child: AnimatedBuilder(
-                  animation: _controller,
-                  builder: (context, _) {
+                child: ValueListenableBuilder<double>(
+                  valueListenable: _pacedProgress,
+                  builder: (context, progress, _) {
                     return CustomPaint(
                       painter: _AuroraGlowPainter(
-                        progress: _controller.value,
+                        progress: progress,
                         seed: seed,
                         isDark: isDark,
                         hasWallpaper: hasBg,
@@ -145,22 +177,24 @@ class _AuroraGlowPainter extends CustomPainter {
   final bool isDark;
   final bool hasWallpaper;
 
+  static const _orbStops = [0.0, 0.48, 1.0];
+  static const _sweepStops = [0.0, 0.55, 1.0];
+
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
 
     final t = progress * math.pi * 2;
+    final sinT = math.sin(t);
+    final cosT = math.cos(t);
     final atten = hasWallpaper ? 0.55 : 1.0;
 
-    // Strictly integer angular frequencies (1*t, 2*t) guarantee progress=0.0
-    // and progress=1.0 match identically in both position and velocity for a
-    // seamless infinite loop.
     // Orb 1: Primary seed color drifting top-left <-> center
     _paintOrb(
       canvas,
       center: Offset(
-        size.width * (0.20 + 0.14 * math.sin(t)),
-        size.height * (0.16 + 0.10 * math.cos(t)),
+        size.width * (0.20 + 0.14 * sinT),
+        size.height * (0.16 + 0.10 * cosT),
       ),
       radius: size.width * 0.62,
       color: seed.withValues(alpha: (isDark ? 0.38 : 0.34) * atten),
@@ -204,8 +238,8 @@ class _AuroraGlowPainter extends CustomPainter {
 
     // Diagonal flowing aurora sweep across the center
     final sweepCenter = Offset(
-      size.width * (0.50 + 0.22 * math.sin(t)),
-      size.height * (0.48 + 0.14 * math.cos(t)),
+      size.width * (0.50 + 0.22 * sinT),
+      size.height * (0.48 + 0.14 * cosT),
     );
     final sweepRect = Rect.fromCenter(
       center: sweepCenter,
@@ -221,7 +255,7 @@ class _AuroraGlowPainter extends CustomPainter {
               .withValues(alpha: (isDark ? 0.12 : 0.10) * atten),
           Colors.transparent,
         ],
-        stops: const [0.0, 0.55, 1.0],
+        stops: _sweepStops,
       ).createShader(sweepRect);
     canvas.drawOval(sweepRect, sweepPaint);
   }
@@ -240,7 +274,7 @@ class _AuroraGlowPainter extends CustomPainter {
           color.withValues(alpha: color.a * 0.38),
           color.withValues(alpha: 0.0),
         ],
-        stops: const [0.0, 0.48, 1.0],
+        stops: _orbStops,
       ).createShader(rect);
     canvas.drawCircle(center, radius, paint);
   }

@@ -57,7 +57,6 @@ class SearchPage extends ConsumerStatefulWidget {
 class _SearchPageState extends ConsumerState<SearchPage> {
   late SearchTarget _target = widget.initialTarget ?? SearchTarget.vn;
   final _termController = TextEditingController();
-  final _compactController = TextEditingController();
   final _scrollController = ScrollController();
 
   final List<dynamic> _items = [];
@@ -68,8 +67,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   int _epoch = 0;
   CancelToken? _cancelToken;
   Object? _activeFilters;
+  String _activeTerm = '';
   bool _showAdvanced = false;
-  bool _headerCollapsed = false;
+  final ValueNotifier<bool> _headerCollapsed = ValueNotifier<bool>(false);
 
   // ---- VN 高级筛选状态 ----
   String? _language;
@@ -104,6 +104,15 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   final _traitController = TextEditingController(); // 如 i1
   final _seiyuuController = TextEditingController(); // 如 s81
   final _vnController = TextEditingController(); // 如 v17
+  final _heightMinCtrl = TextEditingController();
+  final _heightMaxCtrl = TextEditingController();
+  final _weightMinCtrl = TextEditingController();
+  final _weightMaxCtrl = TextEditingController();
+  final _ageMinCtrl = TextEditingController();
+  final _ageMaxCtrl = TextEditingController();
+  final _bustMinCtrl = TextEditingController();
+  final _waistMinCtrl = TextEditingController();
+  final _hipsMinCtrl = TextEditingController();
 
   static const _languages = <_DropdownOption>[
     _DropdownOption(label: '全部', value: null),
@@ -241,8 +250,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   @override
   void dispose() {
     _cancelToken?.cancel('disposed');
+    _headerCollapsed.dispose();
     _termController.dispose();
-    _compactController.dispose();
     _scrollController.dispose();
     _tagController.dispose();
     _devController.dispose();
@@ -251,6 +260,15 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     _traitController.dispose();
     _seiyuuController.dispose();
     _vnController.dispose();
+    _heightMinCtrl.dispose();
+    _heightMaxCtrl.dispose();
+    _weightMinCtrl.dispose();
+    _weightMaxCtrl.dispose();
+    _ageMinCtrl.dispose();
+    _ageMaxCtrl.dispose();
+    _bustMinCtrl.dispose();
+    _waistMinCtrl.dispose();
+    _hipsMinCtrl.dispose();
     super.dispose();
   }
 
@@ -258,7 +276,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     if (_scrollController.position.pixels >=
             _scrollController.position.maxScrollExtent - 650 &&
         !_loading &&
-        _hasMore) {
+        _hasMore &&
+        _error == null) {
       _loadMore();
     }
   }
@@ -268,6 +287,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     if (target == _target) return;
     _cancelToken?.cancel('target switched');
     _epoch++;
+    _headerCollapsed.value = false;
     setState(() {
       _target = target;
       _items.clear();
@@ -275,9 +295,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       _loading = false;
       _error = null;
       _activeFilters = null;
+      _activeTerm = '';
       _page = 1;
       _showAdvanced = false;
-      _headerCollapsed = false;
     });
   }
 
@@ -393,46 +413,48 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   Future<void> _runSearch() async {
     _cancelToken?.cancel('new search');
     _epoch++;
-    setState(() {
-      _items.clear();
-      _page = 1;
-      _hasMore = true;
-      _error = null;
-      switch (_target) {
-        case SearchTarget.vn:
-          _activeFilters = _buildVnFilters();
-          break;
-        case SearchTarget.character:
-          _activeFilters = _buildCharacterFilters();
-          break;
-        default:
-          // 其它目标只把搜索词作为 filter。
-          final term = _termController.text.trim();
-          _activeFilters = term.isEmpty ? null : ['search', '=', term];
-      }
-    });
-    await _fetch();
+    _activeTerm = _termController.text.trim();
+    switch (_target) {
+      case SearchTarget.vn:
+        _activeFilters = _buildVnFilters();
+        break;
+      case SearchTarget.character:
+        _activeFilters = _buildCharacterFilters();
+        break;
+      default:
+        // 其它目标只把搜索词作为 filter。
+        _activeFilters =
+            _activeTerm.isEmpty ? null : ['search', '=', _activeTerm];
+    }
+    await _fetch(reset: true);
   }
 
   Future<void> _loadMore() async {
     if (_loading || !_hasMore) return;
-    _page += 1;
-    await _fetch();
+    await _fetch(reset: false);
   }
 
-  Future<void> _fetch() async {
+  Future<void> _fetch({required bool reset}) async {
     final epoch = _epoch;
     final token = CancelToken();
     _cancelToken = token;
+    final targetPage = reset ? 1 : _page + 1;
     setState(() {
       _loading = true;
       _error = null;
+      if (reset) {
+        _items.clear();
+        _page = 1;
+        _hasMore = true;
+      }
     });
     try {
-      final dynamic result = await _runQuery(cancelToken: token);
+      final dynamic result =
+          await _runQuery(page: targetPage, cancelToken: token);
       if (!mounted || epoch != _epoch) return;
       setState(() {
         _items.addAll(result.results as List);
+        _page = targetPage;
         _hasMore = result.more as bool;
         _loading = false;
       });
@@ -448,6 +470,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   /// Dispatches the query to the endpoint matching the current [_target].
   Future<dynamic> _runQuery({
+    required int page,
     bool compactFilters = false,
     CancelToken? cancelToken,
   }) async {
@@ -463,7 +486,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                   _sort == 'released' ||
                   _sort == 'id',
               results: 20,
-              page: _page,
+              page: page,
               compactFilters: compactFilters,
               normalizedFilters: compactFilters,
               cancelToken: cancelToken,
@@ -474,7 +497,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               fields: CharacterEndpoint.listFields,
               sort: _charSort,
               results: 20,
-              page: _page,
+              page: page,
               cancelToken: cancelToken,
             );
       case SearchTarget.producer:
@@ -483,7 +506,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               fields: 'name, original, lang, type',
               sort: 'searchrank',
               results: 20,
-              page: _page,
+              page: page,
               cancelToken: cancelToken,
             );
       case SearchTarget.staff:
@@ -498,7 +521,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               fields: 'aid, ismain, name, original, lang, gender',
               sort: 'searchrank',
               results: 20,
-              page: _page,
+              page: page,
               cancelToken: cancelToken,
             );
       case SearchTarget.release:
@@ -508,23 +531,25 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                   'title, alttitle, released, platforms, official, freeware',
               sort: 'searchrank',
               results: 20,
-              page: _page,
+              page: page,
               cancelToken: cancelToken,
             );
       case SearchTarget.tag:
         return ref.read(tagEndpointProvider).search(
-              _termController.text.trim(),
-              page: _page,
+              _activeTerm,
+              page: page,
               results: 20,
               fields: 'name, category, vn_count, searchable',
+              cancelToken: cancelToken,
             );
       case SearchTarget.trait:
         return ref.read(traitEndpointProvider).search(
-              _termController.text.trim(),
-              page: _page,
+              _activeTerm,
+              page: page,
               results: 20,
               fields:
                   'name, group_id, group_name, char_count, searchable, sexual',
+              cancelToken: cancelToken,
             );
     }
   }
@@ -564,6 +589,15 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       _traitController.clear();
       _seiyuuController.clear();
       _vnController.clear();
+      _heightMinCtrl.clear();
+      _heightMaxCtrl.clear();
+      _weightMinCtrl.clear();
+      _weightMaxCtrl.clear();
+      _ageMinCtrl.clear();
+      _ageMaxCtrl.clear();
+      _bustMinCtrl.clear();
+      _waistMinCtrl.clear();
+      _hipsMinCtrl.clear();
     });
   }
 
@@ -575,18 +609,25 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final l10n = ref.watch(l10nProvider);
     final scheme = Theme.of(context).colorScheme;
     final glass = AppGlassTheme.of(context);
-    final auroraFlow =
-        ref.watch(themeNotifierProvider.select((s) => s.auroraFlow));
-    final autoCollapse =
-        ref.watch(themeNotifierProvider.select((s) => s.autoCollapseTopBar));
-    final collapsed = autoCollapse && _headerCollapsed && !_showAdvanced;
+    final prefs = ref.watch(
+      themeNotifierProvider.select(
+        (s) => (s.auroraFlow, s.autoCollapseTopBar, s.effectiveVnCardColumns),
+      ),
+    );
+    final auroraFlow = prefs.$1;
+    final autoCollapse = prefs.$2;
+    final columns = prefs.$3;
 
     return Scaffold(
       appBar: AppBar(title: Text(l10n.tr('search'))),
       body: Column(
         children: [
-          CollapsibleHeader(
-            collapsed: collapsed,
+          ValueListenableBuilder<bool>(
+            valueListenable: _headerCollapsed,
+            builder: (context, isCollapsed, child) => CollapsibleHeader(
+              collapsed: autoCollapse && isCollapsed && !_showAdvanced,
+              child: child!,
+            ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -679,8 +720,18 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                               tooltip: '清空',
                               visualDensity: VisualDensity.compact,
                               onPressed: () {
+                                _cancelToken?.cancel('cleared');
+                                _epoch++;
                                 _termController.clear();
-                                setState(() => _items.clear());
+                                setState(() {
+                                  _items.clear();
+                                  _loading = false;
+                                  _page = 1;
+                                  _hasMore = true;
+                                  _error = null;
+                                  _activeFilters = null;
+                                  _activeTerm = '';
+                                });
                               },
                             );
                           },
@@ -708,15 +759,15 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               onNotification: (n) {
                 final next = resolveHeaderCollapsedOnScroll(
                   n,
-                  currentCollapsed: _headerCollapsed,
+                  currentCollapsed: _headerCollapsed.value,
                   autoCollapse: autoCollapse,
                 );
-                if (next != null && next != _headerCollapsed) {
-                  setState(() => _headerCollapsed = next);
+                if (next != null && next != _headerCollapsed.value) {
+                  _headerCollapsed.value = next;
                 }
                 return false;
               },
-              child: _buildList(),
+              child: _buildList(columns),
             ),
           ),
         ],
@@ -960,43 +1011,43 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             const SizedBox(height: 8),
             _rangeRow(
               '身高 (cm)',
-              _charHeightMin,
-              _charHeightMax,
-              (v) => setState(() => _charHeightMin = v),
-              (v) => setState(() => _charHeightMax = v),
+              _heightMinCtrl,
+              _heightMaxCtrl,
+              (v) => _charHeightMin = v,
+              (v) => _charHeightMax = v,
             ),
             const SizedBox(height: 8),
             _rangeRow(
               '体重 (kg)',
-              _charWeightMin,
-              _charWeightMax,
-              (v) => setState(() => _charWeightMin = v),
-              (v) => setState(() => _charWeightMax = v),
+              _weightMinCtrl,
+              _weightMaxCtrl,
+              (v) => _charWeightMin = v,
+              (v) => _charWeightMax = v,
             ),
             const SizedBox(height: 8),
             _rangeRow(
               '年龄',
-              _charAgeMin,
-              _charAgeMax,
-              (v) => setState(() => _charAgeMin = v),
-              (v) => setState(() => _charAgeMax = v),
+              _ageMinCtrl,
+              _ageMaxCtrl,
+              (v) => _charAgeMin = v,
+              (v) => _charAgeMax = v,
             ),
             const SizedBox(height: 8),
             Row(
               children: [
                 Expanded(
-                  child: _numField('胸围 ≥', _charBustMin,
-                      (v) => setState(() => _charBustMin = v)),
+                  child: _numField(
+                      '胸围 ≥', _bustMinCtrl, (v) => _charBustMin = v),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: _numField('腰围 ≥', _charWaistMin,
-                      (v) => setState(() => _charWaistMin = v)),
+                  child: _numField(
+                      '腰围 ≥', _waistMinCtrl, (v) => _charWaistMin = v),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: _numField('臀围 ≥', _charHipsMin,
-                      (v) => setState(() => _charHipsMin = v)),
+                  child: _numField(
+                      '臀围 ≥', _hipsMinCtrl, (v) => _charHipsMin = v),
                 ),
               ],
             ),
@@ -1103,8 +1154,13 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     );
   }
 
-  Widget _numField(String label, int? value, ValueChanged<int?> onChanged) {
+  Widget _numField(
+    String label,
+    TextEditingController controller,
+    ValueChanged<int?> onChanged,
+  ) {
     return TextField(
+      controller: controller,
       keyboardType: TextInputType.number,
       decoration: InputDecoration(
         labelText: label,
@@ -1112,33 +1168,33 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         border: const OutlineInputBorder(),
       ),
       onChanged: (v) {
-        final n = int.tryParse(v.trim());
-        onChanged(v.trim().isEmpty ? null : n);
+        final trimmed = v.trim();
+        onChanged(trimmed.isEmpty ? null : int.tryParse(trimmed));
       },
     );
   }
 
   Widget _rangeRow(
     String label,
-    int? min,
-    int? max,
+    TextEditingController minCtrl,
+    TextEditingController maxCtrl,
     ValueChanged<int?> onMin,
     ValueChanged<int?> onMax,
   ) {
     return Row(
       children: [
         Expanded(
-          child: _numField('$label ≥', min, onMin),
+          child: _numField('$label ≥', minCtrl, onMin),
         ),
         const SizedBox(width: 8),
         Expanded(
-          child: _numField('$label ≤', max, onMax),
+          child: _numField('$label ≤', maxCtrl, onMax),
         ),
       ],
     );
   }
 
-  Widget _buildList() {
+  Widget _buildList(int columns) {
     if (_items.isEmpty && !_loading && _error == null) {
       return Center(
         child: Column(
@@ -1168,9 +1224,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     }
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     if (_target == SearchTarget.vn) {
-      final columns = ref.watch(
-        themeNotifierProvider.select((s) => s.effectiveVnCardColumns),
-      );
       return VnCardGridList(
         controller: _scrollController,
         scrollCacheExtent: const ScrollCacheExtent.pixels(600),
@@ -1178,6 +1231,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         itemCount: _items.length,
         columns: columns,
         hasMore: _hasMore,
+        errorText: _error != null ? '加载更多失败，请重试' : null,
+        onRetryMore: _loadMore,
         itemBuilder: (context, i) {
           final vn = _items[i] as Vn;
           return VnCard(
@@ -1188,13 +1243,26 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         },
       );
     }
+    final showFooter = _hasMore || _loading || _error != null;
     return ListView.builder(
       controller: _scrollController,
       scrollCacheExtent: const ScrollCacheExtent.pixels(600),
       padding: EdgeInsets.only(top: 4, bottom: bottomInset + 104),
-      itemCount: _items.length + (_hasMore ? 1 : 0),
+      itemCount: _items.length + (showFooter ? 1 : 0),
       itemBuilder: (context, i) {
         if (i >= _items.length) {
+          if (_error != null) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Center(
+                child: FilledButton.tonalIcon(
+                  onPressed: _loadMore,
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text('加载失败，点击重试'),
+                ),
+              ),
+            );
+          }
           return const Padding(
             padding: EdgeInsets.all(16),
             child: Center(child: CircularProgressIndicator()),
@@ -1244,9 +1312,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           onTap: () => context.push('/character/${item.id}'),
         );
       case SearchTarget.producer:
+        final pName = (item.name as String?)?.trim() ?? '';
         return _GenericResultTile(
           leading: CircleAvatar(
-            child: Text((item.name ?? '?').substring(0, 1)),
+            child: Text(pName.isNotEmpty ? pName.substring(0, 1) : '?'),
           ),
           title: item.name ?? '',
           subtitle: [

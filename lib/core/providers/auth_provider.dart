@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../api/vndb_client.dart';
 import '../constants/app_constants.dart';
 import '../models/user_info.dart';
+import '../services/vndb_web_length_service.dart';
 import 'client_provider.dart';
 import 'prefs_provider.dart';
 
@@ -32,7 +33,8 @@ class AuthState {
   final AuthStatus status;
   final String? error;
 
-  bool get isAuthenticated => user != null && token != null;
+  bool get isAuthenticated =>
+      user != null && (token != null || status == AuthStatus.authenticated);
   bool get canWriteList => user?.canWriteList ?? false;
 
   AuthState copyWith({
@@ -66,8 +68,18 @@ class AuthNotifier extends StateNotifier<AuthState> {
     };
     if (state.status == AuthStatus.authenticated && state.token != null) {
       Future.microtask(() => _verifyInBackground(state.token!));
+    } else if (state.status == AuthStatus.authenticated &&
+        preloaded.hasDeferredToken) {
+      // Cold start fast path: UI mounted immediately from cached user metadata;
+      // hydrate API token from KeyStore asynchronously and gate authenticated calls.
+      final hydration = _hydrateDeferredToken();
+      _client.attachTokenHydration(hydration);
     } else if (state.status == AuthStatus.loading && state.token != null) {
       Future.microtask(() => _applyToken(state.token!));
+    } else if (state.status == AuthStatus.loading &&
+        preloaded.hasDeferredToken) {
+      final hydration = _hydrateDeferredToken();
+      _client.attachTokenHydration(hydration);
     }
   }
 
@@ -90,7 +102,45 @@ class AuthNotifier extends StateNotifier<AuthState> {
       }
       return AuthState(token: token, status: AuthStatus.loading);
     }
+    if (preloaded.hasDeferredToken) {
+      final user = preloaded.user;
+      if (user != null && user.id.isNotEmpty) {
+        return AuthState(
+          user: user,
+          status: AuthStatus.authenticated,
+        );
+      }
+      return const AuthState(status: AuthStatus.loading);
+    }
     return const AuthState(status: AuthStatus.unauthenticated);
+  }
+
+  Future<void> _hydrateDeferredToken() async {
+    String? token;
+    try {
+      token = await _storage.read(key: AppConstants.tokenKey);
+    } catch (_) {
+      token = null;
+    }
+    if (!mounted) return;
+    final clean = token?.trim();
+    if (clean == null || clean.isEmpty) {
+      await _prefs.setBool(AppConstants.hasSavedTokenKey, false);
+      if (!mounted) return;
+      state = const AuthState(status: AuthStatus.unauthenticated);
+      return;
+    }
+    _client.setToken(clean);
+    if (state.user != null && state.user!.id.isNotEmpty) {
+      state = AuthState(
+        token: clean,
+        user: state.user,
+        status: AuthStatus.authenticated,
+      );
+      Future.microtask(() => _verifyInBackground(clean));
+    } else {
+      Future.microtask(() => _applyToken(clean));
+    }
   }
 
   Future<void> _verifyInBackground(String token) async {
@@ -158,6 +208,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
       final user = UserInfo.fromJson(json);
       _client.setToken(token);
       await _storage.write(key: AppConstants.tokenKey, value: token);
+      await _prefs.setBool(AppConstants.hasSavedTokenKey, true);
       await _persistUserMetaIfChanged(user);
       if (!mounted) return;
       state = AuthState(
@@ -242,6 +293,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
             (_) {},
             onError: (_, __) {},
           ),
+      VndbWebLengthService.clearAllWebSessionData(),
+      _prefs.setBool(AppConstants.hasSavedTokenKey, false),
       _prefs.remove(AppConstants.userIdKey),
       _prefs.remove(AppConstants.usernameKey),
       _prefs.remove(AppConstants.userPermissionsKey),

@@ -5,11 +5,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/endpoints/vn_endpoint.dart';
 import '../constants/app_constants.dart';
+import '../providers/cache_utils.dart';
 import '../providers/endpoints_provider.dart';
 import '../providers/prefs_provider.dart';
 
-/// A producer the user follows. Tracks the timestamp of the last new-work
-/// check so that only releases dated after that point generate notifications.
+/// A producer the user follows.
 class FollowedProducer {
   const FollowedProducer({
     required this.id,
@@ -20,10 +20,6 @@ class FollowedProducer {
 
   final String id;
   final String name;
-  /// MillisecondsSinceEpoch of the last check for new works. When the user
-  /// first follows a producer this is set to "now"; after each check it is
-  /// updated to the check time so subsequent checks only surface newer
-  /// releases.
   final int lastSeenAt;
   final int followedAt;
 
@@ -55,6 +51,17 @@ class FollowedProducer {
       followedAt: json['followedAt'] as int? ?? 0,
     );
   }
+
+  @override
+  bool operator ==(Object other) =>
+      other is FollowedProducer &&
+      other.id == id &&
+      other.name == name &&
+      other.lastSeenAt == lastSeenAt &&
+      other.followedAt == followedAt;
+
+  @override
+  int get hashCode => Object.hash(id, name, lastSeenAt, followedAt);
 }
 
 /// A notification about a new work from a followed producer.
@@ -70,7 +77,6 @@ class ProducerNotification {
     this.read = false,
   });
 
-  /// Unique id: `notif_<vnId>_<producerId>`.
   final String id;
   final String producerId;
   final String producerName;
@@ -118,8 +124,6 @@ class ProducerNotification {
   }
 }
 
-/// Formats a millisecond timestamp as `YYYY-MM-DD` for the VNDB `released`
-/// filter, which accepts partial date strings.
 String _millisToDateStr(int millis) {
   final dt = DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true);
   final y = dt.year.toString();
@@ -128,7 +132,6 @@ String _millisToDateStr(int millis) {
   return '$y-$m-$d';
 }
 
-/// Formats a millisecond timestamp as `YYYY-MM-DD HH:mm` for display.
 String _millisToDisplay(int millis) {
   final dt = DateTime.fromMillisecondsSinceEpoch(millis);
   final y = dt.year.toString();
@@ -139,11 +142,7 @@ String _millisToDisplay(int millis) {
   return '$y-$m-$d $h:$min';
 }
 
-/// State notifier owning the followed-producers list and the notifications.
-///
-/// Both collections are loaded synchronously from [SharedPreferences] to avoid
-/// startup races, and new-work checks are batched and rate-limited with a
-/// 30-minute cooldown.
+/// State notifier owning the followed-producers list and bounded notifications.
 class FollowService extends StateNotifier<FollowState> {
   FollowService(this._vnEndpoint, this._prefs) : super(_readInitial(_prefs));
 
@@ -153,10 +152,14 @@ class FollowService extends StateNotifier<FollowState> {
 
   static const Duration _checkCooldown = Duration(minutes: 30);
   static const int _batchSize = 20;
+  static const int _maxConcurrentChunks = 2;
+  static const int _maxNotifications = 150;
 
   static FollowState _readInitial(SharedPreferences prefs) {
-    final followedRaw = prefs.getString(AppConstants.followedProducersKey);
-    final notifRaw = prefs.getString(AppConstants.producerNotificationsKey);
+    final followedRaw =
+        SwrFileStore.readSync(AppConstants.followedProducersKey, prefs);
+    final notifRaw =
+        SwrFileStore.readSync(AppConstants.producerNotificationsKey, prefs);
     final followed = <FollowedProducer>[];
     if (followedRaw != null && followedRaw.isNotEmpty) {
       try {
@@ -164,9 +167,7 @@ class FollowService extends StateNotifier<FollowState> {
         followed.addAll(
           list.map((e) => FollowedProducer.fromJson(e as Map<String, dynamic>)),
         );
-      } catch (_) {
-        // Ignore corrupt stored JSON.
-      }
+      } catch (_) {}
     }
     final notifs = <ProducerNotification>[];
     if (notifRaw != null && notifRaw.isNotEmpty) {
@@ -177,21 +178,24 @@ class FollowService extends StateNotifier<FollowState> {
             (e) => ProducerNotification.fromJson(e as Map<String, dynamic>),
           ),
         );
-      } catch (_) {
-        // Ignore corrupt stored JSON.
-      }
+      } catch (_) {}
     }
     return FollowState(followed: followed, notifications: notifs);
   }
 
-  Future<void> _persist() async {
-    await _prefs.setString(
+  Future<void> _persistFollowed() async {
+    await SwrFileStore.writeAsync(
       AppConstants.followedProducersKey,
       jsonEncode(state.followed.map((e) => e.toJson()).toList()),
+      _prefs,
     );
-    await _prefs.setString(
+  }
+
+  Future<void> _persistNotifications() async {
+    await SwrFileStore.writeAsync(
       AppConstants.producerNotificationsKey,
       jsonEncode(state.notifications.map((e) => e.toJson()).toList()),
+      _prefs,
     );
   }
 
@@ -212,7 +216,7 @@ class FollowService extends StateNotifier<FollowState> {
       followed: [...state.followed, entry],
       notifications: state.notifications,
     );
-    await _persist();
+    await _persistFollowed();
   }
 
   Future<void> unfollow(String producerId) async {
@@ -220,10 +224,9 @@ class FollowService extends StateNotifier<FollowState> {
       followed: state.followed.where((p) => p.id != producerId).toList(),
       notifications: state.notifications,
     );
-    await _persist();
+    await _persistFollowed();
   }
 
-  /// Marks all notifications as read (clears the red-dot badge).
   Future<void> markAllRead() async {
     if (state.notifications.every((n) => n.read)) return;
     state = FollowState(
@@ -231,7 +234,7 @@ class FollowService extends StateNotifier<FollowState> {
       notifications:
           state.notifications.map((n) => n.copyWith(read: true)).toList(),
     );
-    await _persist();
+    await _persistNotifications();
   }
 
   Future<void> dismissNotification(String notificationId) async {
@@ -241,7 +244,7 @@ class FollowService extends StateNotifier<FollowState> {
           .where((n) => n.id != notificationId)
           .toList(),
     );
-    await _persist();
+    await _persistNotifications();
   }
 
   Future<void> clearAllNotifications() async {
@@ -249,11 +252,11 @@ class FollowService extends StateNotifier<FollowState> {
       followed: state.followed,
       notifications: const [],
     );
-    await _persist();
+    await _persistNotifications();
   }
 
-  /// Checks followed producers in batches for VNs released after their last
-  /// check time. Respects a 30-minute cooldown unless [force] is true.
+  /// Checks followed producers in date-clustered batches (bounded concurrency
+  /// = 2) for VNs released after each producer's last check time.
   Future<int> checkForNewWorks({bool force = false}) async {
     if (_checking) return 0;
     final currentFollowed = state.followed;
@@ -270,77 +273,102 @@ class FollowService extends StateNotifier<FollowState> {
     _checking = true;
     int newCount = 0;
     try {
+      // Cluster producers by lastSeenAt so one stale producer does not widen
+      // the release-date filter window for fresh producers.
+      final sorted = List<FollowedProducer>.from(currentFollowed)
+        ..sort((a, b) => a.lastSeenAt.compareTo(b.lastSeenAt));
       final chunks = <List<FollowedProducer>>[];
-      for (var i = 0; i < currentFollowed.length; i += _batchSize) {
-        final end = (i + _batchSize).clamp(0, currentFollowed.length);
-        chunks.add(currentFollowed.sublist(i, end));
+      for (var i = 0; i < sorted.length; i += _batchSize) {
+        final end = (i + _batchSize).clamp(0, sorted.length);
+        chunks.add(sorted.sublist(i, end));
       }
 
       final newNotifs = <ProducerNotification>[];
       final updatedById = <String, FollowedProducer>{
         for (final p in currentFollowed) p.id: p,
       };
+      var succeededChunks = 0;
+      var cursor = 0;
 
-      await Future.wait(chunks.map((chunk) async {
-        try {
-          var minThreshold = now;
-          final dateByProducer = <String, String>{};
-          for (final p in chunk) {
-            final threshold = p.lastSeenAt > 0 ? p.lastSeenAt : now;
-            if (threshold < minThreshold) minThreshold = threshold;
-            dateByProducer[p.id] = _millisToDateStr(threshold);
-          }
-          final minDateStr = _millisToDateStr(minThreshold);
-          final Object devFilter = chunk.length == 1
-              ? ['developer', '=', ['id', '=', chunk.first.id]]
-              : [
-                  'or',
-                  ...chunk.map((p) => ['developer', '=', ['id', '=', p.id]]),
-                ];
-
-          final result = await _vnEndpoint.query(
-            filters: [
-              'and',
-              devFilter,
-              ['released', '>=', minDateStr],
-            ],
-            fields: 'title, released, developers{id}',
-            sort: 'released',
-            reverse: true,
-            results: 100,
-            page: 1,
-          );
-
-          final chunkById = {for (final p in chunk) p.id: p};
-          for (final vn in result.results) {
-            for (final dev in vn.developers) {
-              final producer = chunkById[dev.id];
-              if (producer == null) continue;
-              final pDateStr = dateByProducer[producer.id]!;
-              if (vn.released != null &&
-                  vn.released!.compareTo(pDateStr) < 0) {
-                continue;
-              }
-              newNotifs.add(ProducerNotification(
-                id: 'notif_${vn.id}_${producer.id}',
-                producerId: producer.id,
-                producerName: producer.name,
-                vnId: vn.id,
-                vnTitle: vn.title,
-                released: vn.released,
-                createdAt: now,
-              ));
+      Future<void> worker() async {
+        while (true) {
+          final idx = cursor++;
+          if (idx >= chunks.length) break;
+          final chunk = chunks[idx];
+          try {
+            var minThreshold = now;
+            final dateByProducer = <String, String>{};
+            for (final p in chunk) {
+              final threshold = p.lastSeenAt > 0 ? p.lastSeenAt : now;
+              if (threshold < minThreshold) minThreshold = threshold;
+              dateByProducer[p.id] = _millisToDateStr(threshold);
             }
+            final minDateStr = _millisToDateStr(minThreshold);
+            final Object devFilter = chunk.length == 1
+                ? ['developer', '=', ['id', '=', chunk.first.id]]
+                : [
+                    'or',
+                    ...chunk.map((p) => ['developer', '=', ['id', '=', p.id]]),
+                  ];
+
+            final chunkById = {for (final p in chunk) p.id: p};
+            var page = 1;
+            while (page <= 3) {
+              final result = await _vnEndpoint.query(
+                filters: [
+                  'and',
+                  devFilter,
+                  ['released', '>=', minDateStr],
+                ],
+                fields: 'title, released, developers{id}',
+                sort: 'released',
+                reverse: true,
+                results: 100,
+                page: page,
+              );
+              for (final vn in result.results) {
+                for (final dev in vn.developers) {
+                  final producer = chunkById[dev.id];
+                  if (producer == null) continue;
+                  final pDateStr = dateByProducer[producer.id]!;
+                  if (vn.released != null &&
+                      vn.released!.compareTo(pDateStr) < 0) {
+                    continue;
+                  }
+                  newNotifs.add(ProducerNotification(
+                    id: 'notif_${vn.id}_${producer.id}',
+                    producerId: producer.id,
+                    producerName: producer.name,
+                    vnId: vn.id,
+                    vnTitle: vn.title,
+                    released: vn.released,
+                    createdAt: now,
+                  ));
+                }
+              }
+              if (!result.more) break;
+              page++;
+            }
+            for (final p in chunk) {
+              updatedById[p.id] = p.copyWith(lastSeenAt: now);
+            }
+            succeededChunks++;
+          } catch (_) {
+            // Network/API errors for a chunk shouldn't abort other chunks.
           }
-          for (final p in chunk) {
-            updatedById[p.id] = p.copyWith(lastSeenAt: now);
-          }
-        } catch (_) {
-          // Network/API errors for a chunk shouldn't abort other chunks.
         }
-      }));
+      }
+
+      final workerCount = chunks.length < _maxConcurrentChunks
+          ? chunks.length
+          : _maxConcurrentChunks;
+      await Future.wait(List.generate(workerCount, (_) => worker()));
 
       if (!mounted) return 0;
+      if (succeededChunks == 0) {
+        // Do not advance cooldown when every chunk failed (e.g. offline/429).
+        return 0;
+      }
 
       final updatedFollowed =
           state.followed.map((p) => updatedById[p.id] ?? p).toList();
@@ -353,13 +381,16 @@ class FollowService extends StateNotifier<FollowState> {
             newNotifs.where((n) => !existingIds.contains(n.id)).toList();
         if (toAdd.isNotEmpty) {
           newCount = toAdd.length;
-          final merged = [...toAdd, ...existing]
+          var merged = [...toAdd, ...existing]
             ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+          if (merged.length > _maxNotifications) {
+            merged = merged.sublist(0, _maxNotifications);
+          }
           state = FollowState(
             followed: updatedFollowed,
             notifications: merged,
           );
-          await _persist();
+          await Future.wait([_persistFollowed(), _persistNotifications()]);
           return newCount;
         }
       }
@@ -368,7 +399,7 @@ class FollowService extends StateNotifier<FollowState> {
         followed: updatedFollowed,
         notifications: state.notifications,
       );
-      await _persist();
+      await _persistFollowed();
     } finally {
       _checking = false;
     }

@@ -20,40 +20,10 @@ Future<void> showFriendAliasDialog(
   WidgetRef ref,
   FollowedFriend friend,
 ) async {
-  final controller = TextEditingController(text: friend.alias ?? '');
   final result = await showDialog<String>(
     context: context,
-    builder: (ctx) => AlertDialog(
-      title: Text('修改备注 · ${friend.username}'),
-      content: TextField(
-        controller: controller,
-        autofocus: true,
-        maxLength: 32,
-        decoration: const InputDecoration(
-          hintText: '输入本地备注名（留空则恢复原用户名）',
-          border: OutlineInputBorder(),
-          isDense: true,
-        ),
-        onSubmitted: (v) => Navigator.pop(ctx, v),
-      ),
-      actions: [
-        if (friend.hasAlias)
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, ''),
-            child: const Text('清除备注'),
-          ),
-        TextButton(
-          onPressed: () => Navigator.pop(ctx),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(ctx, controller.text),
-          child: const Text('保存'),
-        ),
-      ],
-    ),
+    builder: (ctx) => _FriendAliasDialog(friend: friend),
   );
-  controller.dispose();
   if (result == null) return;
   await ref.read(friendServiceProvider.notifier).setAlias(friend.id, result);
   if (!context.mounted) return;
@@ -65,6 +35,58 @@ Future<void> showFriendAliasDialog(
       duration: const Duration(seconds: 2),
     ),
   );
+}
+
+class _FriendAliasDialog extends StatefulWidget {
+  const _FriendAliasDialog({required this.friend});
+  final FollowedFriend friend;
+
+  @override
+  State<_FriendAliasDialog> createState() => _FriendAliasDialogState();
+}
+
+class _FriendAliasDialogState extends State<_FriendAliasDialog> {
+  late final TextEditingController _controller =
+      TextEditingController(text: widget.friend.alias ?? '');
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('修改备注 · ${widget.friend.username}'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        maxLength: 32,
+        decoration: const InputDecoration(
+          hintText: '输入本地备注名（留空则恢复原用户名）',
+          border: OutlineInputBorder(),
+          isDense: true,
+        ),
+        onSubmitted: (v) => Navigator.pop(context, v),
+      ),
+      actions: [
+        if (widget.friend.hasAlias)
+          TextButton(
+            onPressed: () => Navigator.pop(context, ''),
+            child: const Text('清除备注'),
+          ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _controller.text),
+          child: const Text('保存'),
+        ),
+      ],
+    );
+  }
 }
 
 /// Lightweight friends hub with two tabs: followed friends roster & unified
@@ -81,8 +103,6 @@ class FriendsPage extends ConsumerStatefulWidget {
 class _FriendsPageState extends ConsumerState<FriendsPage>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
-  FriendActivityFilter _feedFilter = FriendActivityFilter.all;
-  String? _selectedFriendId;
 
   @override
   void initState() {
@@ -91,9 +111,7 @@ class _FriendsPageState extends ConsumerState<FriendsPage>
       length: 2,
       vsync: this,
       initialIndex: widget.initialTab.clamp(0, 1),
-    )..addListener(() {
-        if (mounted) setState(() {});
-      });
+    );
 
     // Respect 15-minute cooldown; silently refreshes if stale.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -124,20 +142,19 @@ class _FriendsPageState extends ConsumerState<FriendsPage>
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(friendServiceProvider);
+    final headerSlice = ref.watch(
+      friendServiceProvider.select((s) => (s.friends.length, s.isSyncingAll)),
+    );
+    final friendCount = headerSlice.$1;
+    final isSyncingAll = headerSlice.$2;
     final scheme = Theme.of(context).colorScheme;
-
-    // Clear selected friend filter if that friend was unfollowed.
-    if (_selectedFriendId != null && !state.isFollowing(_selectedFriendId!)) {
-      _selectedFriendId = null;
-    }
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('好友关注'),
         actions: [
-          if (state.friends.isNotEmpty)
-            state.isSyncingAll
+          if (friendCount > 0)
+            isSyncingAll
                 ? const Padding(
                     padding: EdgeInsets.symmetric(horizontal: 14),
                     child: SizedBox(
@@ -166,7 +183,7 @@ class _FriendsPageState extends ConsumerState<FriendsPage>
             child: SlidingPillTabStrip(
               items: [
                 SlidingPillTabItem(
-                  label: '好友 (${state.friends.length})',
+                  label: '好友 ($friendCount)',
                   icon: Icons.group_rounded,
                 ),
                 const SlidingPillTabItem(
@@ -183,8 +200,8 @@ class _FriendsPageState extends ConsumerState<FriendsPage>
             child: TabBarView(
               controller: _tabController,
               children: [
-                _buildRosterTab(context, state),
-                _buildFeedTab(context, state),
+                _FriendsRosterTab(onRefresh: () => _refreshAll(showToast: false)),
+                _FriendsFeedTab(onRefresh: () => _refreshAll(showToast: false)),
               ],
             ),
           ),
@@ -192,15 +209,33 @@ class _FriendsPageState extends ConsumerState<FriendsPage>
       ),
     );
   }
+}
 
-  Widget _buildRosterTab(BuildContext context, FriendsState state) {
+class _FriendsRosterTab extends ConsumerStatefulWidget {
+  const _FriendsRosterTab({required this.onRefresh});
+  final Future<void> Function() onRefresh;
+
+  @override
+  ConsumerState<_FriendsRosterTab> createState() => _FriendsRosterTabState();
+}
+
+class _FriendsRosterTabState extends ConsumerState<_FriendsRosterTab>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final state = ref.watch(friendServiceProvider);
     if (state.friends.isEmpty) {
-      return _buildEmptyState(context);
+      return const _FriendsEmptyState();
     }
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     return RefreshIndicator(
-      onRefresh: () => _refreshAll(showToast: false),
+      onRefresh: widget.onRefresh,
       child: ListView.builder(
+        key: const PageStorageKey('friends_roster_list'),
         padding: EdgeInsets.fromLTRB(12, 4, 12, bottomInset + 32),
         itemCount: state.friends.length + 1,
         itemBuilder: (context, i) {
@@ -218,27 +253,59 @@ class _FriendsPageState extends ConsumerState<FriendsPage>
             );
           }
           final friend = state.friends[i];
+          final summary = state.summaryFor(friend.id);
           return _FriendRosterCard(
             friend: friend,
-            playing: state.playingFor(friend.id),
-            latest: state.latestFor(friend.id),
-            averageVote: state.averageVoteFor(friend.id),
+            playing: summary.playing,
+            latest: summary.latest,
+            averageVote: summary.averageVote,
             isSyncing: state.syncingFriendIds.contains(friend.id),
           );
         },
       ),
     );
   }
+}
 
-  Widget _buildFeedTab(BuildContext context, FriendsState state) {
-    if (state.friends.isEmpty) {
-      return _buildEmptyState(context);
+class _FriendsFeedTab extends ConsumerStatefulWidget {
+  const _FriendsFeedTab({required this.onRefresh});
+  final Future<void> Function() onRefresh;
+
+  @override
+  ConsumerState<_FriendsFeedTab> createState() => _FriendsFeedTabState();
+}
+
+class _FriendsFeedTabState extends ConsumerState<_FriendsFeedTab>
+    with AutomaticKeepAliveClientMixin {
+  FriendActivityFilter _feedFilter = FriendActivityFilter.all;
+  String? _selectedFriendId;
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final slice = ref.watch(
+      friendServiceProvider.select((s) => (s.friends, s.isSyncingAll)),
+    );
+    final friends = slice.$1;
+    final isSyncingAll = slice.$2;
+    if (friends.isEmpty) {
+      return const _FriendsEmptyState();
     }
 
-    final feed = state.buildActivityFeed(
-      friendId: _selectedFriendId,
-      filter: _feedFilter,
-      limit: 120,
+    if (_selectedFriendId != null &&
+        !friends.any((f) => f.id == _selectedFriendId)) {
+      _selectedFriendId = null;
+    }
+
+    final feed = ref.watch(
+      friendActivityFeedProvider((
+        friendId: _selectedFriendId,
+        filter: _feedFilter,
+        limit: 120,
+      )),
     );
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
@@ -263,7 +330,7 @@ class _FriendsPageState extends ConsumerState<FriendsPage>
           ),
         ),
         // Optional per-friend filter strip when following > 1 friend
-        if (state.friends.length > 1) ...[
+        if (friends.length > 1) ...[
           const SizedBox(height: 6),
           SizedBox(
             height: 34,
@@ -279,7 +346,7 @@ class _FriendsPageState extends ConsumerState<FriendsPage>
                   selected: _selectedFriendId == null,
                   onTap: () => setState(() => _selectedFriendId = null),
                 ),
-                for (final f in state.friends) ...[
+                for (final f in friends) ...[
                   const SizedBox(width: 6),
                   GlassChip(
                     label: f.displayName,
@@ -297,13 +364,13 @@ class _FriendsPageState extends ConsumerState<FriendsPage>
         const SizedBox(height: 6),
         Expanded(
           child: RefreshIndicator(
-            onRefresh: () => _refreshAll(showToast: false),
+            onRefresh: widget.onRefresh,
             child: feed.isEmpty
                 ? ListView(
                     padding: EdgeInsets.fromLTRB(24, 72, 24, bottomInset + 40),
                     children: [
                       Icon(
-                        state.isSyncingAll
+                        isSyncingAll
                             ? Icons.sync_rounded
                             : Icons.inbox_outlined,
                         size: 46,
@@ -311,9 +378,7 @@ class _FriendsPageState extends ConsumerState<FriendsPage>
                       ),
                       const SizedBox(height: 12),
                       Text(
-                        state.isSyncingAll
-                            ? '正在同步好友公开列表…'
-                            : '暂无符合条件的公开动态',
+                        isSyncingAll ? '正在同步好友公开列表…' : '暂无符合条件的公开动态',
                         textAlign: TextAlign.center,
                         style: Theme.of(context).textTheme.titleSmall,
                       ),
@@ -326,6 +391,7 @@ class _FriendsPageState extends ConsumerState<FriendsPage>
                     ],
                   )
                 : ListView.builder(
+                    key: const PageStorageKey('friends_feed_list'),
                     padding: EdgeInsets.fromLTRB(12, 2, 12, bottomInset + 32),
                     itemCount: feed.length,
                     itemBuilder: (context, i) =>
@@ -336,8 +402,13 @@ class _FriendsPageState extends ConsumerState<FriendsPage>
       ],
     );
   }
+}
 
-  Widget _buildEmptyState(BuildContext context) {
+class _FriendsEmptyState extends StatelessWidget {
+  const _FriendsEmptyState();
+
+  @override
+  Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Center(
       child: Padding(

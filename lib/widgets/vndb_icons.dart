@@ -46,7 +46,13 @@ class VndbIcons {
   static Widget? langImage(String? lang, {double size = 16}) {
     final path = langAsset(lang);
     if (path == null) return null;
-    return Image.asset(path, width: size, height: size, fit: BoxFit.contain);
+    return Image.asset(
+      path,
+      width: size,
+      height: size,
+      fit: BoxFit.contain,
+      gaplessPlayback: true,
+    );
   }
 
   /// A small platform [SvgPicture] for the given platform code.

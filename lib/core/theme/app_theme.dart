@@ -179,13 +179,38 @@ class AppTheme {
   static const Color background = Color(0xFF1a1a2e);
   static const Color textMuted = Color(0xFF94a3b8);
 
+  /// Caches expensive HCT `ColorScheme.fromSeed` palettes independently of
+  /// `glassOpacity`, so adjusting glass transparency is instantaneous.
+  static final Map<({int seedArgb, Brightness brightness, DynamicSchemeVariant variant}), ColorScheme>
+      _schemeCache = {};
+
+  static ColorScheme _cachedScheme(
+    Color seed, {
+    required Brightness brightness,
+    required DynamicSchemeVariant variant,
+  }) {
+    final key = (
+      seedArgb: seed.toARGB32(),
+      brightness: brightness,
+      variant: variant,
+    );
+    return _schemeCache.putIfAbsent(key, () {
+      if (_schemeCache.length > 24) _schemeCache.clear();
+      return ColorScheme.fromSeed(
+        seedColor: seed,
+        brightness: brightness,
+        dynamicSchemeVariant: variant,
+      );
+    });
+  }
+
   /// Builds a dark Luminous Aurora theme from [seedColor].
   static ThemeData dark({Color? seedColor, double glassOpacity = 0.54}) {
     final seed = seedColor ?? defaultSeed;
-    final scheme = ColorScheme.fromSeed(
-      seedColor: seed,
+    final scheme = _cachedScheme(
+      seed,
       brightness: Brightness.dark,
-      dynamicSchemeVariant: DynamicSchemeVariant.vibrant,
+      variant: DynamicSchemeVariant.vibrant,
     );
     return _base(
       scheme,
@@ -195,14 +220,12 @@ class AppTheme {
   }
 
   /// Builds a light Daylight Monet theme from [seedColor].
-  /// Uses [DynamicSchemeVariant.fidelity] so vivid pink and pastel seed colors
-  /// keep their true hue instead of desaturating into muted mauve.
   static ThemeData light({Color? seedColor, double glassOpacity = 0.54}) {
     final seed = seedColor ?? defaultSeed;
-    final scheme = ColorScheme.fromSeed(
-      seedColor: seed,
+    final scheme = _cachedScheme(
+      seed,
       brightness: Brightness.light,
-      dynamicSchemeVariant: DynamicSchemeVariant.fidelity,
+      variant: DynamicSchemeVariant.fidelity,
     );
     return _base(
       scheme,
@@ -218,10 +241,10 @@ class AppTheme {
     Color? seedColor,
     double glassOpacity = 0.54,
   }) {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: seedColor ?? bg.seedColor,
+    final scheme = _cachedScheme(
+      seedColor ?? bg.seedColor,
       brightness: bg.brightness,
-      dynamicSchemeVariant: bg.isDark
+      variant: bg.isDark
           ? DynamicSchemeVariant.vibrant
           : DynamicSchemeVariant.fidelity,
     );
@@ -439,6 +462,16 @@ class AppTheme {
 class _FrostedSlidePageTransitionsBuilder extends PageTransitionsBuilder {
   const _FrostedSlidePageTransitionsBuilder();
 
+  static final Animatable<Offset> _slideInTween = Tween<Offset>(
+    begin: const Offset(1.0, 0.0),
+    end: Offset.zero,
+  ).chain(CurveTween(curve: Curves.easeOutCubic));
+
+  static final Animatable<Offset> _slideOutTween = Tween<Offset>(
+    begin: Offset.zero,
+    end: const Offset(-1.0, 0.0),
+  ).chain(CurveTween(curve: Curves.easeOutCubic));
+
   @override
   Widget buildTransitions<T>(
     PageRoute<T> route,
@@ -447,31 +480,12 @@ class _FrostedSlidePageTransitionsBuilder extends PageTransitionsBuilder {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    final inAnim = CurvedAnimation(
-      parent: animation,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
-    );
-    final outAnim = CurvedAnimation(
-      parent: secondaryAnimation,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
-    );
-
-    final slideIn = Tween<Offset>(
-      begin: const Offset(1.0, 0.0),
-      end: Offset.zero,
-    ).animate(inAnim);
-
-    final slideOut = Tween<Offset>(
-      begin: Offset.zero,
-      end: const Offset(-1.0, 0.0),
-    ).animate(outAnim);
-
+    // Stateless Animatable.drive avoids leaking undisposed CurvedAnimation
+    // listeners on every route subtree rebuild.
     return SlideTransition(
-      position: slideOut,
+      position: secondaryAnimation.drive(_slideOutTween),
       child: SlideTransition(
-        position: slideIn,
+        position: animation.drive(_slideInTween),
         child: child,
       ),
     );

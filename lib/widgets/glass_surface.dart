@@ -102,11 +102,13 @@ class GlassGroupCard extends StatelessWidget {
     required this.children,
     this.margin,
     this.borderRadius,
+    this.enableBlur = true,
   });
 
   final List<Widget> children;
   final EdgeInsetsGeometry? margin;
   final double? borderRadius;
+  final bool enableBlur;
 
   @override
   Widget build(BuildContext context) {
@@ -133,6 +135,7 @@ class GlassGroupCard extends StatelessWidget {
     return GlassCard(
       margin: margin,
       borderRadius: borderRadius,
+      enableBlur: enableBlur,
       child: Material(
         type: MaterialType.transparency,
         child: Column(
@@ -169,6 +172,9 @@ class GeminiGlowPill extends StatefulWidget {
 class _GeminiGlowPillState extends State<GeminiGlowPill>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
+  final ValueNotifier<double> _pacedRotation = ValueNotifier<double>(0.0);
+  static const int _stepsPerCycle = 240; // ~30fps over 8s cycle
+  int _lastStep = -1;
 
   @override
   void initState() {
@@ -176,44 +182,63 @@ class _GeminiGlowPillState extends State<GeminiGlowPill>
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 8),
-    );
+    )..addListener(_onTick);
     if (widget.animate) _controller.repeat();
   }
 
-  @override
-  void didUpdateWidget(GeminiGlowPill oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.animate && !_controller.isAnimating) {
+  void _onTick() {
+    final step = (_controller.value * _stepsPerCycle).floor();
+    if (step != _lastStep) {
+      _lastStep = step;
+      _pacedRotation.value = (step / _stepsPerCycle) * math.pi * 2;
+    }
+  }
+
+  void _syncAnimate(bool shouldAnimate) {
+    if (shouldAnimate && !_controller.isAnimating) {
       _controller.repeat();
-    } else if (!widget.animate && _controller.isAnimating) {
+    } else if (!shouldAnimate && _controller.isAnimating) {
       _controller.stop();
     }
   }
 
   @override
+  void didUpdateWidget(GeminiGlowPill oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncAnimate(widget.animate);
+  }
+
+  @override
   void dispose() {
+    _controller.removeListener(_onTick);
     _controller.dispose();
+    _pacedRotation.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    _syncAnimate(widget.animate && !disableAnim);
+
     final glass = AppGlassTheme.of(context);
     final scheme = Theme.of(context).colorScheme;
     final radius = BorderRadius.circular(999);
 
-    Widget pillBody = ClipRRect(
-      borderRadius: radius,
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-        child: Container(
-          height: widget.height,
-          padding: widget.padding,
-          decoration: BoxDecoration(
-            color: glass.glassHigh,
-            borderRadius: radius,
+    Widget pillBody = RepaintBoundary(
+      child: ClipRRect(
+        borderRadius: radius,
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          child: Container(
+            height: widget.height,
+            padding: widget.padding,
+            decoration: BoxDecoration(
+              color: glass.glassHigh,
+              borderRadius: radius,
+            ),
+            child: widget.child,
           ),
-          child: widget.child,
         ),
       ),
     );
@@ -230,19 +255,21 @@ class _GeminiGlowPillState extends State<GeminiGlowPill>
       );
     }
 
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, child) {
-        return CustomPaint(
-          painter: _GeminiRimPainter(
-            rotation: _controller.value * math.pi * 2,
-            primary: scheme.primary,
-            isLight: glass.isLight,
-          ),
-          child: child,
-        );
-      },
-      child: pillBody,
+    return RepaintBoundary(
+      child: ValueListenableBuilder<double>(
+        valueListenable: _pacedRotation,
+        builder: (context, rotation, child) {
+          return CustomPaint(
+            painter: _GeminiRimPainter(
+              rotation: rotation,
+              primary: scheme.primary,
+              isLight: glass.isLight,
+            ),
+            child: child,
+          );
+        },
+        child: pillBody,
+      ),
     );
   }
 }
@@ -831,7 +858,9 @@ class _SlidingPillTabStripState extends State<SlidingPillTabStrip> {
                 item.label,
                 style: TextStyle(
                   fontSize: 12,
-                  fontWeight: isMostlyActive ? FontWeight.w700 : FontWeight.w500,
+                  // Constant weight prevents horizontal relayout jitter at
+                  // the 0.5 swipe midpoint while smoothly interpolating color.
+                  fontWeight: FontWeight.w600,
                   color: fg,
                 ),
               ),
@@ -865,7 +894,10 @@ class CollapsibleHeader extends StatelessWidget {
         duration: duration,
         curve: Curves.easeOutCubic,
         heightFactor: collapsed ? 0.0 : 1.0,
-        child: child,
+        child: TickerMode(
+          enabled: !collapsed,
+          child: child,
+        ),
       ),
     );
   }
@@ -901,4 +933,72 @@ bool? resolveHeaderCollapsedOnScroll(
     return false;
   }
   return null;
+}
+
+/// Frosted capsule translate toggle button shared across VN description,
+/// character description, and user review cards/sheets for visual consistency.
+class TranslatePillButton extends StatelessWidget {
+  const TranslatePillButton({
+    super.key,
+    required this.translating,
+    required this.showingTranslated,
+    required this.onTap,
+    this.compact = false,
+  });
+
+  final bool translating;
+  final bool showingTranslated;
+  final VoidCallback? onTap;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final glass = AppGlassTheme.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final iconSize = compact ? 13.5 : 14.0;
+    final fontSize = compact ? 11.5 : 12.0;
+    final padding = compact
+        ? const EdgeInsets.symmetric(horizontal: 9, vertical: 4)
+        : const EdgeInsets.symmetric(horizontal: 10, vertical: 5);
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: translating ? null : onTap,
+        child: Container(
+          padding: padding,
+          decoration: BoxDecoration(
+            color: glass.pillBg,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (translating)
+                SizedBox(
+                  width: iconSize,
+                  height: iconSize,
+                  child: const CircularProgressIndicator(strokeWidth: 2),
+                )
+              else
+                Icon(Icons.translate_rounded,
+                    size: iconSize, color: scheme.primary),
+              const SizedBox(width: 4),
+              Text(
+                translating
+                    ? '翻译中…'
+                    : (showingTranslated ? '原文' : '翻译'),
+                style: TextStyle(
+                  fontSize: fontSize,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.primary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

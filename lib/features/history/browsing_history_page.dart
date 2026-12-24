@@ -1,9 +1,9 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/constants/app_constants.dart';
 import '../../core/api/endpoints/vn_endpoint.dart';
 import '../../core/models/vn.dart';
 import '../../core/providers/endpoints_provider.dart';
@@ -92,25 +92,32 @@ class _HistoryList extends ConsumerStatefulWidget {
 }
 
 class _HistoryListState extends ConsumerState<_HistoryList> {
-  List<Vn>? _vns;
+  final Map<String, Vn> _cache = {};
+  List<Vn> _vns = const [];
   Object? _error;
   bool _loading = true;
+  int _epoch = 0;
+  CancelToken? _cancelToken;
 
   @override
   void initState() {
     super.initState();
-    _fetchVns();
+    _syncFromHistory(forceRefresh: false);
+  }
+
+  @override
+  void dispose() {
+    _cancelToken?.cancel('disposed');
+    super.dispose();
   }
 
   @override
   void didUpdateWidget(_HistoryList oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // Re-fetch when the history entries change (e.g. after deletion).
     final oldIds = oldWidget.history.map((e) => e.vnId).toList();
     final newIds = widget.history.map((e) => e.vnId).toList();
-    if (oldIds.length != newIds.length ||
-        !_listEquals(oldIds, newIds)) {
-      _fetchVns();
+    if (oldIds.length != newIds.length || !_listEquals(oldIds, newIds)) {
+      _syncFromHistory(forceRefresh: false);
     }
   }
 
@@ -122,42 +129,77 @@ class _HistoryListState extends ConsumerState<_HistoryList> {
     return true;
   }
 
-  Future<void> _fetchVns() async {
+  List<Vn> _orderedFromCache(List<String> ids) => [
+        for (final id in ids)
+          if (_cache[id] case final vn?) vn,
+      ];
+
+  Future<void> _syncFromHistory({required bool forceRefresh}) async {
+    final ids = widget.history.map((e) => e.vnId).toList();
+    if (ids.isEmpty) {
+      _cancelToken?.cancel('empty');
+      setState(() {
+        _vns = const [];
+        _loading = false;
+        _error = null;
+      });
+      return;
+    }
+    if (forceRefresh) {
+      _cache.clear();
+    }
+    final missing = [
+      for (final id in ids)
+        if (!_cache.containsKey(id)) id,
+    ];
+    if (missing.isEmpty) {
+      setState(() {
+        _vns = _orderedFromCache(ids);
+        _loading = false;
+        _error = null;
+      });
+      return;
+    }
+
+    _cancelToken?.cancel('sync');
+    final epoch = ++_epoch;
+    final token = CancelToken();
+    _cancelToken = token;
     setState(() {
-      _loading = true;
+      _loading = _vns.isEmpty;
       _error = null;
     });
     try {
-      final ids = widget.history.map((e) => e.vnId).toList();
-      if (ids.isEmpty) {
-        setState(() {
-          _vns = [];
-          _loading = false;
-        });
-        return;
+      final endpoint = ref.read(vnEndpointProvider);
+      const batchSize = 25;
+      for (var i = 0; i < missing.length; i += batchSize) {
+        final chunk = missing.sublist(
+          i,
+          (i + batchSize).clamp(0, missing.length),
+        );
+        final filters = chunk.length == 1
+            ? ['id', '=', chunk.first]
+            : ['or', for (final id in chunk) ['id', '=', id]];
+        final result = await endpoint.query(
+          filters: filters,
+          fields: VnEndpoint.listFields,
+          sort: 'id',
+          results: chunk.length,
+          cancelToken: token,
+        );
+        if (!mounted || epoch != _epoch) return;
+        for (final vn in result.results) {
+          _cache[vn.id] = vn;
+        }
       }
-      // Query VNs by id list using the "id" filter with an OR group.
-      final result = await ref.read(vnEndpointProvider).query(
-            filters: ['or', ...ids.map((id) => ['id', '=', id])],
-            fields: VnEndpoint.listFields,
-            sort: 'id',
-            results: AppConstants.browsingHistoryLimit,
-          );
-      // Sort the results to match the history order (most-recent first).
-      final order = {for (var i = 0; i < ids.length; i++) ids[i]: i};
-      final sorted = result.results.toList()
-        ..sort((a, b) {
-          final oa = order[a.id] ?? 999999;
-          final ob = order[b.id] ?? 999999;
-          return oa.compareTo(ob);
-        });
-      if (!mounted) return;
+      if (!mounted || epoch != _epoch) return;
       setState(() {
-        _vns = sorted;
+        _vns = _orderedFromCache(ids);
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || epoch != _epoch) return;
+      if (e is DioException && e.type == DioExceptionType.cancel) return;
       setState(() {
         _error = e;
         _loading = false;
@@ -167,32 +209,33 @@ class _HistoryListState extends ConsumerState<_HistoryList> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
+    final columns = ref.watch(
+      themeNotifierProvider.select((s) => s.effectiveVnCardColumns),
+    );
+    if (_loading && _vns.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (_error != null) {
+    if (_error != null && _vns.isEmpty) {
       return VndbErrorView(
         error: _error!,
-        onRetry: _fetchVns,
+        onRetry: () => _syncFromHistory(forceRefresh: true),
       );
     }
-    final vns = _vns ?? [];
-    if (vns.isEmpty) {
+    if (_vns.isEmpty) {
       return const Center(child: Text('暂无浏览历史'));
     }
     final historyMap = {
       for (final e in widget.history) e.vnId: e.viewedAt,
     };
-    final columns = ref.watch(
-      themeNotifierProvider.select((s) => s.effectiveVnCardColumns),
-    );
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
     return RefreshIndicator(
-      onRefresh: _fetchVns,
+      onRefresh: () => _syncFromHistory(forceRefresh: true),
       child: VnCardGridList(
-        itemCount: vns.length,
+        padding: EdgeInsets.only(top: 4, bottom: bottomInset + 24),
+        itemCount: _vns.length,
         columns: columns,
         itemBuilder: (context, i) {
-          final vn = vns[i];
+          final vn = _vns[i];
           final viewedAt = historyMap[vn.id] ?? 0;
           return _HistoryTile(
             vn: vn,
@@ -223,18 +266,14 @@ class _HistoryTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final titleMode =
-        ref.watch(themeNotifierProvider.select((s) => s.titleDisplay));
-    final title = TitleResolver.resolveSimple(
-      vn.title,
-      vn.alttitle,
-      titleMode,
+    final prefs = ref.watch(
+      themeNotifierProvider.select(
+        (s) => (s.titleDisplay, s.hideListLangPlat, s.effectiveCoverScale),
+      ),
     );
-
-    final hideLangPlat =
-        ref.watch(themeNotifierProvider.select((s) => s.hideListLangPlat));
-    final coverScale =
-        ref.watch(themeNotifierProvider.select((s) => s.effectiveCoverScale));
+    final title = TitleResolver.resolve(vn, prefs.$1);
+    final hideLangPlat = prefs.$2;
+    final coverScale = prefs.$3;
     final coverW = 52.0 * coverScale;
     final coverH = 74.0 * coverScale;
     final coverRadius = (12.0 * coverScale).clamp(8.0, 20.0);
@@ -274,6 +313,7 @@ class _HistoryTile extends ConsumerWidget {
             : const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         padding: EdgeInsets.all(compactGrid ? 8 : 10),
         borderRadius: compactGrid ? 16 : 20,
+        enableBlur: false,
         onTap: () => context.push('/vn/${vn.id}'),
         child: Row(
           children: [

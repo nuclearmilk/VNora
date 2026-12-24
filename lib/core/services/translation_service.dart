@@ -1,6 +1,36 @@
-import 'dart:convert';
+import 'dart:async';
+import 'dart:collection';
 
 import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../api/http_adapter_factory.dart';
+
+/// Simple fixed-capacity LRU map helper.
+class _LruMap<K, V> {
+  _LruMap(this.maxEntries);
+
+  final int maxEntries;
+  final LinkedHashMap<K, V> _map = LinkedHashMap<K, V>();
+
+  bool containsKey(K key) => _map.containsKey(key);
+
+  V? get(K key) {
+    if (!_map.containsKey(key)) return null;
+    final val = _map.remove(key) as V;
+    _map[key] = val;
+    return val;
+  }
+
+  void put(K key, V value) {
+    if (_map.containsKey(key)) {
+      _map.remove(key);
+    } else if (_map.length >= maxEntries) {
+      _map.remove(_map.keys.first);
+    }
+    _map[key] = value;
+  }
+}
 
 /// The result of a VN description translation attempt.
 class DescriptionTranslation {
@@ -23,37 +53,43 @@ class DescriptionTranslation {
 /// A client for the community human-translation mirror of VN descriptions:
 /// `https://vndbtran.hjymoon.bbroot.com/000001.json`.
 ///
-/// The mirror stores 500 VNs per JSON shard. Each shard is a JSON array of
-/// entries shaped like `{"v": "<vn id>", "translate": "<Chinese description>"}`.
-/// Shard files are zero-padded to 6 digits; a VN with numeric id `n` lives in
-/// shard `((n - 1) ~/ 500) + 1`. Missing shards (HTTP 404) and misses are
-/// cached so repeated lookups are cheap.
+/// The mirror stores 500 VNs per JSON shard. Shard maps and hit translations
+/// are kept in bounded LRU caches, and concurrent lookups for the same shard
+/// coalesce onto a single HTTP download.
 class VndbtranService {
-  VndbtranService()
-      : _dio = Dio(
-          BaseOptions(
-            baseUrl: 'https://vndbtran.hjymoon.bbroot.com',
-            connectTimeout: const Duration(seconds: 15),
-            sendTimeout: const Duration(seconds: 15),
-            receiveTimeout: const Duration(seconds: 30),
-            headers: {
-              'Accept': 'application/json',
-              'User-Agent': 'VNora-Flutter/VNDB-Kana',
-            },
-          ),
-        )..transformer = BackgroundTransformer();
+  VndbtranService({Dio? dio})
+      : _dio = dio ??
+            (Dio(
+              BaseOptions(
+                baseUrl: 'https://vndbtran.hjymoon.bbroot.com',
+                connectTimeout: const Duration(seconds: 15),
+                sendTimeout: const Duration(seconds: 15),
+                receiveTimeout: const Duration(seconds: 30),
+                headers: const {
+                  'Accept': 'application/json',
+                  'User-Agent': 'VNora-Flutter/VNDB-Kana',
+                },
+              ),
+            )
+              ..httpClientAdapter = createAppHttpClientAdapter()
+              ..transformer = BackgroundTransformer());
 
   final Dio _dio;
 
   /// Number of VNs stored per JSON shard.
   static const int perShard = 500;
 
-  /// shard index -> parsed entries (keyed by numeric VN id), or null when the
-  /// shard is known to be unavailable (404 / network error).
-  final Map<int, Map<String, String>?> _shardCache = {};
+  /// Bounded LRU cache: shard index -> parsed entries (null = confirmed 404).
+  final _LruMap<int, Map<String, String>?> _shardCache = _LruMap(8);
 
-  /// vn id (e.g. "v17") -> cached hit translation.
-  final Map<String, String> _hitCache = {};
+  /// Bounded LRU cache: vn id -> cached hit translation.
+  final _LruMap<String, String> _hitCache = _LruMap(200);
+
+  /// In-flight shard downloads coalesced by shard index.
+  final Map<int, Future<({Map<String, String>? data, bool shouldCache})>>
+      _inFlightShards = {};
+
+  void close() => _dio.close(force: true);
 
   int? _vnNumber(String vnId) {
     final trimmed = vnId.trim();
@@ -67,43 +103,52 @@ class VndbtranService {
     final n = _vnNumber(vnId);
     if (n == null) return null;
 
-    final cachedHit = _hitCache[vnId];
+    final cachedHit = _hitCache.get(vnId);
     if (cachedHit != null) return cachedHit;
 
     final shard = ((n - 1) ~/ perShard) + 1;
-    final shardFile =
-        shard.toString().padLeft(6, '0');
+    final shardFile = shard.toString().padLeft(6, '0');
 
     Map<String, String>? shardMap;
     if (_shardCache.containsKey(shard)) {
-      shardMap = _shardCache[shard];
+      shardMap = _shardCache.get(shard);
     } else {
-      final result = await _downloadShard(shardFile, cancelToken: cancelToken);
+      final future = _inFlightShards.putIfAbsent(
+        shard,
+        () => _downloadShard(shardFile).whenComplete(() {
+          _inFlightShards.remove(shard);
+        }),
+      );
+      final result = cancelToken != null
+          ? await Future.any<({Map<String, String>? data, bool shouldCache})>([
+              future,
+              cancelToken.whenCancel.then(
+                (_) => throw DioException.requestCancelled(
+                  requestOptions: RequestOptions(path: '/$shardFile.json'),
+                  reason: 'cancelled',
+                ),
+              ),
+            ])
+          : await future;
       shardMap = result.data;
-      // Only negative-cache confirmed 404 shards; never cache transient
-      // network failures permanently for the whole session.
       if (result.shouldCache) {
-        _shardCache[shard] = shardMap;
+        _shardCache.put(shard, shardMap);
       }
     }
 
     final hit = shardMap?[n.toString()];
     if (hit != null && hit.trim().isNotEmpty) {
-      _hitCache[vnId] = hit;
+      _hitCache.put(vnId, hit);
       return hit;
     }
     return null;
   }
 
   Future<({Map<String, String>? data, bool shouldCache})> _downloadShard(
-    String shardFile, {
-    CancelToken? cancelToken,
-  }) async {
+    String shardFile,
+  ) async {
     try {
-      final response = await _dio.get<List<dynamic>>(
-        '/$shardFile.json',
-        cancelToken: cancelToken,
-      );
+      final response = await _dio.get<List<dynamic>>('/$shardFile.json');
       final list = response.data;
       if (list == null) return (data: null, shouldCache: false);
       final map = <String, String>{};
@@ -112,15 +157,12 @@ class VndbtranService {
           final v = entry['v']?.toString();
           final t = entry['translate']?.toString();
           if (v == null || t == null) continue;
-          // Normalize "v17" / "17" forms to the bare number.
           final key = v.startsWith('v') ? v.substring(1) : v;
           map[key] = t;
         }
       }
       return (data: map, shouldCache: true);
     } on DioException catch (e) {
-      // Cache confirmed 404 (shard not published yet), but allow retry on
-      // transient network/timeout/5xx errors.
       final isNotFound = e.response?.statusCode == 404;
       return (data: null, shouldCache: isNotFound);
     } catch (_) {
@@ -129,44 +171,62 @@ class VndbtranService {
   }
 }
 
-/// A simple translation service using the MyMemory API.
-///
-/// API spec: https://mymemory.translated.net/doc/spec.php
-/// Endpoint: GET https://api.mymemory.translated.net/get?q=TEXT&langpair=src|tgt
-///
-/// The free tier limits queries to 500 bytes per request, so long texts are
-/// split into chunks and translated individually, then rejoined.
+/// A simple translation service using the MyMemory API with bounded LRU
+/// caching, bounded parallel chunk translation, and cancellation support.
 class TranslationService {
-  TranslationService()
-      : _dio = Dio(
-          BaseOptions(
-            baseUrl: 'https://api.mymemory.translated.net',
-            connectTimeout: const Duration(seconds: 15),
-            receiveTimeout: const Duration(seconds: 30),
-          ),
-        ),
-        _vndbtran = VndbtranService();
+  TranslationService({Dio? dio, VndbtranService? vndbtran})
+      : _dio = dio ??
+            (Dio(
+              BaseOptions(
+                baseUrl: 'https://api.mymemory.translated.net',
+                connectTimeout: const Duration(seconds: 15),
+                sendTimeout: const Duration(seconds: 15),
+                receiveTimeout: const Duration(seconds: 30),
+                headers: const {
+                  'Accept': 'application/json',
+                  'User-Agent': 'VNora-Flutter/VNDB-Kana',
+                },
+              ),
+            )
+              ..httpClientAdapter = createAppHttpClientAdapter()
+              ..transformer = BackgroundTransformer()),
+        _vndbtran = vndbtran ?? VndbtranService();
 
   final Dio _dio;
   final VndbtranService _vndbtran;
 
-  /// Maximum text length per request in UTF-8 bytes. The MyMemory free tier
-  /// allows 500 bytes; we use 380 to leave headroom for URL-encoding overhead.
+  /// Maximum text length per request in UTF-8 bytes.
   static const int _maxChunkBytes = 380;
+  static const int _maxChunkConcurrency = 3;
 
-  /// In-memory cache of machine translations keyed by
-  /// `vnId|sourceLang|targetLang|textHash`.
-  final Map<String, String> _machineCache = {};
+  static final _paragraphSplitRe = RegExp(r'\n\s*\n');
+  static final _sentenceSplitRe = RegExp(r'(?<=[.!?。！？])\s+');
 
-  static int _utf8Len(String s) => utf8.encode(s).length;
+  /// Bounded LRU cache of machine translations.
+  final _LruMap<String, String> _machineCache = _LruMap(200);
+
+  void close() {
+    _dio.close(force: true);
+    _vndbtran.close();
+  }
+
+  /// O(n) UTF-8 byte length calculation without allocating a `Uint8List`.
+  static int _utf8ByteLenOfRune(int rune) {
+    if (rune <= 0x7F) return 1;
+    if (rune <= 0x7FF) return 2;
+    if (rune <= 0xFFFF) return 3;
+    return 4;
+  }
+
+  static int _utf8Len(String s) {
+    var total = 0;
+    for (final rune in s.runes) {
+      total += _utf8ByteLenOfRune(rune);
+    }
+    return total;
+  }
 
   /// Translates a VN description to Chinese.
-  ///
-  /// First consults the community human-translation mirror (vndbtran, 500
-  /// VNs per JSON shard); when the VN isn't found there, falls back to
-  /// machine translation via MyMemory. The human-translation mirror holds
-  /// Chinese text, so it is only consulted when [useHumanTranslation] is
-  /// true — i.e. when the app language is set to Chinese.
   Future<DescriptionTranslation> translateVnDescription(
     String vnId,
     String description, {
@@ -179,12 +239,14 @@ class TranslationService {
         if (human != null && human.trim().isNotEmpty) {
           return DescriptionTranslation(text: human, humanTranslated: true);
         }
+      } on DioException catch (e) {
+        if (e.type == DioExceptionType.cancel) rethrow;
       } catch (_) {
         // Mirror unavailable — fall through to machine translation.
       }
     }
-    final cacheKey = '$vnId|en|zh|${description.hashCode}';
-    final cached = _machineCache[cacheKey];
+    final cacheKey = '$vnId|en|zh|${description.length}|${description.hashCode}';
+    final cached = _machineCache.get(cacheKey);
     if (cached != null) {
       return DescriptionTranslation(text: cached, humanTranslated: false);
     }
@@ -195,17 +257,13 @@ class TranslationService {
       cancelToken: cancelToken,
     );
     if (machine.trim().isNotEmpty && machine.trim() != description.trim()) {
-      _machineCache[cacheKey] = machine;
+      _machineCache.put(cacheKey, machine);
     }
     return DescriptionTranslation(text: machine, humanTranslated: false);
   }
 
-  /// Translates [text] from [sourceLang] to [targetLang].
-  ///
-  /// [sourceLang] and [targetLang] are ISO-639-1 codes (e.g. 'en', 'zh',
-  /// 'ja'). For long texts the input is split on sentence/paragraph
-  /// boundaries within the UTF-8 byte budget and each chunk is translated
-  /// separately.
+  /// Translates [text] from [sourceLang] to [targetLang] with bounded parallel
+  /// chunks and LRU caching.
   Future<String> translate(
     String text, {
     String sourceLang = 'en',
@@ -215,28 +273,52 @@ class TranslationService {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return '';
 
+    final cacheKey =
+        'raw|$sourceLang|$targetLang|${trimmed.length}|${trimmed.hashCode}';
+    final cached = _machineCache.get(cacheKey);
+    if (cached != null) return cached;
+
     final chunks = _splitText(trimmed);
-    final translations = <String>[];
-    for (final chunk in chunks) {
-      final translated = await _translateChunk(
-        chunk,
-        sourceLang,
-        targetLang,
-        cancelToken: cancelToken,
-      );
-      translations.add(translated);
+    final results = List<String>.filled(chunks.length, '');
+    var nextIndex = 0;
+
+    Future<void> worker() async {
+      while (true) {
+        if (cancelToken?.isCancelled == true) {
+          throw DioException.requestCancelled(
+            requestOptions: RequestOptions(path: '/get'),
+            reason: 'cancelled',
+          );
+        }
+        final idx = nextIndex++;
+        if (idx >= chunks.length) break;
+        results[idx] = await _translateChunk(
+          chunks[idx],
+          sourceLang,
+          targetLang,
+          cancelToken: cancelToken,
+        );
+      }
     }
-    return translations.join(' ');
+
+    final workerCount =
+        chunks.length < _maxChunkConcurrency ? chunks.length : _maxChunkConcurrency;
+    await Future.wait(List.generate(workerCount, (_) => worker()));
+
+    final joined = results.join(' ');
+    if (joined.trim().isNotEmpty && joined.trim() != trimmed) {
+      _machineCache.put(cacheKey, joined);
+    }
+    return joined;
   }
 
   /// Splits [text] into chunks whose UTF-8 byte length stays within
-  /// [_maxChunkBytes], preferring paragraph then sentence boundaries and
-  /// never splitting inside a multi-byte rune.
+  /// [_maxChunkBytes].
   List<String> _splitText(String text) {
     if (_utf8Len(text) <= _maxChunkBytes) return [text];
 
     final chunks = <String>[];
-    final paragraphs = text.split(RegExp(r'\n\s*\n'));
+    final paragraphs = text.split(_paragraphSplitRe);
     final buffer = StringBuffer();
     var bufferBytes = 0;
 
@@ -252,14 +334,13 @@ class TranslationService {
       final sb = StringBuffer();
       var bytes = 0;
       for (final rune in piece.runes) {
-        final ch = String.fromCharCode(rune);
-        final chBytes = _utf8Len(ch);
+        final chBytes = _utf8ByteLenOfRune(rune);
         if (bytes > 0 && bytes + chBytes > _maxChunkBytes) {
           chunks.add(sb.toString());
           sb.clear();
           bytes = 0;
         }
-        sb.write(ch);
+        sb.writeCharCode(rune);
         bytes += chBytes;
       }
       if (sb.isNotEmpty) chunks.add(sb.toString());
@@ -280,7 +361,7 @@ class TranslationService {
         continue;
       }
       flushBuffer();
-      final sentences = para.split(RegExp(r'(?<=[.!?。！？])\s+'));
+      final sentences = para.split(_sentenceSplitRe);
       for (final sentence in sentences) {
         final sBytes = _utf8Len(sentence);
         if (sBytes <= _maxChunkBytes) {
@@ -320,14 +401,30 @@ class TranslationService {
       );
       final data = response.data;
       if (data == null) return chunk;
+      final status = data['responseStatus'];
+      if (status is num && status.toInt() != 200) return chunk;
+      if (data['quotaFinished'] == true) return chunk;
       final responseData = data['responseData'] as Map<String, dynamic>?;
       if (responseData == null) return chunk;
-      final translated = responseData['translatedText'];
-      if (translated == null) return chunk;
-      return translated.toString();
+      final translated = responseData['translatedText']?.toString();
+      if (translated == null ||
+          translated.isEmpty ||
+          translated.toUpperCase().startsWith('MYMEMORY WARNING')) {
+        return chunk;
+      }
+      return translated;
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
+      return chunk;
     } catch (_) {
-      // On error, return the original chunk so partial results still show.
       return chunk;
     }
   }
 }
+
+/// Shared application-wide [TranslationService] with proper disposal.
+final translationServiceProvider = Provider<TranslationService>((ref) {
+  final service = TranslationService();
+  ref.onDispose(service.close);
+  return service;
+});

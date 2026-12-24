@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -60,6 +61,7 @@ class _RandomPageState extends ConsumerState<RandomPage> {
   // --- 状态 ---
   bool _rolling = false;
   String? _error;
+  CancelToken? _cancelToken;
 
   static const _languages = <_LangOption>[
     _LangOption('英语', 'en'),
@@ -100,6 +102,7 @@ class _RandomPageState extends ConsumerState<RandomPage> {
 
   @override
   void dispose() {
+    _cancelToken?.cancel('disposed');
     _tagController.dispose();
     _releasedFromController.dispose();
     _releasedToController.dispose();
@@ -185,6 +188,9 @@ class _RandomPageState extends ConsumerState<RandomPage> {
   }
 
   Future<void> _roll() async {
+    _cancelToken?.cancel('reroll');
+    final token = CancelToken();
+    _cancelToken = token;
     setState(() {
       _rolling = true;
       _error = null;
@@ -192,7 +198,10 @@ class _RandomPageState extends ConsumerState<RandomPage> {
     try {
       final vnEndpoint = ref.read(vnEndpointProvider);
       final filters = _buildFilters();
-      final vn = await vnEndpoint.randomWithFilters(filters: filters);
+      final vn = await vnEndpoint.randomWithFilters(
+        filters: filters,
+        cancelToken: token,
+      );
 
       if (!mounted) return;
       if (vn == null) {
@@ -206,6 +215,7 @@ class _RandomPageState extends ConsumerState<RandomPage> {
       context.push('/vn/${vn.id}');
     } catch (e) {
       if (!mounted) return;
+      if (e is DioException && e.type == DioExceptionType.cancel) return;
       setState(() {
         _rolling = false;
         _error = friendlyErrorMessage(e);
@@ -238,7 +248,12 @@ class _RandomPageState extends ConsumerState<RandomPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('随机 VN')),
       body: ListView(
-        padding: const EdgeInsets.all(12),
+        padding: EdgeInsets.fromLTRB(
+          12,
+          12,
+          12,
+          MediaQuery.paddingOf(context).bottom + 24,
+        ),
         children: [
           // --- 包含语言 ---
           _FilterCard(

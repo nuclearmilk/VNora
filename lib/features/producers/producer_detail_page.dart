@@ -1,24 +1,31 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/api/vndb_client.dart';
 import '../../core/models/producer.dart';
 import '../../core/models/vn.dart';
 import '../../core/providers/cache_utils.dart';
 import '../../core/providers/endpoints_provider.dart';
+import '../../core/providers/theme_provider.dart';
 import '../../core/services/follow_service.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/section_header.dart';
-import '../../core/providers/theme_provider.dart';
 import '../../widgets/vn_card.dart';
 import '../../widgets/vn_card_grid.dart';
 import '../../widgets/vndb_rich_text.dart';
 
 final _producerProvider =
     FutureProvider.autoDispose.family<Producer, String>((ref, id) {
-  keepAliveFor(ref, const Duration(minutes: 5));
-  return ref.watch(producerEndpointProvider).getById(id);
+  final token = CancelToken();
+  ref.onDispose(token.cancel);
+  return keepAliveOnSuccess(
+    ref,
+    const Duration(minutes: 5),
+    () => ref.watch(producerEndpointProvider).getById(id, cancelToken: token),
+  );
 });
 
 class ProducerDetailPage extends ConsumerWidget {
@@ -56,6 +63,7 @@ class _ProducerBodyState extends ConsumerState<_ProducerBody> {
   bool _loading = false;
   Object? _error;
   int _epoch = 0;
+  CancelToken? _cancelToken;
 
   @override
   void initState() {
@@ -66,15 +74,16 @@ class _ProducerBodyState extends ConsumerState<_ProducerBody> {
 
   @override
   void dispose() {
+    _cancelToken?.cancel('disposed');
     _scrollController.dispose();
     super.dispose();
   }
 
   void _onScroll() {
-    if (_scrollController.position.pixels >=
-            _scrollController.position.maxScrollExtent - 300 &&
-        !_loading &&
-        _hasMore) {
+    if (_loading || !_hasMore || _error != null) return;
+    if (_scrollController.hasClients &&
+        _scrollController.position.pixels >=
+            _scrollController.position.maxScrollExtent - 300) {
       _loadMore();
     }
   }
@@ -82,6 +91,9 @@ class _ProducerBodyState extends ConsumerState<_ProducerBody> {
   Future<void> _fetch() async {
     if (_loading) return;
     final epoch = _epoch;
+    final token = CancelToken();
+    _cancelToken = token;
+    final targetPage = _page;
     setState(() {
       _loading = true;
       _error = null;
@@ -89,14 +101,22 @@ class _ProducerBodyState extends ConsumerState<_ProducerBody> {
     try {
       final result = await ref.read(vnEndpointProvider).byDeveloper(
             widget.producer.id,
-            page: _page,
+            page: targetPage,
             results: 20,
+            cancelToken: token,
           );
       if (!mounted || epoch != _epoch) return;
       setState(() {
         _items.addAll(result.results);
         _hasMore = result.more;
-        _page += 1;
+        _page = targetPage + 1;
+        _loading = false;
+      });
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) return;
+      if (!mounted || epoch != _epoch) return;
+      setState(() {
+        _error = e;
         _loading = false;
       });
     } catch (e) {
@@ -109,15 +129,20 @@ class _ProducerBodyState extends ConsumerState<_ProducerBody> {
   }
 
   Future<void> _loadMore() async {
-    if (!_hasMore || _loading) return;
+    if (!_hasMore || _loading || _error != null) return;
     await _fetch();
   }
 
   @override
   Widget build(BuildContext context) {
     final producer = widget.producer;
-    final followState = ref.watch(followServiceProvider);
-    final isFollowing = followState.followed.any((p) => p.id == producer.id);
+    final isFollowing = ref.watch(
+      followServiceProvider
+          .select((s) => s.followed.any((p) => p.id == producer.id)),
+    );
+    final cols = ref.watch(
+      themeNotifierProvider.select((s) => s.effectiveVnCardColumns),
+    );
 
     return CustomScrollView(
       controller: _scrollController,
@@ -175,7 +200,10 @@ class _ProducerBodyState extends ConsumerState<_ProducerBody> {
                   icon: Icons.label,
                   padding: EdgeInsets.zero,
                 ),
-                SelectableText(producer.aliases.join(', ')),
+                SelectableText(
+                  producer.aliases.join(', '),
+                  scrollPhysics: const NeverScrollableScrollPhysics(),
+                ),
               ],
               if (producer.description != null) ...[
                 const SizedBox(height: 12),
@@ -229,14 +257,9 @@ class _ProducerBodyState extends ConsumerState<_ProducerBody> {
         else
           SliverVnCardGridList(
             itemCount: _items.length,
-            columns: ref.watch(
-              themeNotifierProvider.select((s) => s.effectiveVnCardColumns),
-            ),
+            columns: cols,
             itemBuilder: (context, i) {
               final vn = _items[i];
-              final cols = ref.watch(
-                themeNotifierProvider.select((s) => s.effectiveVnCardColumns),
-              );
               return VnCard(
                 vn: vn,
                 compactGrid: cols > 1,
@@ -244,7 +267,20 @@ class _ProducerBodyState extends ConsumerState<_ProducerBody> {
               );
             },
           ),
-        if (_loading && _items.isNotEmpty)
+        if (_error != null && _items.isNotEmpty)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Center(
+                child: TextButton.icon(
+                  onPressed: _fetch,
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: Text('${friendlyErrorMessage(_error!)} · 点击重试'),
+                ),
+              ),
+            ),
+          )
+        else if (_loading && _items.isNotEmpty)
           const SliverToBoxAdapter(
             child: Padding(
               padding: EdgeInsets.all(12),

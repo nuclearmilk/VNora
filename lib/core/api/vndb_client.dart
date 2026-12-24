@@ -1,9 +1,13 @@
 import 'dart:async';
+import 'dart:collection';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
 
 import '../constants/app_constants.dart';
+import 'http_adapter_factory.dart';
 
 /// Thrown when the VNDB API rejects a request with an HTTP error.
 class VndbApiException implements Exception {
@@ -141,7 +145,7 @@ class VndbClient {
         _maxReadRetries = maxReadRetries,
         _initialRetryDelay = initialRetryDelay {
     _dio = dio ??
-        Dio(
+        (Dio(
           BaseOptions(
             baseUrl: AppConstants.apiBaseUrl,
             connectTimeout: const Duration(seconds: 15),
@@ -156,7 +160,8 @@ class VndbClient {
             },
           ),
         )
-      ..transformer = BackgroundTransformer();
+          ..httpClientAdapter = createAppHttpClientAdapter()
+          ..transformer = BackgroundTransformer());
 
     _dio.interceptors.add(
       InterceptorsWrapper(
@@ -174,6 +179,7 @@ class VndbClient {
             }
             if (code == 429) {
               final retrySec = parseRetryAfterSeconds(response.headers);
+              _recordServerThrottle(retrySec);
               if (retrySec != null && retrySec > 0) {
                 msg = '请求过于频繁，请约 $retrySec 秒后再试';
               }
@@ -205,17 +211,63 @@ class VndbClient {
   final Duration _initialRetryDelay;
 
   late final Dio _dio;
+  final math.Random _rng = math.Random();
 
-  // Simple sliding-window rate limit bookkeeping.
-  final List<DateTime> _requestTimes = [];
+  // O(1) sliding-window rate limit bookkeeping.
+  final Queue<DateTime> _requestTimes = Queue<DateTime>();
+  DateTime? _throttledUntil;
 
-  /// Parses HTTP `Retry-After` header (integer seconds) when present.
+  // Optional async token hydration barrier for fast cold starts.
+  Future<void>? _tokenHydration;
+
+  // Bounded concurrency semaphore protecting VNDB's 1s SQL/min limit.
+  static const int _maxConcurrentRequests = 6;
+  int _activeRequests = 0;
+  final Queue<Completer<void>> _concurrencyWaiters = Queue<Completer<void>>();
+
+  // In-flight read request coalescing for identical concurrent uncancelled reads.
+  final Map<String, Future<Map<String, dynamic>>> _inFlightReads = {};
+
+  /// Registers a one-time cold-start token hydration future so authenticated
+  /// requests wait briefly if the background Keystore read has not finished yet.
+  void attachTokenHydration(Future<void> future) {
+    _tokenHydration = future;
+    future.whenComplete(() {
+      if (identical(_tokenHydration, future)) {
+        _tokenHydration = null;
+      }
+    });
+  }
+
+  Future<void> _waitForTokenIfNeeded() async {
+    final pending = _tokenHydration;
+    if (pending != null) {
+      await pending;
+    }
+  }
+
+  /// Parses HTTP `Retry-After` header (integer seconds or HTTP-date) when present.
   static int? parseRetryAfterSeconds(Headers? headers) {
     final raw = headers?.value('retry-after')?.trim();
     if (raw == null || raw.isEmpty) return null;
     final secs = int.tryParse(raw);
     if (secs != null && secs > 0) return secs;
+    try {
+      final date = HttpDate.parse(raw);
+      final diff = date.difference(DateTime.now().toUtc()).inSeconds;
+      if (diff > 0) return diff;
+    } catch (_) {
+      // Ignore unparseable Retry-After date formats.
+    }
     return null;
+  }
+
+  void _recordServerThrottle(int? retryAfterSec) {
+    final waitSec = (retryAfterSec ?? 5).clamp(1, 300);
+    final candidate = DateTime.now().add(Duration(seconds: waitSec));
+    if (_throttledUntil == null || candidate.isAfter(_throttledUntil!)) {
+      _throttledUntil = candidate;
+    }
   }
 
   /// Updates the auth token and rebuilds the auth header.
@@ -234,27 +286,74 @@ class VndbClient {
   /// Releases underlying HTTP resources.
   void close() => _dio.close(force: true);
 
-  bool _rateLimitAllows() {
-    final now = DateTime.now();
+  void _pruneRequestTimes(DateTime now) {
     final cutoff = now.subtract(
       const Duration(seconds: AppConstants.rateLimitWindowSeconds),
     );
-    _requestTimes.removeWhere((t) => t.isBefore(cutoff));
+    while (_requestTimes.isNotEmpty && _requestTimes.first.isBefore(cutoff)) {
+      _requestTimes.removeFirst();
+    }
+  }
+
+  bool _rateLimitAllows() {
+    final now = DateTime.now();
+    _pruneRequestTimes(now);
+    if (_throttledUntil != null && now.isBefore(_throttledUntil!)) {
+      return false;
+    }
     return _requestTimes.length < AppConstants.rateLimitRequests;
   }
 
   int _retryAfterSeconds() {
-    if (_requestTimes.isEmpty) return 0;
-    final oldest = _requestTimes.first;
-    final freeAt = oldest.add(
-      const Duration(seconds: AppConstants.rateLimitWindowSeconds),
-    );
-    final diff = freeAt.difference(DateTime.now()).inSeconds;
-    return diff > 0 ? diff : 1;
+    final now = DateTime.now();
+    var waitSec = 0;
+    if (_throttledUntil != null && now.isBefore(_throttledUntil!)) {
+      waitSec = _throttledUntil!.difference(now).inSeconds + 1;
+    }
+    _pruneRequestTimes(now);
+    if (_requestTimes.length >= AppConstants.rateLimitRequests &&
+        _requestTimes.isNotEmpty) {
+      final freeAt = _requestTimes.first.add(
+        const Duration(seconds: AppConstants.rateLimitWindowSeconds),
+      );
+      final diff = freeAt.difference(now).inSeconds + 1;
+      if (diff > waitSec) waitSec = diff;
+    }
+    return waitSec > 0 ? waitSec : 1;
   }
 
-  void _recordRequest() {
-    _requestTimes.add(DateTime.now());
+  /// Returns how long callers should wait before the next API slot opens, or
+  /// `null` when a request can be dispatched immediately.
+  Duration? nextAvailableSlotDelay() {
+    if (_rateLimitAllows()) return null;
+    return Duration(seconds: _retryAfterSeconds());
+  }
+
+  /// Waits in cancellable 500ms ticks until a rate-limit slot is open.
+  Future<void> waitForRateLimitSlot({
+    bool Function()? isCancelled,
+    CancelToken? cancelToken,
+    void Function(int remainingSeconds)? onWaiting,
+  }) async {
+    while (!_rateLimitAllows()) {
+      if (isCancelled?.call() == true || cancelToken?.isCancelled == true) {
+        return;
+      }
+      final secs = _retryAfterSeconds();
+      onWaiting?.call(secs);
+      final stepMs = secs <= 1 ? 350 : 500;
+      await _sleepCancellable(Duration(milliseconds: stepMs), cancelToken);
+    }
+  }
+
+  DateTime _recordRequest() {
+    final ts = DateTime.now();
+    _requestTimes.addLast(ts);
+    return ts;
+  }
+
+  void _rollbackRequest(DateTime ts) {
+    _requestTimes.remove(ts);
   }
 
   void _ensureRateLimit() {
@@ -267,6 +366,102 @@ class VndbClient {
     }
   }
 
+  Future<void> _acquireConcurrencySlot(CancelToken? cancelToken) async {
+    if (_activeRequests < _maxConcurrentRequests) {
+      _activeRequests++;
+      return;
+    }
+    final waiter = Completer<void>();
+    _concurrencyWaiters.addLast(waiter);
+    if (cancelToken == null) {
+      await waiter.future;
+      return;
+    }
+    var cancelled = false;
+    final cancelSub = cancelToken.whenCancel.then((_) {
+      cancelled = true;
+      if (!waiter.isCompleted) {
+        _concurrencyWaiters.remove(waiter);
+        waiter.completeError(
+          DioException.requestCancelled(
+            requestOptions: RequestOptions(),
+            reason: 'cancelled',
+          ),
+        );
+      }
+    });
+    try {
+      await waiter.future;
+      if (cancelled || cancelToken.isCancelled) {
+        _releaseConcurrencySlot();
+        throw DioException.requestCancelled(
+          requestOptions: RequestOptions(),
+          reason: 'cancelled',
+        );
+      }
+    } finally {
+      // Ignore cancelSub unhandled completion when waiter finishes first.
+      unawaited(cancelSub.then<void>((_) {}, onError: (_, __) {}));
+    }
+  }
+
+  void _releaseConcurrencySlot() {
+    while (_concurrencyWaiters.isNotEmpty) {
+      final next = _concurrencyWaiters.removeFirst();
+      if (!next.isCompleted) {
+        next.complete();
+        return;
+      }
+    }
+    if (_activeRequests > 0) _activeRequests--;
+  }
+
+  Future<void> _sleepCancellable(
+    Duration delay,
+    CancelToken? cancelToken,
+  ) async {
+    if (delay <= Duration.zero) return;
+    if (cancelToken == null) {
+      await Future<void>.delayed(delay);
+      return;
+    }
+    if (cancelToken.isCancelled) {
+      throw DioException.requestCancelled(
+        requestOptions: RequestOptions(),
+        reason: 'cancelled',
+      );
+    }
+    final timerCompleter = Completer<void>();
+    final timer = Timer(delay, () {
+      if (!timerCompleter.isCompleted) timerCompleter.complete();
+    });
+    unawaited(
+      cancelToken.whenCancel.then((_) {
+        timer.cancel();
+        if (!timerCompleter.isCompleted) {
+          timerCompleter.completeError(
+            DioException.requestCancelled(
+              requestOptions: RequestOptions(),
+              reason: 'cancelled',
+            ),
+          );
+        }
+      }),
+    );
+    await timerCompleter.future;
+  }
+
+  Duration _jitteredDelay(int attempt, {int? retryHeaderSec}) {
+    if (retryHeaderSec != null) {
+      return Duration(seconds: retryHeaderSec.clamp(1, 5));
+    }
+    final baseMs = (_initialRetryDelay.inMilliseconds * (1 << attempt)).clamp(1, 10000);
+    // Keep 1ms test delays fast while applying real jitter (0.65x-1.35x) in prod.
+    if (baseMs <= 5) return Duration(milliseconds: baseMs);
+    final factor = 0.65 + _rng.nextDouble() * 0.70;
+    return Duration(milliseconds: (baseMs * factor).round());
+  }
+
   /// Returns whether a [DioException] is transient and safe to retry for
   /// idempotent read calls (`GET` and Kana query `POST`).
   static bool isRetryableReadError(DioException e) {
@@ -275,7 +470,8 @@ class VndbClient {
     if (status != null) {
       if (status == 429) {
         final retryAfter = parseRetryAfterSeconds(e.response?.headers);
-        return retryAfter == null || retryAfter <= 5;
+        // Only auto-retry 429 when the server gives an explicit short window.
+        return retryAfter != null && retryAfter <= 5;
       }
       // Retry transient gateway / overload errors only.
       return status == 502 ||
@@ -312,7 +508,11 @@ class VndbClient {
   Future<Response<dynamic>> _executeWithReadRetry(
     Future<Response<dynamic>> Function() request, {
     CancelToken? cancelToken,
+    bool awaitTokenHydration = true,
   }) async {
+    if (awaitTokenHydration) {
+      await _waitForTokenIfNeeded();
+    }
     for (var attempt = 0; attempt <= _maxReadRetries; attempt++) {
       if (cancelToken?.isCancelled == true) {
         throw DioException.requestCancelled(
@@ -320,21 +520,37 @@ class VndbClient {
           reason: 'cancelled',
         );
       }
-      _ensureRateLimit();
-      _recordRequest();
+      await _acquireConcurrencySlot(cancelToken);
+      var slotHeld = true;
+      DateTime? recordedAt;
       try {
+        _ensureRateLimit();
+        recordedAt = _recordRequest();
         return await request();
       } on DioException catch (e) {
+        // Do not penalize local quota when the request never reached VNDB.
+        if (recordedAt != null && e.response == null) {
+          _rollbackRequest(recordedAt);
+        }
         final canRetry =
             attempt < _maxReadRetries && isRetryableReadError(e);
         if (!canRetry || cancelToken?.isCancelled == true) {
           throw _translate(e);
         }
         final retryHeaderSec = parseRetryAfterSeconds(e.response?.headers);
-        final delay = (e.response?.statusCode == 429 && retryHeaderSec != null)
-            ? Duration(seconds: retryHeaderSec.clamp(1, 5))
-            : _initialRetryDelay * (1 << attempt);
-        await Future<void>.delayed(delay);
+        final delay = _jitteredDelay(
+          attempt,
+          retryHeaderSec:
+              e.response?.statusCode == 429 ? retryHeaderSec : null,
+        );
+        // Release slot before sleeping so other requests aren't stalled.
+        _releaseConcurrencySlot();
+        slotHeld = false;
+        await _sleepCancellable(delay, cancelToken);
+      } finally {
+        if (slotHeld) {
+          _releaseConcurrencySlot();
+        }
       }
     }
     throw VndbApiException(0, '加载失败，请稍后重试');
@@ -351,21 +567,42 @@ class VndbClient {
     );
   }
 
+  Future<Map<String, dynamic>> _coalesceRead(
+    String key,
+    Future<Map<String, dynamic>> Function() runner,
+    CancelToken? cancelToken,
+  ) {
+    // Coalesce identical uncancelled concurrent read requests (e.g. two widgets
+    // asking for the same VN or user record simultaneously).
+    if (cancelToken != null) return runner();
+    final existing = _inFlightReads[key];
+    if (existing != null) return existing;
+    final future = runner().whenComplete(() {
+      _inFlightReads.remove(key);
+    });
+    _inFlightReads[key] = future;
+    return future;
+  }
+
   /// Performs a GET request and returns the decoded JSON body.
   Future<Map<String, dynamic>> get(
     String path, {
     Map<String, dynamic>? queryParameters,
     CancelToken? cancelToken,
-  }) async {
-    final response = await _executeWithReadRetry(
-      () => _dio.get<dynamic>(
-        path,
-        queryParameters: queryParameters,
+  }) {
+    final key =
+        'GET|$path|${queryParameters == null ? '' : jsonEncode(queryParameters)}|${_token ?? ''}';
+    return _coalesceRead(key, () async {
+      final response = await _executeWithReadRetry(
+        () => _dio.get<dynamic>(
+          path,
+          queryParameters: queryParameters,
+          cancelToken: cancelToken,
+        ),
         cancelToken: cancelToken,
-      ),
-      cancelToken: cancelToken,
-    );
-    return _extractJsonMap(response);
+      );
+      return _extractJsonMap(response);
+    }, cancelToken);
   }
 
   /// Performs a GET request with an explicit one-off [token] without mutating
@@ -388,6 +625,7 @@ class VndbClient {
         cancelToken: cancelToken,
       ),
       cancelToken: cancelToken,
+      awaitTokenHydration: false,
     );
     return _extractJsonMap(response);
   }
@@ -401,16 +639,19 @@ class VndbClient {
     String path, {
     Map<String, dynamic> body = const {},
     CancelToken? cancelToken,
-  }) async {
-    final response = await _executeWithReadRetry(
-      () => _dio.post<dynamic>(
-        path,
-        data: body,
+  }) {
+    final key = 'POST|$path|${jsonEncode(body)}|${_token ?? ''}';
+    return _coalesceRead(key, () async {
+      final response = await _executeWithReadRetry(
+        () => _dio.post<dynamic>(
+          path,
+          data: body,
+          cancelToken: cancelToken,
+        ),
         cancelToken: cancelToken,
-      ),
-      cancelToken: cancelToken,
-    );
-    return _extractJsonMap(response);
+      );
+      return _extractJsonMap(response);
+    }, cancelToken);
   }
 
   /// Performs a PATCH request (e.g. updating a user list entry).
@@ -419,23 +660,39 @@ class VndbClient {
     Map<String, dynamic> body = const {},
     CancelToken? cancelToken,
   }) async {
-    _ensureRateLimit();
-    _recordRequest();
+    await _waitForTokenIfNeeded();
+    await _acquireConcurrencySlot(cancelToken);
+    DateTime? recordedAt;
     try {
+      _ensureRateLimit();
+      recordedAt = _recordRequest();
       await _dio.patch<void>(path, data: body, cancelToken: cancelToken);
     } on DioException catch (e) {
+      if (recordedAt != null && e.response == null) {
+        _rollbackRequest(recordedAt);
+      }
       throw _translate(e);
+    } finally {
+      _releaseConcurrencySlot();
     }
   }
 
   /// Performs a DELETE request (e.g. removing a user list entry).
   Future<void> delete(String path, {CancelToken? cancelToken}) async {
-    _ensureRateLimit();
-    _recordRequest();
+    await _waitForTokenIfNeeded();
+    await _acquireConcurrencySlot(cancelToken);
+    DateTime? recordedAt;
     try {
+      _ensureRateLimit();
+      recordedAt = _recordRequest();
       await _dio.delete<void>(path, cancelToken: cancelToken);
     } on DioException catch (e) {
+      if (recordedAt != null && e.response == null) {
+        _rollbackRequest(recordedAt);
+      }
       throw _translate(e);
+    } finally {
+      _releaseConcurrencySlot();
     }
   }
 

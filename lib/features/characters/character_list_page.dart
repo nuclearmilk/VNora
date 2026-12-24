@@ -1,9 +1,12 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api/endpoints/character_endpoint.dart';
+import '../../core/api/vndb_client.dart';
+import '../../core/models/character.dart';
 import '../../core/providers/endpoints_provider.dart';
 import '../../widgets/async_value_widget.dart';
 
@@ -17,9 +20,12 @@ class CharacterListPage extends ConsumerStatefulWidget {
 
 class _CharacterListPageState extends ConsumerState<CharacterListPage> {
   final _controller = TextEditingController();
+  final _scrollController = ScrollController();
   String _term = '';
   int _page = 1;
-  final _items = <dynamic>[];
+  int _epoch = 0;
+  CancelToken? _cancelToken;
+  final List<Character> _items = [];
   bool _hasMore = true;
   bool _loading = false;
   bool _fetched = false;
@@ -117,11 +123,23 @@ class _CharacterListPageState extends ConsumerState<CharacterListPage> {
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_onScroll);
     _fetch(reset: true);
+  }
+
+  void _onScroll() {
+    if (_loading || !_hasMore || _error != null) return;
+    if (_scrollController.hasClients &&
+        _scrollController.position.pixels >=
+            _scrollController.position.maxScrollExtent - 300) {
+      _fetch();
+    }
   }
 
   @override
   void dispose() {
+    _cancelToken?.cancel('disposed');
+    _scrollController.dispose();
     _controller.dispose();
     _traitController.dispose();
     _seiyuuController.dispose();
@@ -179,14 +197,18 @@ class _CharacterListPageState extends ConsumerState<CharacterListPage> {
   }
 
   Future<void> _fetch({bool reset = false}) async {
-    if (_loading) return;
-    if (reset) {
-      _items.clear();
-      _page = 1;
-      _hasMore = true;
-      _error = null;
-    }
+    if (_loading && !reset) return;
+    if (reset) _cancelToken?.cancel('reset');
+    final epoch = reset ? ++_epoch : _epoch;
+    final token = CancelToken();
+    _cancelToken = token;
+    final targetPage = reset ? 1 : _page;
     setState(() {
+      if (reset) {
+        _items.clear();
+        _page = 1;
+        _hasMore = true;
+      }
       _loading = true;
       _error = null;
     });
@@ -195,23 +217,29 @@ class _CharacterListPageState extends ConsumerState<CharacterListPage> {
       final result = await ref.read(characterEndpointProvider).query(
             filters: filters,
             fields: CharacterEndpoint.listFields,
-            sort: filters == null ? 'name' : 'searchrank',
-            page: _page,
+            sort: _term.trim().isNotEmpty ? 'searchrank' : 'name',
+            page: targetPage,
             results: 50,
+            cancelToken: token,
           );
+      if (!mounted || epoch != _epoch) return;
       setState(() {
         _items.addAll(result.results);
         _hasMore = result.more;
+        _page = targetPage + 1;
         _fetched = true;
       });
-    } catch (e) {
-      if (mounted) {
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) return;
+      if (mounted && epoch == _epoch) {
         setState(() => _error = e);
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$e')));
+      }
+    } catch (e) {
+      if (mounted && epoch == _epoch) {
+        setState(() => _error = e);
       }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && epoch == _epoch) setState(() => _loading = false);
     }
   }
 
@@ -528,27 +556,41 @@ class _CharacterListPageState extends ConsumerState<CharacterListPage> {
     if (_fetched && _items.isEmpty && !_loading) {
       return const Center(child: Text('未找到角色'));
     }
+    final showFooter = _hasMore || _error != null;
     return RefreshIndicator(
       onRefresh: () => _fetch(reset: true),
       child: ListView.builder(
-        itemCount: _items.length + (_hasMore ? 1 : 0),
+        controller: _scrollController,
+        itemCount: _items.length + (showFooter ? 1 : 0),
         itemBuilder: (context, i) {
           if (i >= _items.length) {
-            _fetch();
+            if (_error != null) {
+              return Padding(
+                padding: const EdgeInsets.all(14),
+                child: Center(
+                  child: TextButton.icon(
+                    onPressed: () => _fetch(),
+                    icon: const Icon(Icons.refresh_rounded, size: 18),
+                    label: Text('${friendlyErrorMessage(_error!)} · 点击重试'),
+                  ),
+                ),
+              );
+            }
             return const Padding(
               padding: EdgeInsets.all(16),
               child: Center(child: CircularProgressIndicator()),
             );
           }
           final c = _items[i];
+          final thumbUrl = c.image?.displayUrl ?? '';
           return Card(
             child: ListTile(
               contentPadding: const EdgeInsets.all(8),
-              leading: c.image?.url != null
+              leading: thumbUrl.isNotEmpty
                   ? ClipRRect(
                       borderRadius: BorderRadius.circular(4),
                       child: CachedNetworkImage(
-                        imageUrl: c.image!.url!,
+                        imageUrl: thumbUrl,
                         width: 48,
                         height: 64,
                         fit: BoxFit.cover,

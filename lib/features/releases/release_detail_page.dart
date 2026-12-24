@@ -1,8 +1,10 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/models/release.dart';
+import '../../core/providers/cache_utils.dart';
 import '../../core/providers/endpoints_provider.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
@@ -10,7 +12,13 @@ import '../../widgets/section_header.dart';
 
 final _releaseProvider =
     FutureProvider.autoDispose.family<Release, String>((ref, id) {
-  return ref.watch(releaseEndpointProvider).getById(id);
+  final token = CancelToken();
+  ref.onDispose(token.cancel);
+  return keepAliveOnSuccess(
+    ref,
+    const Duration(minutes: 5),
+    () => ref.watch(releaseEndpointProvider).getById(id, cancelToken: token),
+  );
 });
 
 class ReleaseDetailPage extends ConsumerWidget {

@@ -26,6 +26,7 @@ class _VoteDialogState extends ConsumerState<VoteDialog> {
   double _vote = 0.0;
   double? _myVote;
   bool _saving = false;
+  bool _userEdited = false;
 
   @override
   void initState() {
@@ -41,7 +42,7 @@ class _VoteDialogState extends ConsumerState<VoteDialog> {
     final rating = entry.vote! / 10.0;
     setState(() {
       _myVote = rating;
-      _vote = rating;
+      if (!_userEdited) _vote = rating;
     });
   }
 
@@ -127,7 +128,9 @@ class _VoteDialogState extends ConsumerState<VoteDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final isGuest = !ref.watch(authNotifierProvider).isAuthenticated;
+    final isGuest = !ref.watch(
+      authNotifierProvider.select((s) => s.isAuthenticated),
+    );
     return AlertDialog(
       title: Text(isGuest ? '本地评分' : '投票评分'),
       content: SizedBox(
@@ -169,6 +172,7 @@ class _VoteDialogState extends ConsumerState<VoteDialog> {
               label: _vote <= 0 ? '0' : _vote.toStringAsFixed(1),
               onChanged: (v) {
                 setState(() {
+                  _userEdited = true;
                   if (v < 0.5) {
                     _vote = 0.0;
                   } else if (v < 1.0) {

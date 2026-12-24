@@ -1,3 +1,5 @@
+import 'package:dio/dio.dart';
+
 import '../../models/user_info.dart';
 import '../vndb_client.dart';
 
@@ -20,9 +22,6 @@ class UserEndpoint {
   );
 
   /// Normalizes a raw user lookup input.
-  ///
-  /// Accepts usernames (`yorhel`), user IDs (`u2` / `U2`), or VNDB profile
-  /// URLs (`https://vndb.org/u2`, `vndb.org/u2/ulist`).
   static String normalizeQuery(String raw) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return '';
@@ -36,13 +35,12 @@ class UserEndpoint {
     return trimmed;
   }
 
-  /// Looks up one or more users by id or username.
-  ///
-  /// Returns a map keyed by the original query strings, with `null` values
-  /// when no user matches.
+  /// Looks up one or more users by id or username, automatically chunking
+  /// large rosters into batches of 50 to avoid GET query-string limits.
   Future<Map<String, UserRecord?>> lookup(
     List<String> queries, {
     String fields = '',
+    CancelToken? cancelToken,
   }) async {
     final cleaned = queries
         .map(normalizeQuery)
@@ -50,29 +48,45 @@ class UserEndpoint {
         .toSet()
         .toList();
     if (cleaned.isEmpty) return {};
-    final params = <String, dynamic>{
-      'q': cleaned.length == 1 ? cleaned.first : cleaned,
-      if (fields.isNotEmpty) 'fields': fields,
-    };
-    final json = await client.get('/user', queryParameters: params);
-    return json.map(
-      (key, value) => MapEntry(
-        key,
-        value == null
+
+    const batchSize = 50;
+    final merged = <String, UserRecord?>{};
+    for (var i = 0; i < cleaned.length; i += batchSize) {
+      final chunk = cleaned.sublist(
+        i,
+        (i + batchSize).clamp(0, cleaned.length),
+      );
+      final params = <String, dynamic>{
+        'q': chunk.length == 1 ? chunk.first : chunk,
+        if (fields.isNotEmpty) 'fields': fields,
+      };
+      final json = await client.get(
+        '/user',
+        queryParameters: params,
+        cancelToken: cancelToken,
+      );
+      for (final entry in json.entries) {
+        merged[entry.key] = entry.value == null
             ? null
-            : UserRecord.fromJson(value as Map<String, dynamic>),
-      ),
-    );
+            : UserRecord.fromJson(entry.value as Map<String, dynamic>);
+      }
+    }
+    return merged;
   }
 
   /// Convenience: look up a single user.
   Future<UserRecord?> get(
     String idOrUsername, {
     String fields = defaultFields,
+    CancelToken? cancelToken,
   }) async {
     final normalized = normalizeQuery(idOrUsername);
     if (normalized.isEmpty) return null;
-    final result = await lookup([normalized], fields: fields);
+    final result = await lookup(
+      [normalized],
+      fields: fields,
+      cancelToken: cancelToken,
+    );
     if (result.containsKey(normalized)) {
       return result[normalized];
     }

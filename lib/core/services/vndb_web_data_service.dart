@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../api/http_adapter_factory.dart';
 import '../api/vndb_client.dart';
 import '../constants/app_constants.dart';
 import '../providers/cache_utils.dart';
@@ -313,69 +316,200 @@ class VnAllVotesPageData {
   final bool hasNext;
 }
 
+final _brTagRe = RegExp(r'<br\s*/?>', caseSensitive: false);
+final _closePTagRe = RegExp(r'</p\s*>', caseSensitive: false);
+final _htmlTagRe = RegExp(r'<[^>]+>');
+final _htmlEntityRe = RegExp(r'&(?:#x([0-9a-fA-F]+)|#(\d+)|([a-zA-Z]+));');
+final _multiBlankLineRe = RegExp(r'\n{3,}');
+final _multiWhitespaceRe = RegExp(r'\s+');
+
+const _namedHtmlEntities = <String, String>{
+  'nbsp': ' ',
+  'amp': '&',
+  'lt': '<',
+  'gt': '>',
+  'quot': '"',
+  'apos': "'",
+  'rsquo': '’',
+  'lsquo': '‘',
+  'rdquo': '”',
+  'ldquo': '“',
+  'mdash': '—',
+  'ndash': '–',
+  'hellip': '…',
+};
+
+final _statsArticleRe = RegExp(
+  r'<article\b[^>]*\bid="stats"[^>]*>([\s\S]*?)</article>',
+  caseSensitive: false,
+);
+final _statsBarRowRe = RegExp(
+  r'<tr>\s*<td\s+class="number">\s*(\d+)\s*</td>\s*<td\s+class="graph">[\s\S]*?</div>\s*(\d+)\s*</td>\s*</tr>',
+  caseSensitive: false,
+);
+final _statsVotesRe = RegExp(
+  r'(\d+)\s+votes?(?:\s*\(rank\s*(\d+)\))?',
+  caseSensitive: false,
+);
+final _statsAvgRe = RegExp(
+  r'(\d+(?:\.\d+)?)\s+average(?:\s*\(rank\s*(\d+)\))?',
+  caseSensitive: false,
+);
+final _recentVotesTableRe = RegExp(
+  r'<table\b[^>]*class="[^"]*recentvotes[^"]*"[^>]*>([\s\S]*?)</table>',
+  caseSensitive: false,
+);
+final _recentVoteRowRe = RegExp(
+  r'<tr>\s*<td><a\s+href="/(u\d+)"[^>]*>([\s\S]*?)</a></td>\s*<td>([^<]+)</td>\s*<td>([^<]+)</td>\s*</tr>',
+  caseSensitive: false,
+);
+final _reviewCountRe = RegExp(
+  r'/reviews#review"[^>]*>\s*(\d+)\s+review',
+  caseSensitive: false,
+);
+final _lengthSummaryTableRe = RegExp(
+  r'<h1>\s*Length votes for[\s\S]*?<table[^>]*>([\s\S]*?)</table>',
+  caseSensitive: false,
+);
+final _lengthSummaryRowRe = RegExp(
+  r'<tr>\s*<td>(Slow|Normal|Fast|Total)</td>\s*<td>([\s\S]*?)</td>\s*<td>([\s\S]*?)</td>\s*<td>([\s\S]*?)</td>\s*<td>(\d+)</td>\s*</tr>',
+  caseSensitive: false,
+);
+final _browseTabsRe = RegExp(
+  r'<menu\s+class="browsetabs">([\s\S]*?)</menu>',
+  caseSensitive: false,
+);
+final _pageParamRe = RegExp(r'\bp=(\d+)');
+final _lengthListArticleRe = RegExp(
+  r'<article\s+class="[^"]*lengthlist[^"]*">([\s\S]*?)</article>',
+  caseSensitive: false,
+);
+final _lengthRowRe = RegExp(
+  r'<tr>\s*<td\s+class="tc1">([\s\S]*?)</td>\s*<td\s+class="tc2">([\s\S]*?)</td>\s*<td\s+class="tc3">([\s\S]*?)</td>\s*<td\s+class="tc4">([\s\S]*?)</td>\s*<td\s+class="tc5">([\s\S]*?)</td>\s*<td\s+class="tc6">([\s\S]*?)</td>\s*</tr>',
+  caseSensitive: false,
+);
+final _userAnchorRe = RegExp(
+  r'<a\s+href="/(u\d+)"[^>]*>([\s\S]*?)</a>',
+  caseSensitive: false,
+);
+final _langIconRe = RegExp(
+  r'class="icon-lang-([a-zA-Z0-9-]+)"(?:\s+title="([^"]*)")?',
+);
+final _releaseAnchorRe = RegExp(r'<a\s+href="/(r\d+)"[^>]*>');
+final _voteListArticleRe = RegExp(
+  r'<article\s+class="[^"]*votelist[^"]*">([\s\S]*?)</article>',
+  caseSensitive: false,
+);
+final _voteRowRe = RegExp(
+  r'<tr>\s*<td\s+class="tc1">([\s\S]*?)</td>\s*<td\s+class="tc2">([\s\S]*?)</td>\s*<td\s+class="tc3">([\s\S]*?)</td>\s*</tr>',
+  caseSensitive: false,
+);
+final _compactDurationRe = RegExp(r'(\d+h)(\d+m)');
+final _browseOptsRe = RegExp(
+  r'<p\s+class="browseopts">([\s\S]*?)</p>',
+  caseSensitive: false,
+);
+final _shortCountRe = RegExp(r'Short\s*\((\d+)\)', caseSensitive: false);
+final _mediumCountRe = RegExp(r'Medium\s*\((\d+)\)', caseSensitive: false);
+final _longCountRe = RegExp(r'Long\s*\((\d+)\)', caseSensitive: false);
+final _allCountRe = RegExp(r'All\s*\((\d+)\)', caseSensitive: false);
+final _reviewsContainerRe = RegExp(
+  r'<div\s+class="reviews">([\s\S]*?)</div>\s*(?:</main>|<nav|<article|<footer|$)',
+  caseSensitive: false,
+);
+final _reviewArticleRe = RegExp(r'<article>([\s\S]*?)</article>', caseSensitive: false);
+final _reviewHeaderRe = RegExp(
+  r'<span>\s*(Short|Medium|Long)\s+by\s+<a\s+href="/(u\d+)"[^>]*>([\s\S]*?)</a>\s+on\s+(\d{4}-\d{2}-\d{2})\s*</span>',
+  caseSensitive: false,
+);
+final _reviewScoreRe = RegExp(r'<span>(\d+(?:\.\d+)?/10)</span>');
+final _reviewIdRe = RegExp(r'/(w\d+)(?:[#"?]|$)');
+final _reviewSpoilBodyRe = RegExp(
+  r'<label\s+class="review_spoil">[\s\S]*?<div>([\s\S]*?)</div>\s*<span\s+class="fake_link">',
+  caseSensitive: false,
+);
+final _reviewPlainBodyRe = RegExp(
+  r'<div></div><div>(?:<span>&lt;<a\s+href="/report/w\d+"[^>]*>report</a>(?:&gt;|>)</span>)?([\s\S]*?)</div>\s*<div>',
+  caseSensitive: false,
+);
+final _reviewReadMoreRe = RegExp(
+  r'<a\s+href="/w\d+#review"[^>]*>[\s\S]*?</a>',
+  caseSensitive: false,
+);
+final _reviewCommentsRe = RegExp(r'(\d+)\s+comments?', caseSensitive: false);
+final _reviewPointsRe = RegExp(r'(-?\d+)\s+points?', caseSensitive: false);
+final _fullReviewTableRe = RegExp(
+  r'<table\s+class="fullreview">([\s\S]*?)</table>',
+  caseSensitive: false,
+);
+final _fullReviewUserRe = RegExp(
+  r'<a\s+href="/(u\d+)"[^>]*>([\s\S]*?)</a>\s+on\s+(\d{4}-\d{2}-\d{2})',
+  caseSensitive: false,
+);
+final _fullReviewUpdatedRe = RegExp(
+  r'last updated on\s+(\d{4}-\d{2}-\d{2})',
+  caseSensitive: false,
+);
+final _fullReviewVoteRe = RegExp(
+  r'Vote:\s*(\d+(?:\.\d+)?)',
+  caseSensitive: false,
+);
+final _fullReviewHelpfulRe = RegExp(
+  r'Helpfulness:\s*(-?\d+)',
+  caseSensitive: false,
+);
+final _fullReviewBodyRe = RegExp(
+  r'<td>\s*Review\s*</td>\s*<td>([\s\S]*?)</td>\s*</tr>',
+  caseSensitive: false,
+);
+
 /// Decodes common HTML entities and strips HTML tags cleanly while optionally
 /// preserving `<br>` paragraph breaks.
 String decodeHtmlText(String raw, {bool preserveLineBreaks = false}) {
   var text = raw;
   if (preserveLineBreaks) {
-    text = text.replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n');
-    text = text.replaceAll(RegExp(r'</p\s*>', caseSensitive: false), '\n\n');
+    text = text.replaceAll(_brTagRe, '\n');
+    text = text.replaceAll(_closePTagRe, '\n\n');
   }
-  text = text.replaceAll(RegExp(r'<[^>]+>'), '');
-  text = text
-      .replaceAll('&nbsp;', ' ')
-      .replaceAll('&amp;', '&')
-      .replaceAll('&lt;', '<')
-      .replaceAll('&gt;', '>')
-      .replaceAll('&quot;', '"')
-      .replaceAll('&#39;', "'")
-      .replaceAll('&apos;', "'")
-      .replaceAll('&rsquo;', '’')
-      .replaceAll('&lsquo;', '‘')
-      .replaceAll('&rdquo;', '”')
-      .replaceAll('&ldquo;', '“')
-      .replaceAll('&mdash;', '—')
-      .replaceAll('&ndash;', '–')
-      .replaceAll('&hellip;', '…');
-
-  text = text.replaceAllMapped(RegExp(r'&#x([0-9a-fA-F]+);'), (m) {
-    final code = int.tryParse(m.group(1)!, radix: 16);
-    return code != null ? String.fromCharCode(code) : m.group(0)!;
-  });
-  text = text.replaceAllMapped(RegExp(r'&#(\d+);'), (m) {
-    final code = int.tryParse(m.group(1)!);
-    return code != null ? String.fromCharCode(code) : m.group(0)!;
-  });
+  text = text.replaceAll(_htmlTagRe, '');
+  if (text.contains('&')) {
+    text = text.replaceAllMapped(_htmlEntityRe, (m) {
+      final hex = m.group(1);
+      if (hex != null) {
+        final code = int.tryParse(hex, radix: 16);
+        return code != null ? String.fromCharCode(code) : m.group(0)!;
+      }
+      final dec = m.group(2);
+      if (dec != null) {
+        final code = int.tryParse(dec);
+        return code != null ? String.fromCharCode(code) : m.group(0)!;
+      }
+      final name = m.group(3);
+      return _namedHtmlEntities[name] ?? m.group(0)!;
+    });
+  }
 
   if (preserveLineBreaks) {
-    // Normalize excessive blank lines & per-line leading spaces.
     final lines = text
         .replaceAll('\r\n', '\n')
         .split('\n')
         .map((line) => line.trim())
         .toList();
-    return lines.join('\n').replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
+    return lines.join('\n').replaceAll(_multiBlankLineRe, '\n\n').trim();
   }
-  return text.replaceAll(RegExp(r'\s+'), ' ').trim();
+  return text.replaceAll(_multiWhitespaceRe, ' ').trim();
 }
 
 /// Parses `<article id="stats">` (vote histogram + recent votes + review count)
 /// from a VNDB visual novel HTML page (`https://vndb.org/v<id>`).
 VnVoteStatsData? parseVnVoteStatsHtml(String html) {
-  final statsMatch = RegExp(
-    r'<article\b[^>]*\bid="stats"[^>]*>([\s\S]*?)</article>',
-    caseSensitive: false,
-  ).firstMatch(html);
+  final statsMatch = _statsArticleRe.firstMatch(html);
   if (statsMatch == null) return null;
   final section = statsMatch.group(1)!;
 
   final buckets = <int, int>{for (var i = 1; i <= 10; i++) i: 0};
-  final rowRe = RegExp(
-    r'<tr>\s*<td\s+class="number">\s*(\d+)\s*</td>\s*<td\s+class="graph">[\s\S]*?</div>\s*(\d+)\s*</td>\s*</tr>',
-    caseSensitive: false,
-  );
   var sumFromBars = 0;
-  for (final m in rowRe.allMatches(section)) {
+  for (final m in _statsBarRowRe.allMatches(section)) {
     final score = int.tryParse(m.group(1) ?? '');
     final count = int.tryParse(m.group(2) ?? '');
     if (score != null && score >= 1 && score <= 10 && count != null) {
@@ -386,10 +520,7 @@ VnVoteStatsData? parseVnVoteStatsHtml(String html) {
 
   int totalVotes = sumFromBars;
   int? voteRank;
-  final votesMatch = RegExp(
-    r'(\d+)\s+votes?(?:\s*\(rank\s*(\d+)\))?',
-    caseSensitive: false,
-  ).firstMatch(section);
+  final votesMatch = _statsVotesRe.firstMatch(section);
   if (votesMatch != null) {
     totalVotes = int.tryParse(votesMatch.group(1) ?? '') ?? totalVotes;
     voteRank = int.tryParse(votesMatch.group(2) ?? '');
@@ -397,27 +528,17 @@ VnVoteStatsData? parseVnVoteStatsHtml(String html) {
 
   double? averageScore;
   int? averageRank;
-  final avgMatch = RegExp(
-    r'(\d+(?:\.\d+)?)\s+average(?:\s*\(rank\s*(\d+)\))?',
-    caseSensitive: false,
-  ).firstMatch(section);
+  final avgMatch = _statsAvgRe.firstMatch(section);
   if (avgMatch != null) {
     averageScore = double.tryParse(avgMatch.group(1) ?? '');
     averageRank = int.tryParse(avgMatch.group(2) ?? '');
   }
 
   final recentVotes = <VnRecentVote>[];
-  final recentTableMatch = RegExp(
-    r'<table\b[^>]*class="[^"]*recentvotes[^"]*"[^>]*>([\s\S]*?)</table>',
-    caseSensitive: false,
-  ).firstMatch(section);
+  final recentTableMatch = _recentVotesTableRe.firstMatch(section);
   if (recentTableMatch != null) {
     final tableBody = recentTableMatch.group(1)!;
-    final recentRowRe = RegExp(
-      r'<tr>\s*<td><a\s+href="/(u\d+)"[^>]*>([\s\S]*?)</a></td>\s*<td>([^<]+)</td>\s*<td>([^<]+)</td>\s*</tr>',
-      caseSensitive: false,
-    );
-    for (final m in recentRowRe.allMatches(tableBody)) {
+    for (final m in _recentVoteRowRe.allMatches(tableBody)) {
       recentVotes.add(
         VnRecentVote(
           userId: m.group(1)!.toLowerCase(),
@@ -430,10 +551,7 @@ VnVoteStatsData? parseVnVoteStatsHtml(String html) {
   }
 
   var reviewCount = 0;
-  final reviewCountMatch = RegExp(
-    r'/reviews#review"[^>]*>\s*(\d+)\s+review',
-    caseSensitive: false,
-  ).firstMatch(section);
+  final reviewCountMatch = _reviewCountRe.firstMatch(section);
   if (reviewCountMatch != null) {
     reviewCount = int.tryParse(reviewCountMatch.group(1) ?? '') ?? 0;
   }
@@ -454,19 +572,11 @@ VnLengthVotesPageData parseVnLengthVotesHtml(
   String html, {
   int requestedPage = 1,
 }) {
-  // 1. Parse summary table (Slow / Normal / Fast / Total)
   final summaryRows = <LengthVoteSummaryRow>[];
-  final summaryTableMatch = RegExp(
-    r'<h1>\s*Length votes for[\s\S]*?<table[^>]*>([\s\S]*?)</table>',
-    caseSensitive: false,
-  ).firstMatch(html);
+  final summaryTableMatch = _lengthSummaryTableRe.firstMatch(html);
   if (summaryTableMatch != null) {
     final tableHtml = summaryTableMatch.group(1)!;
-    final rowRe = RegExp(
-      r'<tr>\s*<td>(Slow|Normal|Fast|Total)</td>\s*<td>([\s\S]*?)</td>\s*<td>([\s\S]*?)</td>\s*<td>([\s\S]*?)</td>\s*<td>(\d+)</td>\s*</tr>',
-      caseSensitive: false,
-    );
-    for (final m in rowRe.allMatches(tableHtml)) {
+    for (final m in _lengthSummaryRowRe.allMatches(tableHtml)) {
       summaryRows.add(
         LengthVoteSummaryRow(
           speed: decodeHtmlText(m.group(1)!),
@@ -479,41 +589,26 @@ VnLengthVotesPageData parseVnLengthVotesHtml(
     }
   }
 
-  // 2. Parse pagination
   var totalPages = requestedPage;
   var hasNext = false;
-  final tabsMatch = RegExp(
-    r'<menu\s+class="browsetabs">([\s\S]*?)</menu>',
-    caseSensitive: false,
-  ).firstMatch(html);
+  final tabsMatch = _browseTabsRe.firstMatch(html);
   if (tabsMatch != null) {
     final tabsHtml = tabsMatch.group(1)!;
     hasNext = tabsHtml.contains('rel="next"');
-    for (final m in RegExp(r'\bp=(\d+)').allMatches(tabsHtml)) {
+    for (final m in _pageParamRe.allMatches(tabsHtml)) {
       final p = int.tryParse(m.group(1) ?? '') ?? 1;
       if (p > totalPages) totalPages = p;
     }
   }
 
-  // 3. Parse individual user length vote rows
   final entries = <PublicLengthVoteEntry>[];
-  final listArticleMatch = RegExp(
-    r'<article\s+class="[^"]*lengthlist[^"]*">([\s\S]*?)</article>',
-    caseSensitive: false,
-  ).firstMatch(html);
+  final listArticleMatch = _lengthListArticleRe.firstMatch(html);
   if (listArticleMatch != null) {
     final tableHtml = listArticleMatch.group(1)!;
-    final rowRe = RegExp(
-      r'<tr>\s*<td\s+class="tc1">([\s\S]*?)</td>\s*<td\s+class="tc2">([\s\S]*?)</td>\s*<td\s+class="tc3">([\s\S]*?)</td>\s*<td\s+class="tc4">([\s\S]*?)</td>\s*<td\s+class="tc5">([\s\S]*?)</td>\s*<td\s+class="tc6">([\s\S]*?)</td>\s*</tr>',
-      caseSensitive: false,
-    );
-    for (final m in rowRe.allMatches(tableHtml)) {
+    for (final m in _lengthRowRe.allMatches(tableHtml)) {
       final date = decodeHtmlText(m.group(1)!);
       final userCell = m.group(2)!;
-      final userMatch = RegExp(
-        r'<a\s+href="/(u\d+)"[^>]*>([\s\S]*?)</a>',
-        caseSensitive: false,
-      ).firstMatch(userCell);
+      final userMatch = _userAnchorRe.firstMatch(userCell);
       final userId = userMatch?.group(1)?.toLowerCase() ?? '';
       final username = userMatch != null
           ? decodeHtmlText(userMatch.group(2)!)
@@ -522,15 +617,12 @@ VnLengthVotesPageData parseVnLengthVotesHtml(
       final timeText = _formatCompactDuration(decodeHtmlText(m.group(3)!));
       final speed = decodeHtmlText(m.group(4)!);
 
-      // Parse release links + optional preceding language icon
       final relCell = m.group(5)!;
-      final langMatch = RegExp(
-        r'class="icon-lang-([a-zA-Z0-9-]+)"(?:\s+title="([^"]*)")?',
-      ).firstMatch(relCell);
+      final langMatch = _langIconRe.firstMatch(relCell);
       final langCode = langMatch?.group(1);
       final langTitle = langMatch?.group(2);
       final releases = <LengthVoteReleaseRef>[];
-      for (final rm in RegExp(r'<a\s+href="/(r\d+)"[^>]*>').allMatches(relCell)) {
+      for (final rm in _releaseAnchorRe.allMatches(relCell)) {
         releases.add(
           LengthVoteReleaseRef(
             id: rm.group(1)!.toLowerCase(),
@@ -572,38 +664,25 @@ VnAllVotesPageData parseVnAllVotesHtml(
 }) {
   var totalPages = requestedPage;
   var hasNext = false;
-  final tabsMatch = RegExp(
-    r'<menu\s+class="browsetabs">([\s\S]*?)</menu>',
-    caseSensitive: false,
-  ).firstMatch(html);
+  final tabsMatch = _browseTabsRe.firstMatch(html);
   if (tabsMatch != null) {
     final tabsHtml = tabsMatch.group(1)!;
     hasNext = tabsHtml.contains('rel="next"');
-    for (final m in RegExp(r'\bp=(\d+)').allMatches(tabsHtml)) {
+    for (final m in _pageParamRe.allMatches(tabsHtml)) {
       final p = int.tryParse(m.group(1) ?? '') ?? 1;
       if (p > totalPages) totalPages = p;
     }
   }
 
   final entries = <VnPublicVoteRow>[];
-  final listArticleMatch = RegExp(
-    r'<article\s+class="[^"]*votelist[^"]*">([\s\S]*?)</article>',
-    caseSensitive: false,
-  ).firstMatch(html);
+  final listArticleMatch = _voteListArticleRe.firstMatch(html);
   if (listArticleMatch != null) {
     final tableHtml = listArticleMatch.group(1)!;
-    final rowRe = RegExp(
-      r'<tr>\s*<td\s+class="tc1">([\s\S]*?)</td>\s*<td\s+class="tc2">([\s\S]*?)</td>\s*<td\s+class="tc3">([\s\S]*?)</td>\s*</tr>',
-      caseSensitive: false,
-    );
-    for (final m in rowRe.allMatches(tableHtml)) {
+    for (final m in _voteRowRe.allMatches(tableHtml)) {
       final date = decodeHtmlText(m.group(1)!);
       final scoreText = decodeHtmlText(m.group(2)!);
       final userCell = m.group(3)!;
-      final userMatch = RegExp(
-        r'<a\s+href="/(u\d+)"[^>]*>([\s\S]*?)</a>',
-        caseSensitive: false,
-      ).firstMatch(userCell);
+      final userMatch = _userAnchorRe.firstMatch(userCell);
       if (userMatch != null) {
         entries.add(
           VnPublicVoteRow(
@@ -638,9 +717,8 @@ VnAllVotesPageData parseVnAllVotesHtml(
 }
 
 String _formatCompactDuration(String raw) {
-  // Add a clean space between "52h" and "30m" -> "52h 30m".
   return raw.replaceAllMapped(
-    RegExp(r'(\d+h)(\d+m)'),
+    _compactDurationRe,
     (m) => '${m.group(1)} ${m.group(2)}',
   );
 }
@@ -652,43 +730,19 @@ VnReviewsPageData parseVnReviewsHtml(String html) {
   var longCount = 0;
   var allCount = 0;
 
-  final optsMatch = RegExp(
-    r'<p\s+class="browseopts">([\s\S]*?)</p>',
-    caseSensitive: false,
-  ).firstMatch(html);
+  final optsMatch = _browseOptsRe.firstMatch(html);
   if (optsMatch != null) {
     final opts = optsMatch.group(1)!;
-    shortCount = int.tryParse(
-            RegExp(r'Short\s*\((\d+)\)', caseSensitive: false)
-                    .firstMatch(opts)
-                    ?.group(1) ??
-                '') ??
-        0;
-    mediumCount = int.tryParse(
-            RegExp(r'Medium\s*\((\d+)\)', caseSensitive: false)
-                    .firstMatch(opts)
-                    ?.group(1) ??
-                '') ??
-        0;
-    longCount = int.tryParse(
-            RegExp(r'Long\s*\((\d+)\)', caseSensitive: false)
-                    .firstMatch(opts)
-                    ?.group(1) ??
-                '') ??
-        0;
-    allCount = int.tryParse(
-            RegExp(r'All\s*\((\d+)\)', caseSensitive: false)
-                    .firstMatch(opts)
-                    ?.group(1) ??
-                '') ??
+    shortCount = int.tryParse(_shortCountRe.firstMatch(opts)?.group(1) ?? '') ?? 0;
+    mediumCount =
+        int.tryParse(_mediumCountRe.firstMatch(opts)?.group(1) ?? '') ?? 0;
+    longCount = int.tryParse(_longCountRe.firstMatch(opts)?.group(1) ?? '') ?? 0;
+    allCount = int.tryParse(_allCountRe.firstMatch(opts)?.group(1) ?? '') ??
         (shortCount + mediumCount + longCount);
   }
 
   final reviews = <VnReviewItem>[];
-  final containerMatch = RegExp(
-    r'<div\s+class="reviews">([\s\S]*?)</div>\s*(?:</main>|<nav|<article|<footer|$)',
-    caseSensitive: false,
-  ).firstMatch(html);
+  final containerMatch = _reviewsContainerRe.firstMatch(html);
   final reviewsBlock = containerMatch?.group(1) ?? '';
   if (reviewsBlock.isEmpty) {
     return VnReviewsPageData(
@@ -699,15 +753,10 @@ VnReviewsPageData parseVnReviewsHtml(String html) {
     );
   }
 
-  final articleRe = RegExp(r'<article>([\s\S]*?)</article>', caseSensitive: false);
-  for (final am in articleRe.allMatches(reviewsBlock)) {
+  for (final am in _reviewArticleRe.allMatches(reviewsBlock)) {
     final card = am.group(1)!;
 
-    // Header: `<span>Long by <a href="/u146210">bamario</a> on 2023-05-19</span>`
-    final headerMatch = RegExp(
-      r'<span>\s*(Short|Medium|Long)\s+by\s+<a\s+href="/(u\d+)"[^>]*>([\s\S]*?)</a>\s+on\s+(\d{4}-\d{2}-\d{2})\s*</span>',
-      caseSensitive: false,
-    ).firstMatch(card);
+    final headerMatch = _reviewHeaderRe.firstMatch(card);
     if (headerMatch == null) continue;
 
     final lengthLabel = headerMatch.group(1)!;
@@ -715,54 +764,32 @@ VnReviewsPageData parseVnReviewsHtml(String html) {
     final username = decodeHtmlText(headerMatch.group(3)!);
     final date = headerMatch.group(4)!;
 
-    // Release link & score inside first div
     final firstDivEnd = card.indexOf('</div>');
     final firstDiv = firstDivEnd > 0 ? card.substring(0, firstDivEnd) : card;
-    final relMatch = RegExp(r'<a\s+href="/(r\d+)"[^>]*>').firstMatch(firstDiv);
+    final relMatch = _releaseAnchorRe.firstMatch(firstDiv);
     final releaseId = relMatch?.group(1)?.toLowerCase();
-    final scoreMatch =
-        RegExp(r'<span>(\d+(?:\.\d+)?/10)</span>').firstMatch(firstDiv);
+    final scoreMatch = _reviewScoreRe.firstMatch(firstDiv);
     final scoreText = scoreMatch?.group(1);
 
-    // Review ID (`w6667`) from report / read-more / threadstart links
-    final idMatch = RegExp(r'/(w\d+)(?:[#"?]|$)').firstMatch(card);
+    final idMatch = _reviewIdRe.firstMatch(card);
     final reviewId = idMatch?.group(1)?.toLowerCase() ?? '';
 
-    // Extract body (3rd div, starts after `<div></div><div>`)
     final hasSpoilers = card.contains('class="review_spoil"');
     var rawBody = '';
     if (hasSpoilers) {
-      final spoilMatch = RegExp(
-        r'<label\s+class="review_spoil">[\s\S]*?<div>([\s\S]*?)</div>\s*<span\s+class="fake_link">',
-        caseSensitive: false,
-      ).firstMatch(card);
-      rawBody = spoilMatch?.group(1) ?? '';
+      rawBody = _reviewSpoilBodyRe.firstMatch(card)?.group(1) ?? '';
     } else {
-      final bodyMatch = RegExp(
-        r'<div></div><div>(?:<span>&lt;<a\s+href="/report/w\d+"[^>]*>report</a>(?:&gt;|>)</span>)?([\s\S]*?)</div>\s*<div>',
-        caseSensitive: false,
-      ).firstMatch(card);
-      rawBody = bodyMatch?.group(1) ?? '';
+      rawBody = _reviewPlainBodyRe.firstMatch(card)?.group(1) ?? '';
     }
 
     final isTruncated = rawBody.contains('Read more');
-    rawBody = rawBody.replaceAll(
-      RegExp(r'<a\s+href="/w\d+#review"[^>]*>[\s\S]*?</a>', caseSensitive: false),
-      '',
-    );
+    rawBody = rawBody.replaceAll(_reviewReadMoreRe, '');
     final excerpt = decodeHtmlText(rawBody, preserveLineBreaks: true);
 
-    final commentMatch = RegExp(
-      r'(\d+)\s+comments?',
-      caseSensitive: false,
-    ).firstMatch(card);
-    final commentCount = int.tryParse(commentMatch?.group(1) ?? '') ?? 0;
-
-    final pointsMatch = RegExp(
-      r'(-?\d+)\s+points?',
-      caseSensitive: false,
-    ).firstMatch(card);
-    final points = int.tryParse(pointsMatch?.group(1) ?? '') ?? 0;
+    final commentCount =
+        int.tryParse(_reviewCommentsRe.firstMatch(card)?.group(1) ?? '') ?? 0;
+    final points =
+        int.tryParse(_reviewPointsRe.firstMatch(card)?.group(1) ?? '') ?? 0;
 
     reviews.add(
       VnReviewItem(
@@ -793,37 +820,18 @@ VnReviewsPageData parseVnReviewsHtml(String html) {
 
 /// Parses a standalone full review page (`https://vndb.org/w<id>`).
 VnFullReview? parseFullReviewHtml(String html, String reviewId) {
-  final tableMatch = RegExp(
-    r'<table\s+class="fullreview">([\s\S]*?)</table>',
-    caseSensitive: false,
-  ).firstMatch(html);
+  final tableMatch = _fullReviewTableRe.firstMatch(html);
   if (tableMatch == null) return null;
   final table = tableMatch.group(1)!;
 
   final hasSpoilers = table.contains('class="reviewspoil"') ||
       html.contains('id="reviewspoil"');
 
-  final userMatch = RegExp(
-    r'<a\s+href="/(u\d+)"[^>]*>([\s\S]*?)</a>\s+on\s+(\d{4}-\d{2}-\d{2})',
-    caseSensitive: false,
-  ).firstMatch(table);
-  final updatedMatch = RegExp(
-    r'last updated on\s+(\d{4}-\d{2}-\d{2})',
-    caseSensitive: false,
-  ).firstMatch(table);
-  final voteMatch = RegExp(
-    r'Vote:\s*(\d+(?:\.\d+)?)',
-    caseSensitive: false,
-  ).firstMatch(table);
-  final helpfulMatch = RegExp(
-    r'Helpfulness:\s*(-?\d+)',
-    caseSensitive: false,
-  ).firstMatch(table);
-
-  final bodyMatch = RegExp(
-    r'<td>\s*Review\s*</td>\s*<td>([\s\S]*?)</td>\s*</tr>',
-    caseSensitive: false,
-  ).firstMatch(table);
+  final userMatch = _fullReviewUserRe.firstMatch(table);
+  final updatedMatch = _fullReviewUpdatedRe.firstMatch(table);
+  final voteMatch = _fullReviewVoteRe.firstMatch(table);
+  final helpfulMatch = _fullReviewHelpfulRe.firstMatch(table);
+  final bodyMatch = _fullReviewBodyRe.firstMatch(table);
   if (bodyMatch == null) return null;
 
   final body = decodeHtmlText(bodyMatch.group(1)!, preserveLineBreaks: true);
@@ -840,12 +848,36 @@ VnFullReview? parseFullReviewHtml(String html, String reviewId) {
   );
 }
 
+Future<T> _parseHtmlOffload<T>(String html, T Function(String) parser) {
+  if (html.length <= 16384) {
+    return Future<T>.value(parser(html));
+  }
+  return Isolate.run(() => parser(html));
+}
+
+Future<T> _parseHtmlOffload2<T, A>(
+  String html,
+  A arg,
+  T Function(String, A) parser,
+) {
+  if (html.length <= 16384) {
+    return Future<T>.value(parser(html, arg));
+  }
+  return Isolate.run(() => parser(html, arg));
+}
+
+VnLengthVotesPageData _parseLengthVotesWithPage(String raw, int page) =>
+    parseVnLengthVotesHtml(raw, requestedPage: page);
+
+VnAllVotesPageData _parseAllVotesWithPage(String raw, int page) =>
+    parseVnAllVotesHtml(raw, requestedPage: page);
+
 /// Fetches public HTML-only VNDB datasets (VN vote histogram & recent votes,
 /// public length votes table, and user reviews) with resilient retries.
 class VndbWebDataService {
   VndbWebDataService({Dio? dio})
       : _dio = dio ??
-            Dio(
+            (Dio(
               BaseOptions(
                 baseUrl: AppConstants.siteBaseUrl,
                 connectTimeout: const Duration(seconds: 15),
@@ -857,9 +889,11 @@ class VndbWebDataService {
                 },
                 responseType: ResponseType.plain,
               ),
-            )..transformer = BackgroundTransformer();
+            )
+              ..httpClientAdapter = createAppHttpClientAdapter());
 
   final Dio _dio;
+  final math.Random _rng = math.Random();
 
   void close() => _dio.close(force: true);
 
@@ -870,6 +904,12 @@ class VndbWebDataService {
   }) async {
     const maxRetries = 2;
     for (var attempt = 0; attempt <= maxRetries; attempt++) {
+      if (cancelToken?.isCancelled == true) {
+        throw DioException.requestCancelled(
+          requestOptions: RequestOptions(path: path),
+          reason: 'cancelled',
+        );
+      }
       try {
         final response = await _dio.get<String>(
           path,
@@ -878,24 +918,33 @@ class VndbWebDataService {
         );
         return response.data ?? '';
       } on DioException catch (e) {
+        if (e.type == DioExceptionType.cancel) rethrow;
         final status = e.response?.statusCode;
-        final retryable = e.type != DioExceptionType.cancel &&
-            (status == 502 ||
-                status == 503 ||
-                status == 504 ||
-                e.type == DioExceptionType.connectionTimeout ||
-                e.type == DioExceptionType.receiveTimeout ||
-                e.type == DioExceptionType.connectionError ||
-                e.error is SocketException ||
-                e.error is HttpException ||
-                e.error is HandshakeException);
+        final retryable = status == 502 ||
+            status == 503 ||
+            status == 504 ||
+            e.type == DioExceptionType.connectionTimeout ||
+            e.type == DioExceptionType.receiveTimeout ||
+            e.type == DioExceptionType.connectionError ||
+            e.error is SocketException ||
+            e.error is HttpException ||
+            e.error is HandshakeException;
         if (!retryable || attempt == maxRetries) {
           throw VndbApiException(
             status ?? 0,
             friendlyErrorMessage(e),
           );
         }
-        await Future<void>.delayed(Duration(milliseconds: 400 * (1 << attempt)));
+        final jitter = 0.65 + _rng.nextDouble() * 0.70;
+        final delay = Duration(milliseconds: (400 * (1 << attempt) * jitter).round());
+        if (cancelToken != null) {
+          await Future.any<void>([
+            Future<void>.delayed(delay),
+            cancelToken.whenCancel.then((_) {}),
+          ]);
+        } else {
+          await Future<void>.delayed(delay);
+        }
       }
     }
     throw VndbApiException(0, '加载失败，请稍后重试');
@@ -907,7 +956,7 @@ class VndbWebDataService {
     CancelToken? cancelToken,
   }) async {
     final html = await _getHtml('/$vnId', cancelToken: cancelToken);
-    return parseVnVoteStatsHtml(html);
+    return _parseHtmlOffload(html, parseVnVoteStatsHtml);
   }
 
   /// Fetches the public play time votes summary & paginated list for [vnId].
@@ -926,7 +975,7 @@ class VndbWebDataService {
       },
       cancelToken: cancelToken,
     );
-    return parseVnLengthVotesHtml(html, requestedPage: page);
+    return _parseHtmlOffload2(html, page, _parseLengthVotesWithPage);
   }
 
   /// Fetches the paginated all-votes table (`/<vid>/votes`) for [vnId].
@@ -946,7 +995,7 @@ class VndbWebDataService {
       },
       cancelToken: cancelToken,
     );
-    return parseVnAllVotesHtml(html, requestedPage: page);
+    return _parseHtmlOffload2(html, page, _parseAllVotesWithPage);
   }
 
   /// Fetches user reviews for [vnId], optionally filtered by [lengthFilter].
@@ -962,7 +1011,7 @@ class VndbWebDataService {
       },
       cancelToken: cancelToken,
     );
-    return parseVnReviewsHtml(html);
+    return _parseHtmlOffload(html, parseVnReviewsHtml);
   }
 
   /// Fetches the complete text of a single review (e.g. `w6667`).
@@ -971,7 +1020,7 @@ class VndbWebDataService {
     CancelToken? cancelToken,
   }) async {
     final html = await _getHtml('/$reviewId', cancelToken: cancelToken);
-    return parseFullReviewHtml(html, reviewId);
+    return _parseHtmlOffload2(html, reviewId, parseFullReviewHtml);
   }
 }
 
@@ -984,8 +1033,15 @@ final vndbWebDataServiceProvider = Provider<VndbWebDataService>((ref) {
 /// Cached VN vote histogram & recent votes for a visual novel detail page.
 final vnVoteStatsProvider =
     FutureProvider.autoDispose.family<VnVoteStatsData?, String>((ref, vnId) {
-  keepAliveFor(ref, const Duration(minutes: 10));
-  return ref.watch(vndbWebDataServiceProvider).fetchVoteStats(vnId);
+  final token = CancelToken();
+  ref.onDispose(token.cancel);
+  return keepAliveOnSuccess(
+    ref,
+    const Duration(minutes: 10),
+    () => ref
+        .watch(vndbWebDataServiceProvider)
+        .fetchVoteStats(vnId, cancelToken: token),
+  );
 });
 
 /// Query key for [vnReviewsProvider].
@@ -994,15 +1050,29 @@ typedef VnReviewsQuery = ({String vnId, ReviewLengthFilter filter});
 /// Cached VN user reviews list for a given VN and length filter.
 final vnReviewsProvider = FutureProvider.autoDispose
     .family<VnReviewsPageData, VnReviewsQuery>((ref, query) {
-  keepAliveFor(ref, const Duration(minutes: 10));
-  return ref
-      .watch(vndbWebDataServiceProvider)
-      .fetchReviews(query.vnId, lengthFilter: query.filter);
+  final token = CancelToken();
+  ref.onDispose(token.cancel);
+  return keepAliveOnSuccess(
+    ref,
+    const Duration(minutes: 10),
+    () => ref.watch(vndbWebDataServiceProvider).fetchReviews(
+          query.vnId,
+          lengthFilter: query.filter,
+          cancelToken: token,
+        ),
+  );
 });
 
 /// Cached full review body for a standalone review ID (`wXXXX`).
 final vnFullReviewProvider =
     FutureProvider.autoDispose.family<VnFullReview?, String>((ref, reviewId) {
-  keepAliveFor(ref, const Duration(minutes: 15));
-  return ref.watch(vndbWebDataServiceProvider).fetchFullReview(reviewId);
+  final token = CancelToken();
+  ref.onDispose(token.cancel);
+  return keepAliveOnSuccess(
+    ref,
+    const Duration(minutes: 15),
+    () => ref
+        .watch(vndbWebDataServiceProvider)
+        .fetchFullReview(reviewId, cancelToken: token),
+  );
 });

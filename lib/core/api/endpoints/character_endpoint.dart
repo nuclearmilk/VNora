@@ -1,3 +1,5 @@
+import 'package:dio/dio.dart';
+
 import '../../models/character.dart';
 import '../../models/query_result.dart';
 import '../vndb_client.dart';
@@ -8,14 +10,18 @@ class CharacterEndpoint extends BaseEndpoint<Character> {
   CharacterEndpoint(super.client);
 
   static const String listFields =
-      'name, original, image{id,url,dims,sexual,violence},'
+      'name, original, image{id,url,sexual,violence},'
       'vns{role,id,title}';
 
   /// Minimal fields for staff detail voiced-characters section.
   static const String seiyuuListFields = 'name, original, vns{id,title}';
 
+  /// Minimal fields for trait detail character listing (only name/original rendered).
+  static const String traitListFields = 'name, original';
+
   /// Minimal fields for the home page today's-birthdays strip.
-  static const String birthdayFields = 'name, original, image{id,url,sexual,violence}';
+  static const String birthdayFields =
+      'name, original, image{id,url,sexual,violence}';
 
   static const String detailFields =
       'name, original, aliases, description, image{id,url,dims,sexual,violence},'
@@ -32,11 +38,12 @@ class CharacterEndpoint extends BaseEndpoint<Character> {
   @override
   String get defaultSort => 'name';
 
-  Future<Character> getById(String id) async {
+  Future<Character> getById(String id, {CancelToken? cancelToken}) async {
     final result = await query(
       filters: ['id', '=', id],
       fields: detailFields,
       results: 1,
+      cancelToken: cancelToken,
     );
     if (result.results.isEmpty) {
       throw VndbApiException(404, 'Character $id not found');
@@ -44,20 +51,30 @@ class CharacterEndpoint extends BaseEndpoint<Character> {
     return result.results.first;
   }
 
-  Future<QueryResult<Character>> byVn(String vnId, {int results = 50}) {
+  Future<QueryResult<Character>> byVn(
+    String vnId, {
+    int results = 50,
+    CancelToken? cancelToken,
+  }) {
     return query(
       filters: ['vn', '=', ['id', '=', vnId]],
       fields: listFields,
       results: results,
+      cancelToken: cancelToken,
     );
   }
 
-  Future<QueryResult<Character>> bySeiyuu(String staffId, {int results = 100}) {
+  Future<QueryResult<Character>> bySeiyuu(
+    String staffId, {
+    int results = 100,
+    CancelToken? cancelToken,
+  }) {
     return query(
       filters: ['seiyuu', '=', ['id', '=', staffId]],
       fields: seiyuuListFields,
       sort: 'name',
       results: results,
+      cancelToken: cancelToken,
     );
   }
 
@@ -65,23 +82,30 @@ class CharacterEndpoint extends BaseEndpoint<Character> {
     String traitId, {
     int page = 1,
     int results = 20,
+    CancelToken? cancelToken,
   }) {
     return query(
       filters: ['trait', '=', traitId],
-      fields: listFields,
+      fields: traitListFields,
       sort: 'name',
       results: results,
       page: page,
+      cancelToken: cancelToken,
     );
   }
 
-  Future<QueryResult<Character>> search(String term, {int page = 1}) {
-    if (term.isEmpty) return list(page: page);
+  Future<QueryResult<Character>> search(
+    String term, {
+    int page = 1,
+    CancelToken? cancelToken,
+  }) {
+    if (term.isEmpty) return list(page: page, cancelToken: cancelToken);
     return query(
       filters: ['search', '=', term],
       fields: listFields,
       sort: 'searchrank',
       page: page,
+      cancelToken: cancelToken,
     );
   }
 
@@ -89,12 +113,14 @@ class CharacterEndpoint extends BaseEndpoint<Character> {
   Future<QueryResult<Character>> list({
     int page = 1,
     int results = 50,
+    CancelToken? cancelToken,
   }) {
     return query(
       fields: listFields,
       sort: 'name',
       results: results,
       page: page,
+      cancelToken: cancelToken,
     );
   }
 
@@ -103,6 +129,7 @@ class CharacterEndpoint extends BaseEndpoint<Character> {
     int month,
     int day, {
     int results = 50,
+    CancelToken? cancelToken,
   }) {
     return query(
       filters: ['birthday', '=', [month, day]],
@@ -110,6 +137,7 @@ class CharacterEndpoint extends BaseEndpoint<Character> {
       sort: 'name',
       results: results,
       page: 1,
+      cancelToken: cancelToken,
     );
   }
 
@@ -118,6 +146,7 @@ class CharacterEndpoint extends BaseEndpoint<Character> {
     int month,
     int day, {
     int results = 30,
+    CancelToken? cancelToken,
   }) {
     final params = QueryParams(
       filters: ['birthday', '=', [month, day]],
@@ -126,6 +155,6 @@ class CharacterEndpoint extends BaseEndpoint<Character> {
       results: results,
       page: 1,
     );
-    return client.post(path, body: params.toJson());
+    return client.post(path, body: params.toJson(), cancelToken: cancelToken);
   }
 }

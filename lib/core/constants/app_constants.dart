@@ -15,6 +15,10 @@ class AppConstants {
   /// Secure storage key for the API auth token.
   static const String tokenKey = 'vndb_api_token';
 
+  /// Lightweight flag in SharedPreferences indicating whether a token exists
+  /// in FlutterSecureStorage so guest cold starts skip Android KeyStore.
+  static const String hasSavedTokenKey = 'vndb_has_saved_token';
+
   /// Cached user metadata keys (stored in SharedPreferences for instant startup).
   static const String userIdKey = 'vndb_user_id';
   static const String usernameKey = 'vndb_username';
@@ -69,6 +73,7 @@ class AppConstants {
   /// SharedPreferences keys for silent background auto-update checks.
   static const String autoCheckUpdateKey = 'vndb_auto_check_update';
   static const String autoUpdateSnoozeUntilKey = 'vndb_auto_update_snooze_until';
+  static const String autoUpdateLastCheckKey = 'vndb_auto_update_last_check_at';
 
   /// Maximum number of browsing history entries to keep.
   static const int browsingHistoryLimit = 100;

@@ -25,16 +25,131 @@ class VnCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final titleMode =
-        ref.watch(themeNotifierProvider.select((s) => s.titleDisplay));
-    final hideLangPlat =
-        ref.watch(themeNotifierProvider.select((s) => s.hideListLangPlat));
-    final coverScale =
-        ref.watch(themeNotifierProvider.select((s) => s.effectiveCoverScale));
+    final prefs = ref.watch(
+      themeNotifierProvider.select(
+        (s) => (
+          titleDisplay: s.titleDisplay,
+          hideListLangPlat: s.hideListLangPlat,
+          effectiveCoverScale: s.effectiveCoverScale,
+        ),
+      ),
+    );
+    final titleMode = prefs.titleDisplay;
+    final hideLangPlat = prefs.hideListLangPlat;
+    final coverScale = prefs.effectiveCoverScale;
     final title = TitleResolver.resolve(vn, titleMode);
     final subtitle = TitleResolver.secondary(vn, titleMode);
     final glass = AppGlassTheme.of(context);
     final scheme = Theme.of(context).colorScheme;
+
+    Widget buildHorizontal(double? maxCoverWidth) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _Cover(
+            url: vn.image?.displayUrl,
+            scale: coverScale,
+            maxWidth: maxCoverWidth,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              height: 1.25,
+                            ),
+                      ),
+                    ),
+                    if (vn.rating != null) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: glass.pillBg,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '★ ${(vn.rating! / 10).toStringAsFixed(1)}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: scheme.primary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                if (subtitle != null && subtitle != title) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+                if (vn.released != null ||
+                    (!hideLangPlat &&
+                        (vn.languages.isNotEmpty ||
+                            vn.platforms.isNotEmpty))) ...[
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (vn.released != null)
+                        _InfoChip(
+                          icon: Icons.calendar_today_outlined,
+                          label: vn.released!,
+                        ),
+                      if (!hideLangPlat && vn.languages.isNotEmpty)
+                        VndbIcons.langRow(vn.languages),
+                      if (!hideLangPlat && vn.platforms.isNotEmpty)
+                        VndbIcons.platRow(vn.platforms),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: RatingBar(
+                        rating: vn.rating,
+                        votes: vn.votecount,
+                        starSize: 14,
+                        showValue: vn.rating == null || vn.votecount > 0,
+                      ),
+                    ),
+                    if (vn.lengthMinutes != null)
+                      Text(
+                        '约 ${(vn.lengthMinutes! / 60).toStringAsFixed(1)}h',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              fontWeight: FontWeight.w500,
+                            ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
 
     return GlassCard(
       margin: compactGrid
@@ -44,193 +159,87 @@ class VnCard extends ConsumerWidget {
       borderRadius: compactGrid ? 18 : 22,
       enableBlur: false,
       onTap: onTap,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final useVertical = compactGrid && constraints.maxWidth < 230;
-          if (useVertical) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: _Cover(
-                    url: vn.image?.displayUrl,
-                    scale: coverScale,
-                    maxWidth: constraints.maxWidth,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 13,
-                        height: 1.25,
-                      ),
-                ),
-                const SizedBox(height: 4),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    if (vn.rating != null)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: glass.pillBg,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          '★ ${(vn.rating! / 10).toStringAsFixed(1)}',
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                            color: scheme.primary,
-                          ),
-                        ),
-                      ),
-                    if (vn.released != null)
-                      _InfoChip(
-                        icon: Icons.calendar_today_outlined,
-                        label: vn.released!,
-                      ),
-                  ],
-                ),
-                if (!hideLangPlat &&
-                    (vn.languages.isNotEmpty || vn.platforms.isNotEmpty)) ...[
-                  const SizedBox(height: 4),
-                  Wrap(
-                    spacing: 4,
-                    runSpacing: 4,
+      child: !compactGrid
+          ? buildHorizontal(140)
+          : LayoutBuilder(
+              builder: (context, constraints) {
+                final useVertical = constraints.maxWidth < 230;
+                if (useVertical) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (vn.languages.isNotEmpty)
-                        VndbIcons.langRow(vn.languages, size: 12),
-                      if (vn.platforms.isNotEmpty)
-                        VndbIcons.platRow(vn.platforms, size: 12),
-                    ],
-                  ),
-                ],
-              ],
-            );
-          }
-
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _Cover(
-                url: vn.image?.displayUrl,
-                scale: coverScale,
-                maxWidth: constraints.maxWidth * 0.42,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleSmall
-                                ?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                  height: 1.25,
-                                ),
-                          ),
+                      Center(
+                        child: _Cover(
+                          url: vn.image?.displayUrl,
+                          scale: coverScale,
+                          maxWidth: constraints.maxWidth,
                         ),
-                        if (vn.rating != null) ...[
-                          const SizedBox(width: 8),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: glass.pillBg,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              '★ ${(vn.rating! / 10).toStringAsFixed(1)}',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: scheme.primary,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                    if (subtitle != null && subtitle != title) ...[
-                      const SizedBox(height: 3),
-                      Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall,
                       ),
-                    ],
-                    if (vn.released != null ||
-                        (!hideLangPlat &&
-                            (vn.languages.isNotEmpty ||
-                                vn.platforms.isNotEmpty))) ...[
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 8),
+                      Text(
+                        title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                              height: 1.25,
+                            ),
+                      ),
+                      const SizedBox(height: 4),
                       Wrap(
                         spacing: 6,
                         runSpacing: 4,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
+                          if (vn.rating != null)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: glass.pillBg,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                '★ ${(vn.rating! / 10).toStringAsFixed(1)}',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: scheme.primary,
+                                ),
+                              ),
+                            ),
                           if (vn.released != null)
                             _InfoChip(
                               icon: Icons.calendar_today_outlined,
                               label: vn.released!,
                             ),
-                          if (!hideLangPlat && vn.languages.isNotEmpty)
-                            VndbIcons.langRow(vn.languages),
-                          if (!hideLangPlat && vn.platforms.isNotEmpty)
-                            VndbIcons.platRow(vn.platforms),
                         ],
                       ),
-                    ],
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: RatingBar(
-                            rating: vn.rating,
-                            votes: vn.votecount,
-                            starSize: 14,
-                            showValue: vn.rating == null || vn.votecount > 0,
-                          ),
+                      if (!hideLangPlat &&
+                          (vn.languages.isNotEmpty ||
+                              vn.platforms.isNotEmpty)) ...[
+                        const SizedBox(height: 4),
+                        Wrap(
+                          spacing: 4,
+                          runSpacing: 4,
+                          children: [
+                            if (vn.languages.isNotEmpty)
+                              VndbIcons.langRow(vn.languages, size: 12),
+                            if (vn.platforms.isNotEmpty)
+                              VndbIcons.platRow(vn.platforms, size: 12),
+                          ],
                         ),
-                        if (vn.lengthMinutes != null)
-                          Text(
-                            '约 ${(vn.lengthMinutes! / 60).toStringAsFixed(1)}h',
-                            style:
-                                Theme.of(context).textTheme.bodySmall?.copyWith(
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                          ),
                       ],
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          );
-        },
-      ),
+                    ],
+                  );
+                }
+
+                return buildHorizontal(constraints.maxWidth * 0.42);
+              },
+            ),
     );
   }
 }

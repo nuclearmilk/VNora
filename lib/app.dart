@@ -8,6 +8,7 @@ import 'core/providers/locale_provider.dart';
 import 'core/providers/theme_provider.dart';
 import 'core/router/app_router.dart';
 import 'core/services/update_checker.dart';
+import 'core/theme/app_backgrounds.dart';
 import 'core/theme/app_theme.dart';
 import 'widgets/themed_background.dart';
 import 'widgets/update_dialog.dart';
@@ -44,14 +45,18 @@ class _VndbAppState extends ConsumerState<VndbApp> {
   void _scheduleSilentUpdateCheck() {
     if (_autoUpdateScheduled) return;
     _autoUpdateScheduled = true;
-    Future<void>.delayed(const Duration(milliseconds: 1500), () async {
+    Future<void>.delayed(const Duration(seconds: 4), () async {
       if (!mounted) return;
       final prefsNotifier = ref.read(autoUpdatePrefsProvider.notifier);
       if (!ref.read(autoUpdatePrefsProvider).shouldAutoCheck()) return;
 
+      await prefsNotifier.recordAutoCheck();
       final result = await ref.read(updateCheckerProvider).check();
       if (!mounted || result.isError || !result.hasUpdate) return;
-      if (!ref.read(autoUpdatePrefsProvider).shouldAutoCheck()) return;
+      if (!ref.read(autoUpdatePrefsProvider).enabled ||
+          ref.read(autoUpdatePrefsProvider).isSnoozed()) {
+        return;
+      }
 
       final navContext = rootNavigatorKey.currentContext;
       if (navContext == null || !navContext.mounted) return;
@@ -82,36 +87,42 @@ class _VndbAppState extends ConsumerState<VndbApp> {
     });
   }
 
-  static ThemeData _resolveTheme(
-    ThemeSettings theme, {
+  static ThemeData _resolveTheme({
+    required Color seedColor,
+    required String backgroundId,
+    required String? customBackgroundPath,
+    required double glassOpacity,
     required Brightness brightness,
   }) {
-    final hasBg = theme.backgroundId != 'none';
-    final bg = theme.background;
+    final hasBg = backgroundId != 'none';
+    final bg = AppBackgrounds.byId(
+      backgroundId,
+      customPath: customBackgroundPath,
+    );
     final effectiveDark = hasBg ? bg.isDark : brightness == Brightness.dark;
     final key = (
-      seedArgb: theme.effectiveSeedColor.toARGB32(),
-      backgroundId: theme.backgroundId,
+      seedArgb: seedColor.toARGB32(),
+      backgroundId: backgroundId,
       isDark: effectiveDark,
-      glassOpacity: theme.glassOpacity,
+      glassOpacity: glassOpacity,
     );
     return _themeCache.putIfAbsent(key, () {
-      if (_themeCache.length > 8) _themeCache.clear();
+      if (_themeCache.length > 16) _themeCache.clear();
       if (hasBg) {
         return AppTheme.forBackground(
           bg,
-          seedColor: theme.effectiveSeedColor,
-          glassOpacity: theme.glassOpacity,
+          seedColor: seedColor,
+          glassOpacity: glassOpacity,
         );
       }
       return effectiveDark
           ? AppTheme.dark(
-              seedColor: theme.effectiveSeedColor,
-              glassOpacity: theme.glassOpacity,
+              seedColor: seedColor,
+              glassOpacity: glassOpacity,
             )
           : AppTheme.light(
-              seedColor: theme.effectiveSeedColor,
-              glassOpacity: theme.glassOpacity,
+              seedColor: seedColor,
+              glassOpacity: glassOpacity,
             );
     });
   }
@@ -120,23 +131,49 @@ class _VndbAppState extends ConsumerState<VndbApp> {
   Widget build(BuildContext context) {
     final router = ref.watch(appRouterProvider);
     final authStatus = ref.watch(authNotifierProvider.select((s) => s.status));
-    final theme = ref.watch(themeNotifierProvider);
+    // Subscribe strictly to ThemeData-affecting fields so non-visual settings
+    // (list sort, cover scale, tablet columns, NSFW blur, etc.) never rebuild
+    // MaterialApp.router.
+    final themeSlice = ref.watch(
+      themeNotifierProvider.select(
+        (s) => (
+          seedColor: s.effectiveSeedColor,
+          backgroundId: s.backgroundId,
+          customBackgroundPath: s.customBackgroundPath,
+          mode: s.mode,
+          glassOpacity: s.glassOpacity,
+        ),
+      ),
+    );
     final locale = ref.watch(localeNotifierProvider);
 
-    final hasBg = theme.backgroundId != 'none';
-    final bg = theme.background;
-    // When a background is active, force the theme mode to match the
-    // background's brightness so text colors are correct.
+    final hasBg = themeSlice.backgroundId != 'none';
+    final bg = AppBackgrounds.byId(
+      themeSlice.backgroundId,
+      customPath: themeSlice.customBackgroundPath,
+    );
     final effectiveMode = hasBg
         ? (bg.isDark ? ThemeMode.dark : ThemeMode.light)
-        : theme.mode;
+        : themeSlice.mode;
 
     final darkTheme = effectiveMode == ThemeMode.light
         ? null
-        : _resolveTheme(theme, brightness: Brightness.dark);
+        : _resolveTheme(
+            seedColor: themeSlice.seedColor,
+            backgroundId: themeSlice.backgroundId,
+            customBackgroundPath: themeSlice.customBackgroundPath,
+            glassOpacity: themeSlice.glassOpacity,
+            brightness: Brightness.dark,
+          );
     final lightTheme = effectiveMode == ThemeMode.dark
         ? null
-        : _resolveTheme(theme, brightness: Brightness.light);
+        : _resolveTheme(
+            seedColor: themeSlice.seedColor,
+            backgroundId: themeSlice.backgroundId,
+            customBackgroundPath: themeSlice.customBackgroundPath,
+            glassOpacity: themeSlice.glassOpacity,
+            brightness: Brightness.light,
+          );
     final resolvedBrightness = switch (effectiveMode) {
       ThemeMode.dark => Brightness.dark,
       ThemeMode.light => Brightness.light,

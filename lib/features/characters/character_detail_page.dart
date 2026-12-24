@@ -1,21 +1,110 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/api/vndb_client.dart';
 import '../../core/i18n/vndb_zh.dart';
 import '../../core/models/character.dart';
-import '../../core/providers/endpoints_provider.dart';
+import '../../core/providers/cache_utils.dart';
 import '../../core/providers/detail_providers.dart';
+import '../../core/providers/endpoints_provider.dart';
+import '../../core/services/translation_service.dart';
+import '../../core/theme/app_theme.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/section_header.dart';
 import '../../widgets/vndb_rich_text.dart';
 
+/// Official VNDB trait group display order on character pages.
+const List<String> kVndbTraitGroupOrder = <String>[
+  'Hair',
+  'Eyes',
+  'Body',
+  'Clothes',
+  'Items',
+  'Personality',
+  'Role',
+  'Engages in',
+  'Subject of',
+  'Engages in (Sexual)',
+  'Subject of (Sexual)',
+];
+
+/// A single trait category group for [CharacterDetailPage], mirroring VNDB's
+/// grouped trait table (e.g. Hair, Eyes, Body, Clothes, Personality...).
+class CharacterTraitGroup {
+  const CharacterTraitGroup({
+    required this.rawName,
+    required this.displayName,
+    this.groupId,
+    required this.traits,
+  });
+
+  final String rawName;
+  final String displayName;
+  final String? groupId;
+  final List<CharacterTrait> traits;
+}
+
+/// Groups [traits] by their VNDB root category (`groupName`), preserving
+/// VNDB's official category ordering and sorting traits cleanly within each
+/// category.
+List<CharacterTraitGroup> groupCharacterTraits(List<CharacterTrait> traits) {
+  if (traits.isEmpty) return const [];
+
+  final grouped = <String, List<CharacterTrait>>{};
+  final groupIds = <String, String>{};
+
+  for (final t in traits) {
+    final raw = t.groupName?.trim();
+    final key = (raw == null || raw.isEmpty) ? 'None' : raw;
+    grouped.putIfAbsent(key, () => <CharacterTrait>[]).add(t);
+    if (t.groupId != null &&
+        t.groupId!.isNotEmpty &&
+        !groupIds.containsKey(key)) {
+      groupIds[key] = t.groupId!;
+    }
+  }
+
+  int orderRank(String key) {
+    if (key == 'None') return kVndbTraitGroupOrder.length + 1;
+    final idx = kVndbTraitGroupOrder.indexOf(key);
+    return idx >= 0 ? idx : kVndbTraitGroupOrder.length;
+  }
+
+  final keys = grouped.keys.toList()
+    ..sort((a, b) {
+      final ra = orderRank(a);
+      final rb = orderRank(b);
+      if (ra != rb) return ra.compareTo(rb);
+      return a.compareTo(b);
+    });
+
+  return [
+    for (final key in keys)
+      CharacterTraitGroup(
+        rawName: key,
+        displayName: VndbZh.traitGroup(key),
+        groupId: groupIds[key],
+        traits: List<CharacterTrait>.from(grouped[key]!)
+          ..sort((a, b) => VndbZh.traitShort(a.id, a.name)
+              .compareTo(VndbZh.traitShort(b.id, b.name))),
+      ),
+  ];
+}
+
 final _characterProvider =
     FutureProvider.autoDispose.family<Character, String>((ref, id) {
-  return ref.watch(characterEndpointProvider).getById(id);
+  final token = CancelToken();
+  ref.onDispose(token.cancel);
+  return keepAliveOnSuccess(
+    ref,
+    const Duration(minutes: 5),
+    () => ref.watch(characterEndpointProvider).getById(id, cancelToken: token),
+  );
 });
 
 class CharacterDetailPage extends ConsumerWidget {
@@ -195,31 +284,13 @@ class _CharacterBody extends ConsumerWidget {
           const SizedBox(height: 12),
           const SectionHeader(
               title: '特质', icon: Icons.category, padding: EdgeInsets.zero),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: character.traits.map((t) {
-              final group = t.groupName == null
-                  ? ''
-                  : ' (${VndbZh.traitGroup(t.groupName)})';
-              return GlassChip(
-                label: VndbZh.traitShort(t.id, t.name) + group,
-                onTap: () => context.push('/trait/${t.id}'),
-              );
-            }).toList(),
-          ),
+          const SizedBox(height: 8),
+          _GroupedCharacterTraitsCard(traits: character.traits),
         ],
-        if (character.description != null) ...[
+        if (character.description != null &&
+            character.description!.trim().isNotEmpty) ...[
           const SizedBox(height: 12),
-          const SectionHeader(
-              title: '简介', icon: Icons.description, padding: EdgeInsets.zero),
-          VndbRichText(
-            text: character.description!,
-            style: Theme.of(context)
-                .textTheme
-                .bodyMedium
-                ?.copyWith(height: 1.55),
-          ),
+          _CharacterDescriptionSection(description: character.description!),
         ],
         if (character.vns.isNotEmpty) ...[
           const SizedBox(height: 12),
@@ -278,6 +349,249 @@ class _CharacterBody extends ConsumerWidget {
                   Text(value, style: Theme.of(context).textTheme.bodyMedium)),
         ],
       ),
+    );
+  }
+}
+
+/// VNDB-style categorized trait rows grouped by root category
+/// (Hair / Eyes / Body / Clothes / Items / Personality / Role / ...).
+class _GroupedCharacterTraitsCard extends StatelessWidget {
+  const _GroupedCharacterTraitsCard({required this.traits});
+
+  final List<CharacterTrait> traits;
+
+  @override
+  Widget build(BuildContext context) {
+    final groups = groupCharacterTraits(traits);
+    if (groups.isEmpty) return const SizedBox.shrink();
+
+    final scheme = Theme.of(context).colorScheme;
+    final glass = AppGlassTheme.of(context);
+
+    return GlassCard(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      borderRadius: 18,
+      enableBlur: false,
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (var i = 0; i < groups.length; i++) ...[
+              if (i > 0)
+                Divider(
+                  height: 14,
+                  thickness: 1,
+                  color: glass.hairlineDivider,
+                ),
+              _TraitGroupRow(
+                group: groups[i],
+                primaryColor: scheme.primary,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TraitGroupRow extends StatelessWidget {
+  const _TraitGroupRow({
+    required this.group,
+    required this.primaryColor,
+  });
+
+  final CharacterTraitGroup group;
+  final Color primaryColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final labelText = Text(
+      group.displayName,
+      style: TextStyle(
+        fontSize: 12.5,
+        fontWeight: FontWeight.w700,
+        color: primaryColor,
+        height: 1.35,
+      ),
+    );
+
+    final labelWidget = group.groupId != null
+        ? InkWell(
+            borderRadius: BorderRadius.circular(6),
+            onTap: () => context.push('/trait/${group.groupId}'),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+              child: labelText,
+            ),
+          )
+        : Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+            child: labelText,
+          );
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 80,
+          child: labelWidget,
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final t in group.traits)
+                GlassChip(
+                  label: VndbZh.traitShort(t.id, t.name),
+                  fontSize: 12,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 4,
+                  ),
+                  onTap: () => context.push('/trait/${t.id}'),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Character introduction section with machine translation toggle matching
+/// the VN description translation UX.
+class _CharacterDescriptionSection extends ConsumerStatefulWidget {
+  const _CharacterDescriptionSection({required this.description});
+
+  final String description;
+
+  @override
+  ConsumerState<_CharacterDescriptionSection> createState() =>
+      _CharacterDescriptionSectionState();
+}
+
+class _CharacterDescriptionSectionState
+    extends ConsumerState<_CharacterDescriptionSection> {
+  CancelToken? _cancelToken;
+  String? _translated;
+  bool _translating = false;
+  bool _showTranslated = false;
+  String? _error;
+
+  @override
+  void didUpdateWidget(_CharacterDescriptionSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.description != widget.description) {
+      _cancelToken?.cancel();
+      _cancelToken = null;
+      _translated = null;
+      _translating = false;
+      _showTranslated = false;
+      _error = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _cancelToken?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _translate() async {
+    final desc = widget.description;
+    if (desc.trim().isEmpty) return;
+    _cancelToken?.cancel();
+    final cancelToken = CancelToken();
+    _cancelToken = cancelToken;
+    setState(() {
+      _translating = true;
+      _error = null;
+    });
+    try {
+      final result = await ref.read(translationServiceProvider).translate(
+            desc,
+            sourceLang: 'en',
+            targetLang: 'zh',
+            cancelToken: cancelToken,
+          );
+      if (!mounted || cancelToken.isCancelled) return;
+      setState(() {
+        _translated = result;
+        _translating = false;
+        _showTranslated = true;
+      });
+    } catch (e) {
+      if (!mounted || cancelToken.isCancelled) return;
+      setState(() {
+        _error = friendlyErrorMessage(e);
+        _translating = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final glass = AppGlassTheme.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final bodyStyle =
+        Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.55);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SectionHeader(
+          title: '简介',
+          icon: Icons.description,
+          padding: EdgeInsets.zero,
+          trailing: TranslatePillButton(
+            translating: _translating,
+            showingTranslated: _showTranslated && _translated != null,
+            onTap: () {
+              if (_showTranslated && _translated != null) {
+                setState(() => _showTranslated = false);
+              } else if (_translated != null) {
+                setState(() => _showTranslated = true);
+              } else {
+                _translate();
+              }
+            },
+          ),
+        ),
+        const SizedBox(height: 8),
+        if (_showTranslated && _translated != null) ...[
+          VndbRichText(
+            text: _translated!,
+            style: bodyStyle,
+          ),
+          const SizedBox(height: 8),
+          Divider(height: 1, color: glass.hairlineDivider),
+          const SizedBox(height: 6),
+          Text(
+            '— 由 MyMemory API 机器翻译',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  fontStyle: FontStyle.italic,
+                ),
+          ),
+        ] else
+          VndbRichText(
+            text: widget.description,
+            style: bodyStyle,
+          ),
+        if (_error != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            '翻译失败: $_error',
+            style: TextStyle(
+              color: scheme.error,
+              fontSize: 12,
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

@@ -18,10 +18,11 @@ class _AboutPageState extends ConsumerState<AboutPage> {
   bool _checkingUpdate = false;
 
   Future<void> _checkForUpdates() async {
+    if (_checkingUpdate) return;
     setState(() => _checkingUpdate = true);
-    final result = await ref.read(updateCheckerProvider).check();
-    if (mounted) {
-      setState(() => _checkingUpdate = false);
+    try {
+      final result = await ref.read(updateCheckerProvider).check();
+      if (!mounted) return;
       if (result.isError) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(result.error!)),
@@ -33,6 +34,8 @@ class _AboutPageState extends ConsumerState<AboutPage> {
           SnackBar(content: Text('已是最新版本 (v${result.currentVersion})')),
         );
       }
+    } finally {
+      if (mounted) setState(() => _checkingUpdate = false);
     }
   }
 

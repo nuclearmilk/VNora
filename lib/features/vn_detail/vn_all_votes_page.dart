@@ -54,7 +54,7 @@ class _VnAllVotesPageState extends ConsumerState<VnAllVotesPage> {
   }
 
   void _onScroll() {
-    if (_loading || !_hasNext) return;
+    if (_loading || !_hasNext || _error != null) return;
     if (_scrollController.position.pixels >=
         _scrollController.position.maxScrollExtent - 360) {
       _fetch(reset: false);
@@ -110,12 +110,10 @@ class _VnAllVotesPageState extends ConsumerState<VnAllVotesPage> {
 
   void _selectSort(VnVotesSortField field) {
     if (_sort == field) {
-      setState(() => _descending = !_descending);
+      _descending = !_descending;
     } else {
-      setState(() {
-        _sort = field;
-        _descending = field != VnVotesSortField.user;
-      });
+      _sort = field;
+      _descending = field != VnVotesSortField.user;
     }
     _fetch(reset: true);
   }
@@ -216,7 +214,7 @@ class _VnAllVotesPageState extends ConsumerState<VnAllVotesPage> {
                     color: scheme.primary,
                   ),
                   onPressed: () {
-                    setState(() => _descending = !_descending);
+                    _descending = !_descending;
                     _fetch(reset: true);
                   },
                 ),
@@ -319,7 +317,7 @@ class _VnAllVotesPageState extends ConsumerState<VnAllVotesPage> {
 
     final scheme = Theme.of(context).colorScheme;
     final glass = AppGlassTheme.of(context);
-    final showFooter = _hasNext || _loading;
+    final showFooter = _hasNext || _loading || _error != null;
 
     return ListView.builder(
       controller: _scrollController,
@@ -331,6 +329,18 @@ class _VnAllVotesPageState extends ConsumerState<VnAllVotesPage> {
             return const Padding(
               padding: EdgeInsets.all(16),
               child: Center(child: CircularProgressIndicator()),
+            );
+          }
+          if (_error != null) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Center(
+                child: FilledButton.tonalIcon(
+                  onPressed: () => _fetch(reset: false),
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text('加载失败，点击重试'),
+                ),
+              ),
             );
           }
           return Padding(

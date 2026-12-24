@@ -1,3 +1,5 @@
+import 'package:dio/dio.dart';
+
 import '../../models/query_result.dart';
 import '../../models/release.dart';
 import '../vndb_client.dart';
@@ -8,13 +10,11 @@ class ReleaseEndpoint extends BaseEndpoint<Release> {
   ReleaseEndpoint(super.client);
 
   static const String listFields =
-      'title, alttitle, released, platforms, languages{lang,mtl,main},'
-      'minage, official, freeware, patch, images{id,url,thumbnail,thumbnail_dims},'
-      'extlinks{url,label,name,id}';
+      'title, released, platforms, languages{lang}, official, images{id,url,thumbnail}';
 
   /// Lightweight fields used by home release carousels.
   static const String homeFields =
-      'title, released, platforms, official, images{id,url,thumbnail,thumbnail_dims}';
+      'title, released, platforms, official, images{id,url,thumbnail}';
 
   /// Lightweight fields used by the VN detail page releases tab & publisher row.
   static const String vnListFields =
@@ -23,9 +23,9 @@ class ReleaseEndpoint extends BaseEndpoint<Release> {
   static const String detailFields =
       'title, alttitle, languages{lang,title,latin,mtl,main}, platforms,'
       'media{medium,qty}, vns{rtype,id,title}, producers{id,name,original,developer,publisher,type},'
-      'images{id,url,thumbnail,thumbnail_dims,dims,type}, released, minage, patch, freeware,'
+      'images{id,url,thumbnail,dims,type}, released, minage, patch, freeware,'
       'uncensored, official, has_ero, resolution, engine, voiced, notes, gtin, catalog,'
-      'extlinks{url,label,name,id}';
+      'extlinks{url,label}';
 
   @override
   String get path => '/release';
@@ -36,12 +36,12 @@ class ReleaseEndpoint extends BaseEndpoint<Release> {
   @override
   String get defaultSort => 'released';
 
-  /// Fetches a single release by id.
-  Future<Release> getById(String id) async {
+  Future<Release> getById(String id, {CancelToken? cancelToken}) async {
     final result = await query(
       filters: ['id', '=', id],
       fields: detailFields,
       results: 1,
+      cancelToken: cancelToken,
     );
     if (result.results.isEmpty) {
       throw VndbApiException(404, 'Release $id not found');
@@ -49,11 +49,11 @@ class ReleaseEndpoint extends BaseEndpoint<Release> {
     return result.results.first;
   }
 
-  /// Releases linked to the given VN, sorted oldest-first.
   Future<QueryResult<Release>> byVn(
     String vnId, {
     int page = 1,
     int results = 100,
+    CancelToken? cancelToken,
   }) {
     return query(
       filters: ['vn', '=', ['id', '=', vnId]],
@@ -61,11 +61,14 @@ class ReleaseEndpoint extends BaseEndpoint<Release> {
       sort: 'released',
       results: results,
       page: page,
+      cancelToken: cancelToken,
     );
   }
 
-  /// 即将发布：今天之后，按 released 正序（最近未来优先）。
-  Future<QueryResult<Release>> getUpcoming({int limit = 5}) {
+  Future<QueryResult<Release>> getUpcoming({
+    int limit = 5,
+    CancelToken? cancelToken,
+  }) {
     return query(
       filters: ['released', '>', 'today'],
       fields: homeFields,
@@ -73,11 +76,14 @@ class ReleaseEndpoint extends BaseEndpoint<Release> {
       reverse: false,
       results: limit,
       page: 1,
+      cancelToken: cancelToken,
     );
   }
 
-  /// Raw response for upcoming releases (for SWR caching).
-  Future<Map<String, dynamic>> getUpcomingRaw({int limit = 10}) {
+  Future<Map<String, dynamic>> getUpcomingRaw({
+    int limit = 10,
+    CancelToken? cancelToken,
+  }) {
     final params = QueryParams(
       filters: const ['released', '>', 'today'],
       fields: homeFields,
@@ -86,11 +92,13 @@ class ReleaseEndpoint extends BaseEndpoint<Release> {
       results: limit,
       page: 1,
     );
-    return client.post(path, body: params.toJson());
+    return client.post(path, body: params.toJson(), cancelToken: cancelToken);
   }
 
-  /// 刚刚发布：今天及之前，按 released 倒序（最新优先）。
-  Future<QueryResult<Release>> getJustReleased({int limit = 5}) {
+  Future<QueryResult<Release>> getJustReleased({
+    int limit = 5,
+    CancelToken? cancelToken,
+  }) {
     return query(
       filters: ['released', '<=', 'today'],
       fields: homeFields,
@@ -98,11 +106,14 @@ class ReleaseEndpoint extends BaseEndpoint<Release> {
       reverse: true,
       results: limit,
       page: 1,
+      cancelToken: cancelToken,
     );
   }
 
-  /// Raw response for just-released releases (for SWR caching).
-  Future<Map<String, dynamic>> getJustReleasedRaw({int limit = 10}) {
+  Future<Map<String, dynamic>> getJustReleasedRaw({
+    int limit = 10,
+    CancelToken? cancelToken,
+  }) {
     final params = QueryParams(
       filters: const ['released', '<=', 'today'],
       fields: homeFields,
@@ -111,29 +122,32 @@ class ReleaseEndpoint extends BaseEndpoint<Release> {
       results: limit,
       page: 1,
     );
-    return client.post(path, body: params.toJson());
+    return client.post(path, body: params.toJson(), cancelToken: cancelToken);
   }
 
-  /// Free-text search.
   Future<QueryResult<Release>> search(
     String term, {
     int page = 1,
     int results = 20,
+    CancelToken? cancelToken,
   }) {
-    if (term.isEmpty) return list(page: page, results: results);
+    if (term.isEmpty) {
+      return list(page: page, results: results, cancelToken: cancelToken);
+    }
     return query(
       filters: ['search', '=', term],
       fields: listFields,
       sort: 'searchrank',
       results: results,
       page: page,
+      cancelToken: cancelToken,
     );
   }
 
-  /// Browse all releases, newest first.
   Future<QueryResult<Release>> list({
     int page = 1,
     int results = 20,
+    CancelToken? cancelToken,
   }) {
     return query(
       filters: ['released', '<', 'today'],
@@ -142,6 +156,7 @@ class ReleaseEndpoint extends BaseEndpoint<Release> {
       reverse: true,
       results: results,
       page: page,
+      cancelToken: cancelToken,
     );
   }
 }

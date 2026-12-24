@@ -1,3 +1,5 @@
+import 'package:dio/dio.dart';
+
 import '../../models/producer.dart';
 import '../../models/query_result.dart';
 import '../vndb_client.dart';
@@ -20,11 +22,12 @@ class ProducerEndpoint extends BaseEndpoint<Producer> {
   @override
   String get defaultSort => 'name';
 
-  Future<Producer> getById(String id) async {
+  Future<Producer> getById(String id, {CancelToken? cancelToken}) async {
     final result = await query(
       filters: ['id', '=', id],
       fields: detailFields,
       results: 1,
+      cancelToken: cancelToken,
     );
     if (result.results.isEmpty) {
       throw VndbApiException(404, 'Producer $id not found');
@@ -32,23 +35,33 @@ class ProducerEndpoint extends BaseEndpoint<Producer> {
     return result.results.first;
   }
 
-  Future<QueryResult<Producer>> search(String term, {int page = 1}) {
-    if (term.isEmpty) return list(page: page);
+  Future<QueryResult<Producer>> search(
+    String term, {
+    int page = 1,
+    CancelToken? cancelToken,
+  }) {
+    if (term.isEmpty) return list(page: page, cancelToken: cancelToken);
     return query(
       filters: ['search', '=', term],
       fields: listFields,
       sort: 'searchrank',
       page: page,
+      cancelToken: cancelToken,
     );
   }
 
   /// Browse all producers, sorted by name.
-  Future<QueryResult<Producer>> list({int page = 1, int results = 50}) {
+  Future<QueryResult<Producer>> list({
+    int page = 1,
+    int results = 50,
+    CancelToken? cancelToken,
+  }) {
     return query(
       fields: listFields,
       sort: 'name',
       results: results,
       page: page,
+      cancelToken: cancelToken,
     );
   }
 }

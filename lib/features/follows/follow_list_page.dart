@@ -8,39 +8,65 @@ import '../../widgets/glass_surface.dart';
 
 /// Lists all producers the user follows. Tapping an entry opens the producer
 /// detail page; entries can be unfollowed by swiping or via the trailing icon.
-class FollowListPage extends ConsumerWidget {
+class FollowListPage extends ConsumerStatefulWidget {
   const FollowListPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<FollowListPage> createState() => _FollowListPageState();
+}
+
+class _FollowListPageState extends ConsumerState<FollowListPage> {
+  bool _checking = false;
+
+  Future<void> _checkNewWorks() async {
+    if (_checking) return;
+    setState(() => _checking = true);
+    try {
+      final count = await ref
+          .read(followServiceProvider.notifier)
+          .checkForNewWorks(force: true);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(count > 0 ? '发现 $count 部新作品' : '暂无新作品'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final followed = ref.watch(followServiceProvider.select((s) => s.followed));
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('关注列表'),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            tooltip: '检查新作',
-            onPressed: () async {
-              final count = await ref
-                  .read(followServiceProvider.notifier)
-                  .checkForNewWorks(force: true);
-              if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(count > 0 ? '发现 $count 部新作品' : '暂无新作品'),
-                  duration: const Duration(seconds: 2),
-                ),
-              );
-            },
-          ),
+          if (_checking)
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 14),
+              child: SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            )
+          else
+            IconButton(
+              icon: const Icon(Icons.refresh),
+              tooltip: '检查新作',
+              onPressed: _checkNewWorks,
+            ),
         ],
       ),
       body: followed.isEmpty
           ? _buildEmpty(context)
           : ListView.builder(
-              padding: const EdgeInsets.symmetric(vertical: 8),
+              padding: EdgeInsets.fromLTRB(0, 8, 0, bottomInset + 24),
               itemCount: followed.length,
               itemBuilder: (context, i) {
                 final p = followed[i];
@@ -68,6 +94,7 @@ class FollowListPage extends ConsumerWidget {
                     margin:
                         const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                     borderRadius: 20,
+                    enableBlur: false,
                     onTap: () => context.push('/producer/${p.id}'),
                     child: ListTile(
                       leading: CircleAvatar(

@@ -1,9 +1,12 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/api/vndb_client.dart';
 import '../../core/i18n/vndb_zh.dart';
 import '../../core/models/tag.dart';
 import '../../core/providers/endpoints_provider.dart';
+import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
 import 'tag_detail_page.dart';
 
@@ -20,14 +23,16 @@ class _TagListPageState extends ConsumerState<TagListPage> {
   final _controller = TextEditingController();
   final _scrollController = ScrollController();
   String _term = '';
-  String? _category; // null = all, 'cont', 'ero', 'tech'
-  String _sort = 'name'; // 'name' or 'vn_count'
+  String? _category;
+  String _sort = 'name';
   int _page = 1;
   int _epoch = 0;
+  CancelToken? _cancelToken;
   final List<Tag> _items = [];
   bool _hasMore = true;
   bool _loading = false;
   bool _fetched = false;
+  Object? _error;
 
   static const _categories = <_CategoryOption>[
     _CategoryOption(label: '全部', value: null),
@@ -50,52 +55,62 @@ class _TagListPageState extends ConsumerState<TagListPage> {
 
   @override
   void dispose() {
+    _cancelToken?.cancel('disposed');
     _controller.dispose();
     _scrollController.dispose();
     super.dispose();
   }
 
   void _onScroll() {
-    if (_scrollController.position.pixels >=
-            _scrollController.position.maxScrollExtent - 200 &&
-        !_loading &&
-        _hasMore) {
+    if (_loading || !_hasMore || _error != null) return;
+    if (_scrollController.hasClients &&
+        _scrollController.position.pixels >=
+            _scrollController.position.maxScrollExtent - 250) {
       _fetch();
     }
   }
 
   Future<void> _fetch({bool reset = false}) async {
-    if (_loading) return;
-    // epoch:丢弃在 reset 之后才返回的旧请求,防止搜索竞态串页。
+    if (_loading && !reset) return;
+    if (reset) _cancelToken?.cancel('reset');
     final epoch = reset ? ++_epoch : _epoch;
-    if (reset) {
-      _items.clear();
-      _page = 1;
-      _hasMore = true;
-    }
-    setState(() => _loading = true);
+    final token = CancelToken();
+    _cancelToken = token;
+    final targetPage = reset ? 1 : _page;
+    setState(() {
+      if (reset) {
+        _items.clear();
+        _page = 1;
+        _hasMore = true;
+      }
+      _loading = true;
+      _error = null;
+    });
     try {
       final endpoint = ref.read(tagEndpointProvider);
       final result = _term.isEmpty
           ? await endpoint.list(
-              page: _page,
+              page: targetPage,
               sort: _sort,
               category: _category,
+              cancelToken: token,
             )
-          : await endpoint.search(_term, page: _page);
+          : await endpoint.search(_term, page: targetPage, cancelToken: token);
       if (!mounted || epoch != _epoch) return;
       setState(() {
         _items.addAll(result.results);
         _hasMore = result.more;
-        // 关键:加载成功后推进页码,否则下滑会一直重复拉取第 1 页。
-        _page += 1;
+        _page = targetPage + 1;
         _fetched = true;
       });
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) return;
+      if (mounted && epoch == _epoch) {
+        setState(() => _error = e);
+      }
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('加载失败: $e')),
-        );
+      if (mounted && epoch == _epoch) {
+        setState(() => _error = e);
       }
     } finally {
       if (mounted && epoch == _epoch) setState(() => _loading = false);
@@ -104,6 +119,7 @@ class _TagListPageState extends ConsumerState<TagListPage> {
 
   @override
   Widget build(BuildContext context) {
+    final showFooter = _hasMore || _error != null;
     return Scaffold(
       appBar: AppBar(title: const Text('标签')),
       body: Column(
@@ -131,7 +147,6 @@ class _TagListPageState extends ConsumerState<TagListPage> {
                   },
                 ),
                 const SizedBox(height: 8),
-                // 分类筛选
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: Row(
@@ -142,7 +157,7 @@ class _TagListPageState extends ConsumerState<TagListPage> {
                           selected: _category == cat.value,
                           showCheckmark: true,
                           onTap: () {
-                            setState(() => _category = cat.value);
+                            _category = cat.value;
                             _fetch(reset: true);
                           },
                         ),
@@ -152,7 +167,6 @@ class _TagListPageState extends ConsumerState<TagListPage> {
                   ),
                 ),
                 const SizedBox(height: 6),
-                // 排序选项
                 Row(
                   children: [
                     const Text('排序: ', style: TextStyle(fontSize: 12)),
@@ -162,7 +176,7 @@ class _TagListPageState extends ConsumerState<TagListPage> {
                         selected: _sort == s.value,
                         showCheckmark: true,
                         onTap: () {
-                          setState(() => _sort = s.value);
+                          _sort = s.value;
                           _fetch(reset: true);
                         },
                       ),
@@ -174,46 +188,68 @@ class _TagListPageState extends ConsumerState<TagListPage> {
             ),
           ),
           Expanded(
-            child: _fetched && _items.isEmpty
-                ? const Center(child: Text('未找到标签'))
-                : RefreshIndicator(
-                    onRefresh: () => _fetch(reset: true),
-                    child: ListView.builder(
-                      controller: _scrollController,
-                      itemCount: _items.length + (_hasMore ? 1 : 0),
-                      itemBuilder: (context, i) {
-                        if (i >= _items.length) {
-                          return const Padding(
-                            padding: EdgeInsets.all(16),
-                            child: Center(child: CircularProgressIndicator()),
-                          );
-                        }
-                        final t = _items[i];
-                        return ListTile(
-                          title:
-                              Text(VndbZh.tagTitle(t.id, t.name)),
-                          subtitle: Text(
-                              '${VndbZh.tagCategory(t.category)} · ${t.vnCount} VN'),
-                          trailing: t.vnCount > 0
-                              ? CircleAvatar(
-                                  radius: 14,
-                                  backgroundColor:
-                                      Theme.of(context).colorScheme.primaryContainer,
-                                  child: Text(
-                                    '${t.vnCount}',
-                                    style: const TextStyle(fontSize: 10),
+            child: _error != null && _items.isEmpty && !_loading
+                ? VndbErrorView(
+                    error: _error!,
+                    onRetry: () => _fetch(reset: true),
+                  )
+                : _fetched && _items.isEmpty && !_loading
+                    ? const Center(child: Text('未找到标签'))
+                    : RefreshIndicator(
+                        onRefresh: () => _fetch(reset: true),
+                        child: ListView.builder(
+                          controller: _scrollController,
+                          itemCount: _items.length + (showFooter ? 1 : 0),
+                          itemBuilder: (context, i) {
+                            if (i >= _items.length) {
+                              if (_error != null) {
+                                return Padding(
+                                  padding: const EdgeInsets.all(14),
+                                  child: Center(
+                                    child: TextButton.icon(
+                                      onPressed: () => _fetch(),
+                                      icon: const Icon(Icons.refresh_rounded,
+                                          size: 18),
+                                      label: Text(
+                                        '${friendlyErrorMessage(_error!)} · 点击重试',
+                                      ),
+                                    ),
                                   ),
-                                )
-                              : null,
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => TagDetailPage(tag: t),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
+                                );
+                              }
+                              return const Padding(
+                                padding: EdgeInsets.all(16),
+                                child:
+                                    Center(child: CircularProgressIndicator()),
+                              );
+                            }
+                            final t = _items[i];
+                            return ListTile(
+                              title: Text(VndbZh.tagTitle(t.id, t.name)),
+                              subtitle: Text(
+                                '${VndbZh.tagCategory(t.category)} · ${t.vnCount} VN',
+                              ),
+                              trailing: t.vnCount > 0
+                                  ? CircleAvatar(
+                                      radius: 14,
+                                      backgroundColor: Theme.of(context)
+                                          .colorScheme
+                                          .primaryContainer,
+                                      child: Text(
+                                        '${t.vnCount}',
+                                        style: const TextStyle(fontSize: 10),
+                                      ),
+                                    )
+                                  : null,
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => TagDetailPage(tag: t),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
           ),
         ],
       ),

@@ -25,6 +25,17 @@ class VndbRichText extends StatefulWidget {
 class _VndbRichTextState extends State<VndbRichText> {
   final Set<int> _revealedSpoilers = {};
   final List<TapGestureRecognizer> _recognizers = [];
+  // Isolate SelectableText's internal EditableText Scrollable from any
+  // ancestor ListView/CustomScrollView PageStorageKey so remounting after a
+  // scroll never restores the parent's offset into this non-scrolling text.
+  final PageStorageBucket _isolatedPageStorageBucket = PageStorageBucket();
+  late List<_MarkupNode> _nodes;
+
+  @override
+  void initState() {
+    super.initState();
+    _nodes = _parseVndbMarkup(widget.text);
+  }
 
   void _disposeRecognizers() {
     for (final r in _recognizers) {
@@ -38,6 +49,7 @@ class _VndbRichTextState extends State<VndbRichText> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.text != widget.text) {
       _revealedSpoilers.clear();
+      _nodes = _parseVndbMarkup(widget.text);
     }
   }
 
@@ -53,7 +65,7 @@ class _VndbRichTextState extends State<VndbRichText> {
     final scheme = Theme.of(context).colorScheme;
     final baseStyle =
         widget.style ?? Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.55);
-    final nodes = _parseVndbMarkup(widget.text);
+    final nodes = _nodes;
     var spoilerIndex = 0;
 
     List<InlineSpan> buildSpans(
@@ -212,8 +224,6 @@ class _VndbRichTextState extends State<VndbRichText> {
                   text: '【剧透，点击显示】',
                   style: (currentStyle ?? const TextStyle()).copyWith(
                     color: scheme.primary,
-                    backgroundColor:
-                        scheme.primaryContainer.withValues(alpha: 0.65),
                     fontWeight: FontWeight.w600,
                   ),
                   recognizer: recognizer,
@@ -234,10 +244,7 @@ class _VndbRichTextState extends State<VndbRichText> {
               spans.addAll(
                 buildSpans(
                   node.children,
-                  (currentStyle ?? const TextStyle()).copyWith(
-                    backgroundColor:
-                        scheme.primaryContainer.withValues(alpha: 0.35),
-                  ),
+                  currentStyle,
                   linkUrl: linkUrl,
                   linkLabel: linkLabel,
                 ),
@@ -248,10 +255,14 @@ class _VndbRichTextState extends State<VndbRichText> {
       return spans;
     }
 
-    return SelectableText.rich(
-      TextSpan(
-        style: baseStyle,
-        children: buildSpans(nodes, baseStyle),
+    return PageStorage(
+      bucket: _isolatedPageStorageBucket,
+      child: SelectableText.rich(
+        TextSpan(
+          style: baseStyle,
+          children: buildSpans(nodes, baseStyle),
+        ),
+        scrollPhysics: const NeverScrollableScrollPhysics(),
       ),
     );
   }

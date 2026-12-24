@@ -1,3 +1,5 @@
+import 'package:dio/dio.dart';
+
 import '../../i18n/vndb_zh.dart';
 import '../../models/query_result.dart';
 import '../../models/trait.dart';
@@ -7,6 +9,8 @@ import 'base_endpoint.dart';
 /// Encapsulates queries against the `/trait` endpoint.
 class TraitEndpoint extends BaseEndpoint<Trait> {
   TraitEndpoint(super.client);
+
+  static final _traitIdRe = RegExp(r'^i\d+$', caseSensitive: false);
 
   static const String listFields =
       'name, group_id, group_name, searchable, applicable, sexual, char_count';
@@ -23,11 +27,12 @@ class TraitEndpoint extends BaseEndpoint<Trait> {
   @override
   String get defaultSort => 'name';
 
-  Future<Trait> getById(String id) async {
+  Future<Trait> getById(String id, {CancelToken? cancelToken}) async {
     final result = await query(
       filters: ['id', '=', id],
       fields: detailFields,
       results: 1,
+      cancelToken: cancelToken,
     );
     if (result.results.isEmpty) {
       throw VndbApiException(404, 'Trait $id not found');
@@ -40,6 +45,7 @@ class TraitEndpoint extends BaseEndpoint<Trait> {
     int page = 1,
     int results = 20,
     String? fields,
+    CancelToken? cancelToken,
   }) async {
     final trimmed = term.trim();
     final useFields = fields ?? listFields;
@@ -51,11 +57,11 @@ class TraitEndpoint extends BaseEndpoint<Trait> {
         reverse: true,
         results: results,
         page: page,
+        cancelToken: cancelToken,
       );
     }
 
-    // Direct VNDB trait ID (e.g. i10).
-    if (RegExp(r'^i\d+$', caseSensitive: false).hasMatch(trimmed)) {
+    if (_traitIdRe.hasMatch(trimmed)) {
       if (page > 1) return QueryResult(results: const [], more: false);
       return query(
         filters: ['id', '=', trimmed.toLowerCase()],
@@ -63,13 +69,13 @@ class TraitEndpoint extends BaseEndpoint<Trait> {
         sort: 'id',
         results: 1,
         page: 1,
+        cancelToken: cancelToken,
       );
     }
 
     final zhIds = VndbZh.searchTraitIdsByZh(trimmed, limit: 200);
     final hasAscii = VndbZh.hasAsciiSearchToken(trimmed);
 
-    // Pure non-ASCII (Chinese) query: resolve strictly via local zh dictionary.
     if (!hasAscii) {
       if (zhIds.isEmpty) {
         return QueryResult(results: const [], more: false);
@@ -90,6 +96,7 @@ class TraitEndpoint extends BaseEndpoint<Trait> {
         reverse: true,
         results: slice.length,
         page: 1,
+        cancelToken: cancelToken,
       );
       final rankById = {for (var i = 0; i < slice.length; i++) slice[i]: i};
       final sorted = List<Trait>.from(res.results)
@@ -102,52 +109,56 @@ class TraitEndpoint extends BaseEndpoint<Trait> {
       return QueryResult(results: sorted, more: end < zhIds.length);
     }
 
-    // ASCII / mixed query: run English search and merge Chinese dict hits on page 1.
-    final apiRes = await query(
+    // ASCII / mixed query: parallelize English search & page-1 Chinese dict hits.
+    final apiFuture = query(
       filters: ['search', '=', trimmed],
       fields: useFields,
       sort: 'searchrank',
       results: results,
       page: page,
+      cancelToken: cancelToken,
     );
-    if (page != 1 || zhIds.isEmpty) return apiRes;
+    if (page != 1 || zhIds.isEmpty) return apiFuture;
+
+    final candidateExtra = zhIds.take(40).toList();
+    final Object extraFilters = candidateExtra.length == 1
+        ? ['id', '=', candidateExtra.first]
+        : ['or', ...candidateExtra.map((id) => ['id', '=', id])];
+    final extraFuture = query(
+      filters: extraFilters,
+      fields: useFields,
+      sort: 'char_count',
+      reverse: true,
+      results: candidateExtra.length,
+      page: 1,
+      cancelToken: cancelToken,
+    ).then<QueryResult<Trait>?>((r) => r, onError: (_, __) => null);
+
+    final apiRes = await apiFuture;
+    final extraRes = await extraFuture;
+    if (extraRes == null || extraRes.results.isEmpty) return apiRes;
 
     final existingIds = apiRes.results.map((t) => t.id).toSet();
-    final extraIds =
-        zhIds.where((id) => !existingIds.contains(id)).take(40).toList();
-    if (extraIds.isEmpty) return apiRes;
-
-    try {
-      final Object extraFilters = extraIds.length == 1
-          ? ['id', '=', extraIds.first]
-          : ['or', ...extraIds.map((id) => ['id', '=', id])];
-      final extraRes = await query(
-        filters: extraFilters,
-        fields: useFields,
-        sort: 'char_count',
-        reverse: true,
-        results: extraIds.length,
-        page: 1,
-      );
-      return QueryResult(
-        results: [...apiRes.results, ...extraRes.results],
-        more: apiRes.more,
-      );
-    } catch (_) {
-      return apiRes;
-    }
+    final dedupExtra =
+        extraRes.results.where((t) => !existingIds.contains(t.id));
+    return QueryResult(
+      results: [...apiRes.results, ...dedupExtra],
+      more: apiRes.more,
+    );
   }
 
   Future<QueryResult<Trait>> list({
     int page = 1,
     int results = 50,
     String sort = 'name',
+    CancelToken? cancelToken,
   }) {
     return query(
       fields: listFields,
       sort: sort,
       results: results,
       page: page,
+      cancelToken: cancelToken,
     );
   }
 }

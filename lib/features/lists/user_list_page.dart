@@ -41,16 +41,31 @@ class UserListPage extends ConsumerStatefulWidget {
 }
 
 class _UserListPageState extends ConsumerState<UserListPage> {
-  bool _headerCollapsed = false;
+  final ValueNotifier<bool> _headerCollapsed = ValueNotifier<bool>(false);
+
+  @override
+  void dispose() {
+    _headerCollapsed.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final auth = ref.watch(authNotifierProvider);
+    final isAuthenticated =
+        ref.watch(authNotifierProvider.select((s) => s.isAuthenticated));
     final l10n = ref.watch(l10nProvider);
-    final theme = ref.watch(themeNotifierProvider);
-    final isGuest = !auth.isAuthenticated;
-    final localState = isGuest ? ref.watch(localListServiceProvider) : null;
-    if (isGuest && (localState == null || localState.totalCount == 0)) {
+    final prefs = ref.watch(
+      themeNotifierProvider.select(
+        (s) => (s.listTabOrder, s.autoCollapseTopBar, s.horizontalSwipeMode),
+      ),
+    );
+    final listTabOrder = prefs.$1;
+    final autoCollapseTopBar = prefs.$2;
+    final horizontalSwipeMode = prefs.$3;
+    final isGuest = !isAuthenticated;
+    final localTotalCount =
+        ref.watch(localListServiceProvider.select((s) => s.totalCount));
+    if (isGuest && localTotalCount == 0) {
       final scheme = Theme.of(context).colorScheme;
       final bottomInset = MediaQuery.paddingOf(context).bottom;
       return Scaffold(
@@ -191,7 +206,7 @@ class _UserListPageState extends ConsumerState<UserListPage> {
     }
 
     final tabs = <_ListTab>[];
-    for (final key in theme.listTabOrder) {
+    for (final key in listTabOrder) {
       final found = tabsByKey.remove(key);
       if (found != null) tabs.add(found);
     }
@@ -226,72 +241,138 @@ class _UserListPageState extends ConsumerState<UserListPage> {
           const SizedBox(width: 6),
         ],
       ),
-      body: DefaultTabController(
+      body: _UserListTabHost(
         key: ValueKey('ulist_tabs_$tabOrderKey'),
-        length: tabs.length,
+        tabs: tabs,
         initialIndex: initialIndex,
-        child: Builder(
-          builder: (context) {
-            final controller = DefaultTabController.of(context);
-            return Column(
-              children: [
-                CollapsibleHeader(
-                  collapsed: theme.autoCollapseTopBar && _headerCollapsed,
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 4, bottom: 4),
-                    child: SlidingPillTabStrip(
-                      items: [
-                        for (final t in tabs)
-                          SlidingPillTabItem(label: t.label),
-                      ],
-                      selectedIndex: controller.index,
-                      positionAnimation: controller.animation,
-                      onSelected: (i) {
-                        if (_headerCollapsed) {
-                          setState(() => _headerCollapsed = false);
-                        }
-                        controller.animateTo(i);
-                      },
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: NotificationListener<ScrollNotification>(
-                    onNotification: (n) {
-                      final next = resolveHeaderCollapsedOnScroll(
-                        n,
-                        currentCollapsed: _headerCollapsed,
-                        autoCollapse: theme.autoCollapseTopBar,
-                      );
-                      if (next != null && next != _headerCollapsed) {
-                        setState(() => _headerCollapsed = next);
-                      }
-                      return false;
-                    },
-                    child: TabBarView(
-                      physics:
-                          theme.horizontalSwipeMode ==
-                                  HorizontalSwipeMode.mainPages
-                              ? const NeverScrollableScrollPhysics()
-                              : null,
-                      children: tabs
-                          .map(
-                            (t) => _ListTabView(
-                              key: ValueKey('list_view_${t.key}'),
-                              labelId: t.labelId,
-                              headerCollapsed:
-                                  theme.autoCollapseTopBar && _headerCollapsed,
-                            ),
-                          )
-                          .toList(),
-                    ),
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
+        autoCollapseTopBar: autoCollapseTopBar,
+        horizontalSwipeMode: horizontalSwipeMode,
+        headerCollapsed: _headerCollapsed,
       ),
+    );
+  }
+}
+
+/// Owns the [TabController] and an [activeIndex] notifier so offscreen tabs
+/// pause tickers via [TickerMode] and defer background refetches until visible.
+class _UserListTabHost extends StatefulWidget {
+  const _UserListTabHost({
+    super.key,
+    required this.tabs,
+    required this.initialIndex,
+    required this.autoCollapseTopBar,
+    required this.horizontalSwipeMode,
+    required this.headerCollapsed,
+  });
+
+  final List<_ListTab> tabs;
+  final int initialIndex;
+  final bool autoCollapseTopBar;
+  final HorizontalSwipeMode horizontalSwipeMode;
+  final ValueNotifier<bool> headerCollapsed;
+
+  @override
+  State<_UserListTabHost> createState() => _UserListTabHostState();
+}
+
+class _UserListTabHostState extends State<_UserListTabHost>
+    with SingleTickerProviderStateMixin {
+  late final TabController _controller;
+  late final ValueNotifier<int> _activeIndex;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TabController(
+      length: widget.tabs.length,
+      vsync: this,
+      initialIndex: widget.initialIndex.clamp(0, widget.tabs.length - 1),
+    )..addListener(_onTabChange);
+    _activeIndex = ValueNotifier<int>(_controller.index);
+  }
+
+  void _onTabChange() {
+    if (_activeIndex.value != _controller.index) {
+      _activeIndex.value = _controller.index;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_onTabChange);
+    _controller.dispose();
+    _activeIndex.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        ValueListenableBuilder<bool>(
+          valueListenable: widget.headerCollapsed,
+          builder: (context, collapsed, child) => CollapsibleHeader(
+            collapsed: widget.autoCollapseTopBar && collapsed,
+            child: child!,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 4),
+            child: SlidingPillTabStrip(
+              items: [
+                for (final t in widget.tabs) SlidingPillTabItem(label: t.label),
+              ],
+              selectedIndex: _controller.index,
+              positionAnimation: _controller.animation,
+              onSelected: (i) {
+                if (widget.headerCollapsed.value) {
+                  widget.headerCollapsed.value = false;
+                }
+                _controller.animateTo(i);
+              },
+            ),
+          ),
+        ),
+        Expanded(
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (n) {
+              final next = resolveHeaderCollapsedOnScroll(
+                n,
+                currentCollapsed: widget.headerCollapsed.value,
+                autoCollapse: widget.autoCollapseTopBar,
+              );
+              if (next != null && next != widget.headerCollapsed.value) {
+                widget.headerCollapsed.value = next;
+              }
+              return false;
+            },
+            child: TabBarView(
+              controller: _controller,
+              physics: widget.horizontalSwipeMode ==
+                      HorizontalSwipeMode.mainPages
+                  ? const NeverScrollableScrollPhysics()
+                  : null,
+              children: [
+                for (var i = 0; i < widget.tabs.length; i++)
+                  ValueListenableBuilder<int>(
+                    valueListenable: _activeIndex,
+                    builder: (context, active, child) => TickerMode(
+                      enabled: active == i,
+                      child: child!,
+                    ),
+                    child: _ListTabView(
+                      key: ValueKey('list_view_${widget.tabs[i].key}'),
+                      labelId: widget.tabs[i].labelId,
+                      tabIndex: i,
+                      activeTabListenable: _activeIndex,
+                      autoCollapseTopBar: widget.autoCollapseTopBar,
+                      headerCollapsedListenable: widget.headerCollapsed,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -312,11 +393,17 @@ class _ListTabView extends ConsumerStatefulWidget {
   const _ListTabView({
     super.key,
     this.labelId,
-    this.headerCollapsed = false,
+    required this.tabIndex,
+    required this.activeTabListenable,
+    required this.autoCollapseTopBar,
+    required this.headerCollapsedListenable,
   });
 
   final int? labelId;
-  final bool headerCollapsed;
+  final int tabIndex;
+  final ValueNotifier<int> activeTabListenable;
+  final bool autoCollapseTopBar;
+  final ValueNotifier<bool> headerCollapsedListenable;
 
   @override
   ConsumerState<_ListTabView> createState() => _ListTabViewState();
@@ -330,6 +417,7 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
   final List<UlistEntry> _items = [];
   bool _hasMore = true;
   bool _loading = false;
+  bool _needsRefetch = false;
   Object? _error;
   String _searchTerm = '';
   final _searchController = TextEditingController();
@@ -409,6 +497,8 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
   @override
   bool get wantKeepAlive => true;
 
+  bool get _isTabActive => widget.activeTabListenable.value == widget.tabIndex;
+
   @override
   void initState() {
     super.initState();
@@ -416,11 +506,29 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
     _sort = theme.listSortField;
     _reverse = theme.isListSortReverse(_sort);
     _scrollController.addListener(_onScroll);
+    widget.activeTabListenable.addListener(_onActiveTabChanged);
     _fetch(reset: true);
   }
 
   @override
+  void didUpdateWidget(_ListTabView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.activeTabListenable != widget.activeTabListenable) {
+      oldWidget.activeTabListenable.removeListener(_onActiveTabChanged);
+      widget.activeTabListenable.addListener(_onActiveTabChanged);
+    }
+  }
+
+  void _onActiveTabChanged() {
+    if (_isTabActive && _needsRefetch && mounted) {
+      _needsRefetch = false;
+      _fetch(reset: true);
+    }
+  }
+
+  @override
   void dispose() {
+    widget.activeTabListenable.removeListener(_onActiveTabChanged);
     _cancelToken?.cancel('disposed');
     _scrollController.dispose();
     _searchController.dispose();
@@ -436,7 +544,8 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
     if (_scrollController.position.pixels >=
             _scrollController.position.maxScrollExtent - 650 &&
         !_loading &&
-        _hasMore) {
+        _hasMore &&
+        _error == null) {
       _loadMore();
     }
   }
@@ -525,16 +634,19 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
     if (reset) {
       _cancelToken?.cancel('reset');
       _epoch++;
-      _items.clear();
-      _page = 1;
-      _hasMore = true;
     }
     final epoch = _epoch;
     final token = CancelToken();
     _cancelToken = token;
+    final targetPage = reset ? 1 : _page + 1;
     setState(() {
       _loading = true;
       _error = null;
+      if (reset) {
+        _items.clear();
+        _page = 1;
+        _hasMore = true;
+      }
     });
     try {
       final result = await ref.read(listEndpointProvider).getList(
@@ -542,13 +654,14 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
             labelId: widget.labelId,
             sort: _sort,
             reverse: _reverse,
-            page: _page,
+            page: targetPage,
             extraFilters: _buildExtraFilters(),
             cancelToken: token,
           );
       if (!mounted || epoch != _epoch) return;
       setState(() {
         _items.addAll(result.results);
+        _page = targetPage;
         _hasMore = result.more;
         _loading = false;
       });
@@ -564,8 +677,7 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
 
   Future<void> _loadMore() async {
     if (!_hasMore || _loading) return;
-    _page += 1;
-    await _fetch();
+    await _fetch(reset: false);
   }
 
   Future<void> _onRefresh() async {
@@ -647,30 +759,45 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
       final prevReverse = prev?.isListSortReverse(prev.listSortField);
       if (nextField != prevField || nextReverse != prevReverse) {
         if (_sort != nextField || _reverse != nextReverse) {
-          setState(() {
-            _sort = nextField;
-            _reverse = nextReverse;
-          });
-          _fetch(reset: true);
+          _sort = nextField;
+          _reverse = nextReverse;
+          if (_isTabActive) {
+            _needsRefetch = false;
+            _fetch(reset: true);
+          } else {
+            _needsRefetch = true;
+          }
         }
+      }
+    });
+
+    ref.listen<LocalListState>(localListServiceProvider, (_, __) {
+      if (!mounted || ref.read(authNotifierProvider).isAuthenticated) return;
+      if (_isTabActive) {
+        _needsRefetch = false;
+        _fetch(reset: true);
+      } else {
+        _needsRefetch = true;
       }
     });
 
     final scheme = Theme.of(context).colorScheme;
     final glass = AppGlassTheme.of(context);
-    final auroraFlow =
-        ref.watch(themeNotifierProvider.select((s) => s.auroraFlow));
-    final isGuest = !ref.watch(authNotifierProvider).isAuthenticated;
-    if (isGuest) {
-      ref.listen<LocalListState>(localListServiceProvider, (_, __) {
-        if (mounted) _fetch(reset: true);
-      });
-    }
+    final prefs = ref.watch(
+      themeNotifierProvider
+          .select((s) => (s.auroraFlow, s.effectiveVnCardColumns)),
+    );
+    final auroraFlow = prefs.$1;
+    final columns = prefs.$2;
 
     return Column(
       children: [
-        CollapsibleHeader(
-          collapsed: widget.headerCollapsed && !_showAdvanced,
+        ValueListenableBuilder<bool>(
+          valueListenable: widget.headerCollapsedListenable,
+          builder: (context, collapsed, child) => CollapsibleHeader(
+            collapsed: widget.autoCollapseTopBar && collapsed && !_showAdvanced,
+            child: child!,
+          ),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
             child: GeminiGlowPill(
@@ -741,6 +868,7 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
                         icon: const Icon(Icons.close_rounded, size: 18),
                         visualDensity: VisualDensity.compact,
                         onPressed: () {
+                          _debounce?.cancel();
                           _searchController.clear();
                           _searchTerm = '';
                           _fetch(reset: true);
@@ -757,7 +885,7 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
         Expanded(
           child: RefreshIndicator(
             onRefresh: _onRefresh,
-            child: _buildBody(),
+            child: _buildBody(columns),
           ),
         ),
       ],
@@ -920,7 +1048,7 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
     );
   }
 
-  Widget _buildBody() {
+  Widget _buildBody(int columns) {
     if (_items.isEmpty && _loading) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -943,9 +1071,6 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
       ]);
     }
     final bottomInset = MediaQuery.paddingOf(context).bottom;
-    final columns = ref.watch(
-      themeNotifierProvider.select((s) => s.effectiveVnCardColumns),
-    );
     return VnCardGridList(
       controller: _scrollController,
       scrollCacheExtent: const ScrollCacheExtent.pixels(600),
@@ -953,6 +1078,8 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
       itemCount: _items.length,
       columns: columns,
       hasMore: _hasMore,
+      errorText: _error != null ? '加载更多失败，请重试' : null,
+      onRetryMore: _loadMore,
       itemBuilder: (context, i) {
         final entry = _items[i];
         return _ListEntryTile(
@@ -990,20 +1117,23 @@ class _ListEntryTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final vn = entry.vn;
-    final titleMode =
-        ref.watch(themeNotifierProvider.select((s) => s.titleDisplay));
-    final dateDisplay =
-        ref.watch(themeNotifierProvider.select((s) => s.listDateDisplay));
-    final hideLangPlat =
-        ref.watch(themeNotifierProvider.select((s) => s.hideListLangPlat));
-    final showInlineRelease = ref.watch(
-      themeNotifierProvider.select((s) => s.showListReleaseDateAfterIcons),
+    final prefs = ref.watch(
+      themeNotifierProvider.select((s) => (
+            s.titleDisplay,
+            s.listDateDisplay,
+            s.hideListLangPlat,
+            s.showListReleaseDateAfterIcons,
+            s.effectiveCoverScale,
+          )),
     );
+    final titleMode = prefs.$1;
+    final dateDisplay = prefs.$2;
+    final hideLangPlat = prefs.$3;
+    final showInlineRelease = prefs.$4;
+    final coverScale = prefs.$5;
     final releasedText = vn?.released?.trim() ?? '';
     final renderInlineRelease =
         hideLangPlat && showInlineRelease && releasedText.isNotEmpty;
-    final coverScale =
-        ref.watch(themeNotifierProvider.select((s) => s.effectiveCoverScale));
     final coverW = 56.0 * coverScale;
     final dateText = switch (dateDisplay) {
       ListDateDisplay.playDates => [
@@ -1027,8 +1157,199 @@ class _ListEntryTile extends ConsumerWidget {
 
     final glass = AppGlassTheme.of(context);
     final scheme = Theme.of(context).colorScheme;
-    final fallbackBg =
-        scheme.surfaceContainerHighest.withValues(alpha: 0.5);
+    final fallbackBg = scheme.surfaceContainerHighest.withValues(alpha: 0.5);
+
+    Widget buildBody(double? maxWidth) {
+      final useVertical = compactGrid && maxWidth != null && maxWidth < 230;
+      final effectiveW = maxWidth == null
+          ? coverW
+          : (useVertical
+              ? coverW.clamp(48.0, maxWidth)
+              : (coverW > maxWidth * 0.42 ? maxWidth * 0.42 : coverW));
+      final effectiveH = effectiveW * (80.0 / 56.0);
+      final effectiveRadius = (14.0 * (effectiveW / 56.0)).clamp(10.0, 22.0);
+      final effectiveCacheW = (effectiveW * 3).round().clamp(112, 560);
+
+      final coverWidget = vn?.image?.thumbnail != null
+          ? ClipRRect(
+              borderRadius: BorderRadius.circular(effectiveRadius),
+              child: CachedNetworkImage(
+                imageUrl: vn!.image!.thumbnail!,
+                width: effectiveW,
+                height: effectiveH,
+                memCacheWidth: effectiveCacheW,
+                filterQuality: FilterQuality.medium,
+                fadeInDuration: const Duration(milliseconds: 120),
+                fit: BoxFit.cover,
+                placeholder: (_, __) => Container(
+                  width: effectiveW,
+                  height: effectiveH,
+                  color: fallbackBg,
+                ),
+                errorWidget: (_, __, ___) => Container(
+                  width: effectiveW,
+                  height: effectiveH,
+                  color: fallbackBg,
+                  child: const Icon(Icons.broken_image_outlined, size: 20),
+                ),
+              ),
+            )
+          : ClipRRect(
+              borderRadius: BorderRadius.circular(effectiveRadius),
+              child: Container(
+                width: effectiveW,
+                height: effectiveH,
+                color: fallbackBg,
+                child: const Icon(Icons.book_outlined),
+              ),
+            );
+
+      final infoColumn = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: useVertical ? 13 : 14,
+                    height: 1.25,
+                  ),
+                ),
+              ),
+              if (entry.vote != null) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: glass.pillBg,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '★ ${(entry.vote! / 10).toStringAsFixed(1)}',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: scheme.primary,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          if (labels.any((l) => l.id >= 1 && l.id <= 6) ||
+              renderInlineRelease ||
+              (!hideLangPlat && (langs.isNotEmpty || plats.isNotEmpty))) ...[
+            const SizedBox(height: 5),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                for (final l in labels)
+                  if (l.id >= 1 && l.id <= 6)
+                    VndbIcons.listImage(l.id, size: 15),
+                if (renderInlineRelease)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.calendar_today_outlined,
+                        size: 12,
+                        color: Theme.of(context).textTheme.bodySmall?.color,
+                      ),
+                      const SizedBox(width: 3),
+                      Text(
+                        releasedText,
+                        style: Theme.of(context).textTheme.bodySmall,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                if (!hideLangPlat && langs.isNotEmpty) VndbIcons.langRow(langs),
+                if (!hideLangPlat && plats.isNotEmpty) VndbIcons.platRow(plats),
+              ],
+            ),
+          ],
+          if (labels.isNotEmpty) ...[
+            const SizedBox(height: 5),
+            Wrap(
+              spacing: 5,
+              runSpacing: 4,
+              children: labels
+                  .map<Widget>(
+                    (l) => Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: glass.pillBg,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        l.label,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: scheme.primary,
+                        ),
+                      ),
+                    ),
+                  )
+                  .toList(),
+            ),
+          ],
+          if (dateText.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              dateText,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontSize: 11,
+                  ),
+            ),
+          ],
+          if (!useVertical &&
+              entry.notes != null &&
+              entry.notes!.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              entry.notes!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ],
+      );
+
+      if (useVertical) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(child: coverWidget),
+            const SizedBox(height: 8),
+            infoColumn,
+          ],
+        );
+      }
+
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          coverWidget,
+          const SizedBox(width: 12),
+          Expanded(child: infoColumn),
+        ],
+      );
+    }
 
     return GlassCard(
       margin: compactGrid
@@ -1044,203 +1365,11 @@ class _ListEntryTile extends ConsumerWidget {
       ).then((saved) {
         if (saved == true) onEdited();
       }),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final useVertical = compactGrid && constraints.maxWidth < 230;
-          final effectiveW = useVertical
-              ? coverW.clamp(48.0, constraints.maxWidth)
-              : (coverW > constraints.maxWidth * 0.42
-                  ? constraints.maxWidth * 0.42
-                  : coverW);
-          final effectiveH = effectiveW * (80.0 / 56.0);
-          final effectiveRadius =
-              (14.0 * (effectiveW / 56.0)).clamp(10.0, 22.0);
-          final effectiveCacheW = (effectiveW * 3).round().clamp(112, 560);
-
-          final coverWidget = vn?.image?.thumbnail != null
-              ? ClipRRect(
-                  borderRadius: BorderRadius.circular(effectiveRadius),
-                  child: CachedNetworkImage(
-                    imageUrl: vn!.image!.thumbnail!,
-                    width: effectiveW,
-                    height: effectiveH,
-                    memCacheWidth: effectiveCacheW,
-                    filterQuality: FilterQuality.medium,
-                    fadeInDuration: const Duration(milliseconds: 120),
-                    fit: BoxFit.cover,
-                    placeholder: (_, __) => Container(
-                      width: effectiveW,
-                      height: effectiveH,
-                      color: fallbackBg,
-                    ),
-                    errorWidget: (_, __, ___) => Container(
-                      width: effectiveW,
-                      height: effectiveH,
-                      color: fallbackBg,
-                      child: const Icon(Icons.broken_image_outlined, size: 20),
-                    ),
-                  ),
-                )
-              : ClipRRect(
-                  borderRadius: BorderRadius.circular(effectiveRadius),
-                  child: Container(
-                    width: effectiveW,
-                    height: effectiveH,
-                    color: fallbackBg,
-                    child: const Icon(Icons.book_outlined),
-                  ),
-                );
-
-          final infoColumn = Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Text(
-                      title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: useVertical ? 13 : 14,
-                        height: 1.25,
-                      ),
-                    ),
-                  ),
-                  if (entry.vote != null) ...[
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 7, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: glass.pillBg,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        '★ ${(entry.vote! / 10).toStringAsFixed(1)}',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w700,
-                          color: scheme.primary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-              if (labels.any((l) => l.id >= 1 && l.id <= 6) ||
-                  renderInlineRelease ||
-                  (!hideLangPlat &&
-                      (langs.isNotEmpty || plats.isNotEmpty))) ...[
-                const SizedBox(height: 5),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    for (final l in labels)
-                      if (l.id >= 1 && l.id <= 6)
-                        VndbIcons.listImage(l.id, size: 15),
-                    if (renderInlineRelease)
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.calendar_today_outlined,
-                            size: 12,
-                            color: Theme.of(context).textTheme.bodySmall?.color,
-                          ),
-                          const SizedBox(width: 3),
-                          Text(
-                            releasedText,
-                            style: Theme.of(context).textTheme.bodySmall,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
-                    if (!hideLangPlat && langs.isNotEmpty)
-                      VndbIcons.langRow(langs),
-                    if (!hideLangPlat && plats.isNotEmpty)
-                      VndbIcons.platRow(plats),
-                  ],
-                ),
-              ],
-              if (labels.isNotEmpty) ...[
-                const SizedBox(height: 5),
-                Wrap(
-                  spacing: 5,
-                  runSpacing: 4,
-                  children: labels
-                      .map<Widget>(
-                        (l) => Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 7, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: glass.pillBg,
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            l.label,
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w600,
-                              color: scheme.primary,
-                            ),
-                          ),
-                        ),
-                      )
-                      .toList(),
-                ),
-              ],
-              if (dateText.isNotEmpty) ...[
-                const SizedBox(height: 4),
-                Text(
-                  dateText,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        fontSize: 11,
-                      ),
-                ),
-              ],
-              if (!useVertical &&
-                  entry.notes != null &&
-                  entry.notes!.isNotEmpty) ...[
-                const SizedBox(height: 4),
-                Text(
-                  entry.notes!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ],
-            ],
-          );
-
-          if (useVertical) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(child: coverWidget),
-                const SizedBox(height: 8),
-                infoColumn,
-              ],
-            );
-          }
-
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              coverWidget,
-              const SizedBox(width: 12),
-              Expanded(child: infoColumn),
-            ],
-          );
-        },
-      ),
+      child: compactGrid
+          ? LayoutBuilder(
+              builder: (_, constraints) => buildBody(constraints.maxWidth),
+            )
+          : buildBody(null),
     );
   }
 }
@@ -1254,20 +1383,27 @@ class ProfilePage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final auth = ref.watch(authNotifierProvider);
-    final theme = ref.watch(themeNotifierProvider);
-    final uid = userId ?? auth.user?.id;
+    final authSlice = ref.watch(
+      authNotifierProvider.select((s) => (s.isAuthenticated, s.user)),
+    );
+    final isAuthenticated = authSlice.$1;
+    final user = authSlice.$2;
+    final avatarSlice = ref.watch(
+      themeNotifierProvider.select((s) => (s.showAvatar, s.customAvatarPath)),
+    );
+    final showAvatar = avatarSlice.$1;
+    final customAvatarPath = avatarSlice.$2;
+    final uid = userId ?? user?.id;
     final isOwnProfile = userId == null;
-    final user = auth.user;
     final scheme = Theme.of(context).colorScheme;
     final glass = AppGlassTheme.of(context);
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     final displayName = isOwnProfile
-        ? (auth.isAuthenticated ? (user?.username ?? uid ?? '用户') : '本地访客')
+        ? (isAuthenticated ? (user?.username ?? uid ?? '用户') : '本地访客')
         : (uid ?? '用户');
     final subLabel = isOwnProfile
-        ? (auth.isAuthenticated ? (uid ?? '') : '未登录 · 点击右上角或下方登录同步列表')
+        ? (isAuthenticated ? (uid ?? '') : '未登录 · 点击右上角或下方登录同步列表')
         : (uid ?? '');
     final initial = displayName.isNotEmpty
         ? displayName.substring(0, 1).toUpperCase()
@@ -1294,11 +1430,10 @@ class ProfilePage extends ConsumerWidget {
             padding: const EdgeInsets.all(18),
             child: Row(
               children: [
-                if (!isOwnProfile || theme.showAvatar) ...[
+                if (!isOwnProfile || showAvatar) ...[
                   ProfileAvatar(
                     initial: initial,
-                    customAvatarPath:
-                        isOwnProfile ? theme.customAvatarPath : null,
+                    customAvatarPath: isOwnProfile ? customAvatarPath : null,
                     size: 68,
                     showEditBadge: isOwnProfile,
                     onTap: isOwnProfile
@@ -1322,7 +1457,7 @@ class ProfilePage extends ConsumerWidget {
                                   ?.copyWith(fontWeight: FontWeight.w800),
                             ),
                           ),
-                          if (isOwnProfile && !theme.showAvatar)
+                          if (isOwnProfile && !showAvatar)
                             InkWell(
                               borderRadius: BorderRadius.circular(999),
                               onTap: () => showAvatarOptionsSheet(context, ref),
@@ -1348,7 +1483,7 @@ class ProfilePage extends ConsumerWidget {
                       const SizedBox(height: 2),
                       Text(subLabel,
                           style: Theme.of(context).textTheme.bodySmall),
-                      if (isOwnProfile && !auth.isAuthenticated) ...[
+                      if (isOwnProfile && !isAuthenticated) ...[
                         const SizedBox(height: 10),
                         FilledButton.tonalIcon(
                           onPressed: () => context.push('/login'),
@@ -1380,7 +1515,7 @@ class ProfilePage extends ConsumerWidget {
             margin: const EdgeInsets.symmetric(horizontal: 12),
             children: isOwnProfile
                 ? [
-                    if (auth.isAuthenticated) ...[
+                    if (isAuthenticated) ...[
                       ListTile(
                         leading: const Icon(Icons.bookmark_outline_rounded),
                         title: const Text('我的 VN 列表'),
@@ -1425,9 +1560,9 @@ class ProfilePage extends ConsumerWidget {
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Builder(
-                            builder: (ctx) {
-                              final count = ref.watch(
+                          Consumer(
+                            builder: (ctx, cRef, _) {
+                              final count = cRef.watch(
                                 friendServiceProvider
                                     .select((s) => s.friends.length),
                               );
@@ -1481,7 +1616,7 @@ class ProfilePage extends ConsumerWidget {
                   onTap: () => context.push(
                       '/webview?url=${Uri.encodeComponent("https://vndb.org/$uid")}&title=${Uri.encodeComponent("用户资料")}'),
                 ),
-              if (isOwnProfile && auth.isAuthenticated)
+              if (isOwnProfile && isAuthenticated)
                 ListTile(
                   leading: Icon(Icons.logout_rounded, color: scheme.error),
                   title: Text('退出登录', style: TextStyle(color: scheme.error)),

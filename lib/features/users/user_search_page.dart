@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -29,9 +30,12 @@ class _UserSearchPageState extends ConsumerState<UserSearchPage> {
   String _lastQuery = '';
   Object? _error;
   UserRecord? _result;
+  int _epoch = 0;
+  CancelToken? _cancelToken;
 
   @override
   void dispose() {
+    _cancelToken?.cancel('disposed');
     _controller.dispose();
     super.dispose();
   }
@@ -39,6 +43,10 @@ class _UserSearchPageState extends ConsumerState<UserSearchPage> {
   Future<void> _search() async {
     final normalized = UserEndpoint.normalizeQuery(_controller.text);
     if (normalized.isEmpty) return;
+    _cancelToken?.cancel('new search');
+    final token = CancelToken();
+    _cancelToken = token;
+    final epoch = ++_epoch;
     setState(() {
       _loading = true;
       _hasSearched = true;
@@ -47,14 +55,23 @@ class _UserSearchPageState extends ConsumerState<UserSearchPage> {
       _result = null;
     });
     try {
-      final user = await ref.read(userEndpointProvider).get(normalized);
-      if (!mounted) return;
+      final user = await ref
+          .read(userEndpointProvider)
+          .get(normalized, cancelToken: token);
+      if (!mounted || epoch != _epoch) return;
       setState(() {
         _result = user;
         _loading = false;
       });
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) return;
+      if (!mounted || epoch != _epoch) return;
+      setState(() {
+        _error = e;
+        _loading = false;
+      });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || epoch != _epoch) return;
       setState(() {
         _error = e;
         _loading = false;

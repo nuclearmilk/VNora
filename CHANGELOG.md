@@ -1,3 +1,59 @@
+# VNora v2.3.0 Changelog
+
+## 底层网络栈重构与稳定性升级
+
+- **接入平台原生网络引擎（`native_dio_adapter`）**：
+  - Android 端接入 **Google Play Services Cronet**，iOS / macOS 端接入 **NSURLSession**，原生支持 **HTTP/2、HTTP/3 (QUIC)、Brotli 压缩与系统代理/VPN 跟随**，并保留系统 DNS 解析以兼容代理 / Fake-IP 环境；无 Play 服务设备自动无感回退至优化后的长连接 Dart `IOHttpClientAdapter`（空闲保持延长至 25s、单域名并发上限 6）。
+- **VNDB API 客户端深度韧性优化**：
+  - `VndbClient` 升级为 O(1) 滑动窗口队列、并发信号量限流（保护 VNDB SQL/min 配额）、相同只读并发请求自动合并去重、随机抖动退避重试（支持取消即时中断）、`429` 共享冷却窗口（兼容 HTTP-date `Retry-After`）及本地断网不扣配额。
+  - **大批量 XML 账号导入防 429 失败**：导入服务新增可取消的分片限流等待、按模式精简拉取字段以及 `merge` 模式本地 Diff 跳过无变动条目，彻底解决导入超过 200 条作品时触发 429 级联失败与不可取消卡顿的问题。
+  - **精简冗余 API 字段**：剔除作品详情页未使用的 `va`/`editions` 大数组，`randomWithFilters` 仅查 `id`，`myTasteEntriesProvider` 仅查 `id, vote`，显著降低请求体积与解析耗时。
+- **翻译服务架构优化**：
+  - `TranslationService` 升级为全局共享 Riverpod Provider（修复评论页每打开作品泄漏 `Dio` 连接池的问题），支持 3 路受控并发分片翻译、取消透传、LRU 缓存上限、社区翻译分片并发去重及配额警告拦截。
+
+## 全链路性能、流畅度与存储架构升级（保留毛玻璃与流光特色）
+
+- **120Hz 渲染与动画流畅度优化**：
+  - 完整保留 VNora 标志性的毛玻璃与流光动画视觉特色，对 `ThemedBackground` 极光动画与 `GeminiGlowPill` 边框旋转引入帧率节拍控制与 `RepaintBoundary` 隔离，并自动尊重系统「减弱动画」设置；离屏底栏 Tab 与折叠顶栏自动暂停 `TickerMode`，杜绝后台空转。
+  - 列表页搜索胶囊上提为单一共享组件；滚动列表卡片默认关闭实时 `BackdropFilter`，仅在悬浮底栏、弹窗等静态层开启实时模糊；`ThemedBackground` 改用 `MediaQuery.sizeOf` / `devicePixelRatioOf` 消除软键盘动画期间的根级重绘。
+  - 收窄 `themeNotifierProvider` 订阅粒度（改用精准 `.select()`），缓存 `visibleHomeModules` 与 `labelDefsWithCounts`；设置页透明度与封面缩放滑块改为松手（`onChangeEnd`）落盘，消除拖动写盘卡顿；路由转场改为无状态 `Tween.chain` 修复 `CurvedAnimation` 监听器泄漏。
+  - 作品详情页「角色」Tab 改为切换时懒加载，版本/人员分组改用虚拟化列表与记忆化分组，各异步卡片拆分独立 `Consumer` 避免整页反复重建。
+- **计算离主线程与冷启动加速**：
+  - 全项目重型解析与序列化（XML 导入/导出、大体积 VNDB 网页 HTML 解析、本地列表读写、好友分片缓存读写）统一通过顶层/静态纯函数封装 `Isolate.run` 移至后台 Isolate 执行，零 UI 掉帧且杜绝隐式捕获实例状态报错。
+  - HTML 抓页正则全部预编译复用；`VndbRichText` 缓存 BBCode 解析 AST；中文字典建立懒加载小写平铺索引与 O(1) 精确匹配；模型空列表复用 `const []`。
+  - 冷启动增加 `has_saved_token` 快速通道避免游客模式阻塞 Android KeyStore，登录态改为并行异步水合 Token；首页 SWR 缓存补充新鲜度 TTL 与内容一致跳过重建。
+- **存储分片与 APK 瘦身**：
+  - 好友缓存拆分为按 UID 独立分片文件并采用原子写入，升级增量分页同步、遇 429 熔断保护及倒排索引 `friendVnRecordsProvider`（O(1) 作品好友评价查询）；浏览历史改用增量缓存实现删除/点击零网络重拉。
+  - 从安装包资产中移除 2.16 MB 未被引用的 `assets/appicon.png`，桌面图标全面转 WebP，Android 配置 `resourceConfigurations`（`zh/en/ja`）及 Release 混淆与调试符号剥离，APK 体积大幅缩减。
+- **原画清晰度与原比例渲染**：
+  - 全部作品封面、截图、角色立绘与自定义背景图保持高分辨率原图与原始画面比例渲染，不进行有损降级或非等比拉伸。
+
+## 新增功能与界面体验打磨
+
+- **角色详情页重磅升级**：
+  - **VNDB 官方风格特质大类分组**：角色特质按官方大类顺序（发型、眼睛、身体、服饰、物品、性格、身份、参与(行为)、经受(事件)、进行(性行为)、承受(性行为)、其他）分栏展示，大类名支持点击跳转根特质页，特质芯片去除冗余 `(大类)` 后缀，浏览筛选更直观。
+  - **角色简介翻译功能**：仅在角色「简介」板块标题栏新增翻译按钮，支持 MyMemory 翻译与 `原文 / 翻译` 一键切换及退出自动取消。
+- **本地好友备份与恢复（JSON）**：
+  - 在「列表导入 / 导出」页面新增 **「本地好友备份与恢复 (JSON)」** 板块，支持保存文件、分享备份及新设备一键恢复（完整保留好友 UID、用户名、本地备注名与添加时间，自动去重、补全缺失备注并后台同步最新动态）。
+- **Token 登录与 XML 导入成功醒目提示**：
+  - API Token 登录成功后弹出明确账号提示；XML 同步至 VNDB 账号或导入本地列表完成后均弹出结果明细弹窗、更新进度卡勾选状态与按钮完成态文案，避免用户误判重复导入。
+- **翻译胶囊统一与剧透样式精简**：
+  - 抽离通用 `TranslatePillButton` 组件，统一作品简介、角色简介、评论卡片及评论全文抽屉的胶囊背景与翻译图标样式。
+  - 去掉 `VndbRichText` 中「【剧透，点击显示】」与展开剧透正文突兀的实色背景框，改为仅保留文字样式，自然融入透明壁纸与玻璃界面。
+
+## 稳定性与核心 Bug 修复
+
+- **根治作品详情页快速上滑「简介果冻下滑 + 页面卡死」Bug**：为 `VndbRichText` 内部 `SelectableText.rich` 增加独立 `PageStorage` 隔离并设置 `NeverScrollableScrollPhysics()`，同步移除 `NestedScrollView` Tab 列表的 `PageStorageKey`，彻底解决重建简介时误读父列表偏移量导致果冻弹回及纵向手势被永久吞噬的问题。
+- **修复 4 个浏览页分页死循环与 `build` 期 `setState` 异常**：修复角色、制作人员、制作商、发行版本浏览页滑动到底部反复死循环请求第 1 页的问题，全链路补齐 `CancelToken`、`_epoch` 防竞态、成功后再递增页码与触底重试底栏。
+- **多项隐蔽缺陷修复**：修复标签/特质详情页双层嵌套 `Scaffold`/`AppBar`；修复 `WebViewPage` 缺 `dispose()` 与加载进度触发 100 次全页重建；修复退出登录未清理 WebView 网页 Cookie 导致切换账号串号；将 `keepAliveFor` 升级为 `keepAliveOnSuccess` 避免错误态被长期缓存；修复作品详情页在 `build` 中重建 `TabController` 及导入页退出未取消任务与 `ref` 释放后访问异常。
+
+## 版本与验证说明
+
+- 本次为底层网络、渲染与存储架构大版本更新，版本号正式升至 `2.3.0+26`。
+- 静态分析 `dart analyze lib test` 0 错误 / 0 警告；全量单元测试 **92 / 92 全部通过**。
+- 继续沿用持久化 Release 签名证书，支持从历史正式版直接覆盖升级。
+
+---
 
 # VNora v2.2.3 Changelog
 
