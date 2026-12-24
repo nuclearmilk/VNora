@@ -86,7 +86,7 @@ class _TraitListPageState extends ConsumerState<TraitListPage> {
             child: TextField(
               controller: _controller,
               decoration: InputDecoration(
-                hintText: '搜索特质…',
+                hintText: '搜索特质（支持中/英文或 i ID）…',
                 prefixIcon: const Icon(Icons.search),
                 suffixIcon: IconButton(
                   icon: const Icon(Icons.search),

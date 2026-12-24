@@ -115,7 +115,7 @@ class _TagListPageState extends ConsumerState<TagListPage> {
                 TextField(
                   controller: _controller,
                   decoration: InputDecoration(
-                    hintText: '搜索标签…',
+                    hintText: '搜索标签（支持中/英文或 g ID）…',
                     prefixIcon: const Icon(Icons.search),
                     suffixIcon: IconButton(
                       icon: const Icon(Icons.search),

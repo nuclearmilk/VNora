@@ -12,6 +12,7 @@ import '../../core/services/browsing_history_service.dart';
 import '../../core/theme/title_resolver.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
+import '../../widgets/vn_card_grid.dart';
 import '../../widgets/vndb_icons.dart';
 
 /// Displays the user's recently-viewed VNs, most-recent first.
@@ -182,16 +183,21 @@ class _HistoryListState extends ConsumerState<_HistoryList> {
     final historyMap = {
       for (final e in widget.history) e.vnId: e.viewedAt,
     };
+    final columns = ref.watch(
+      themeNotifierProvider.select((s) => s.effectiveVnCardColumns),
+    );
     return RefreshIndicator(
       onRefresh: _fetchVns,
-      child: ListView.builder(
+      child: VnCardGridList(
         itemCount: vns.length,
+        columns: columns,
         itemBuilder: (context, i) {
           final vn = vns[i];
           final viewedAt = historyMap[vn.id] ?? 0;
           return _HistoryTile(
             vn: vn,
             viewedAt: viewedAt,
+            compactGrid: columns > 1,
             onRemove: () => ref
                 .read(browsingHistoryProvider.notifier)
                 .remove(vn.id),
@@ -207,11 +213,13 @@ class _HistoryTile extends ConsumerWidget {
     required this.vn,
     required this.viewedAt,
     required this.onRemove,
+    this.compactGrid = false,
   });
 
   final Vn vn;
   final int viewedAt;
   final VoidCallback onRemove;
+  final bool compactGrid;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -261,9 +269,11 @@ class _HistoryTile extends ConsumerWidget {
       },
       onDismissed: (_) => onRemove(),
       child: GlassCard(
-        margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        padding: const EdgeInsets.all(10),
-        borderRadius: 20,
+        margin: compactGrid
+            ? const EdgeInsets.symmetric(horizontal: 4, vertical: 5)
+            : const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        padding: EdgeInsets.all(compactGrid ? 8 : 10),
+        borderRadius: compactGrid ? 16 : 20,
         onTap: () => context.push('/vn/${vn.id}'),
         child: Row(
           children: [

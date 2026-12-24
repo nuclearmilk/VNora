@@ -67,6 +67,76 @@ class VndbZh {
     return kTraitZh[id] ?? english;
   }
 
+  /// 按中文关键词搜索匹配的标签 ID 列表（精确匹配 > 前缀匹配 > 子串匹配）。
+  static List<String> searchTagIdsByZh(String query, {int limit = 100}) {
+    return _searchIdsByZh(kTagZh, query, prefix: 'g', limit: limit);
+  }
+
+  /// 按中文关键词搜索匹配的特征 ID 列表（精确匹配 > 前缀匹配 > 子串匹配）。
+  static List<String> searchTraitIdsByZh(String query, {int limit = 100}) {
+    return _searchIdsByZh(kTraitZh, query, prefix: 'i', limit: limit);
+  }
+
+  /// 解析用户输入的标签过滤条件：已是 `g123` 原样返回；否则尝试匹配中文词典返回最相关 ID。
+  static String resolveTagFilter(String raw) {
+    final trimmed = raw.trim();
+    if (RegExp(r'^g\d+$', caseSensitive: false).hasMatch(trimmed)) {
+      return trimmed.toLowerCase();
+    }
+    final hits = searchTagIdsByZh(trimmed, limit: 1);
+    return hits.isNotEmpty ? hits.first : trimmed;
+  }
+
+  /// 解析用户输入的特征过滤条件：已是 `i123` 原样返回；否则尝试匹配中文词典返回最相关 ID。
+  static String resolveTraitFilter(String raw) {
+    final trimmed = raw.trim();
+    if (RegExp(r'^i\d+$', caseSensitive: false).hasMatch(trimmed)) {
+      return trimmed.toLowerCase();
+    }
+    final hits = searchTraitIdsByZh(trimmed, limit: 1);
+    return hits.isNotEmpty ? hits.first : trimmed;
+  }
+
+  /// 判断搜索词是否包含可用于 VNDB 英文/罗马音 `search` 过滤器的 ASCII 字母或数字。
+  static bool hasAsciiSearchToken(String query) {
+    return RegExp(r'[A-Za-z0-9]').hasMatch(query);
+  }
+
+  static List<String> _searchIdsByZh(
+    Map<String, String> dict,
+    String query, {
+    required String prefix,
+    required int limit,
+  }) {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) return const [];
+
+    if (RegExp('^$prefix\\d+\$').hasMatch(q)) {
+      return [q];
+    }
+
+    final exact = <String>[];
+    final startsWith = <String>[];
+    final contains = <String>[];
+
+    for (final entry in dict.entries) {
+      final zh = entry.value.toLowerCase();
+      if (zh == q) {
+        exact.add(entry.key);
+      } else if (zh.startsWith(q)) {
+        startsWith.add(entry.key);
+      } else if (zh.contains(q)) {
+        contains.add(entry.key);
+      }
+    }
+
+    final combined = <String>[...exact, ...startsWith, ...contains];
+    if (combined.length > limit) {
+      return combined.sublist(0, limit);
+    }
+    return combined;
+  }
+
   /// 制作方类型的中文译名。
   static String producerType(String? type) {
     switch (type) {

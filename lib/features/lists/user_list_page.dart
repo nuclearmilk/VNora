@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/i18n/vndb_zh.dart';
 import '../../core/l10n/app_localizations.dart';
 import '../../core/models/list_entry.dart';
 import '../../core/providers/auth_provider.dart';
@@ -19,6 +20,7 @@ import '../../widgets/async_value_widget.dart';
 import '../../widgets/avatar_picker_sheet.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/section_header.dart';
+import '../../widgets/vn_card_grid.dart';
 import '../../widgets/vndb_icons.dart';
 import '../vn_detail/list_edit_dialog.dart';
 
@@ -455,7 +457,9 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
       parts.add(['rating', '>=', (_minRating * 10).round()]);
     }
     final tagTerm = _tagController.text.trim();
-    if (tagTerm.isNotEmpty) parts.add(['tag', '=', tagTerm]);
+    if (tagTerm.isNotEmpty) {
+      parts.add(['tag', '=', VndbZh.resolveTagFilter(tagTerm)]);
+    }
     final devTerm = _devController.text.trim();
     if (devTerm.isNotEmpty) parts.add(['developer', '=', devTerm]);
     if (parts.isEmpty) return null;
@@ -833,7 +837,7 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
             TextField(
               controller: _tagController,
               decoration: const InputDecoration(
-                labelText: '标签 ID (如 g1)',
+                labelText: '标签 ID 或中文名 (如 g1 或 傲娇)',
                 isDense: true,
                 border: OutlineInputBorder(),
                 prefixIcon: Icon(Icons.label),
@@ -912,21 +916,21 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
       ]);
     }
     final bottomInset = MediaQuery.paddingOf(context).bottom;
-    return ListView.builder(
+    final columns = ref.watch(
+      themeNotifierProvider.select((s) => s.effectiveVnCardColumns),
+    );
+    return VnCardGridList(
       controller: _scrollController,
       scrollCacheExtent: const ScrollCacheExtent.pixels(600),
       padding: EdgeInsets.only(top: 4, bottom: bottomInset + 104),
-      itemCount: _items.length + (_hasMore ? 1 : 0),
+      itemCount: _items.length,
+      columns: columns,
+      hasMore: _hasMore,
       itemBuilder: (context, i) {
-        if (i >= _items.length) {
-          return const Padding(
-            padding: EdgeInsets.all(16),
-            child: Center(child: CircularProgressIndicator()),
-          );
-        }
         final entry = _items[i];
         return _ListEntryTile(
           entry: entry,
+          compactGrid: columns > 1,
           onEdited: () => _refreshSingleEntry(entry.id),
         );
       },
@@ -947,9 +951,14 @@ class _SortOption {
 }
 
 class _ListEntryTile extends ConsumerWidget {
-  const _ListEntryTile({required this.entry, required this.onEdited});
+  const _ListEntryTile({
+    required this.entry,
+    required this.onEdited,
+    this.compactGrid = false,
+  });
   final UlistEntry entry;
   final Future<void> Function() onEdited;
+  final bool compactGrid;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -969,9 +978,6 @@ class _ListEntryTile extends ConsumerWidget {
     final coverScale =
         ref.watch(themeNotifierProvider.select((s) => s.effectiveCoverScale));
     final coverW = 56.0 * coverScale;
-    final coverH = 80.0 * coverScale;
-    final coverRadius = (14.0 * coverScale).clamp(10.0, 22.0);
-    final cacheW = (coverW * 3).round().clamp(112, 560);
     final dateText = switch (dateDisplay) {
       ListDateDisplay.playDates => [
           if (entry.started != null && entry.started!.trim().isNotEmpty)
@@ -998,9 +1004,11 @@ class _ListEntryTile extends ConsumerWidget {
         scheme.surfaceContainerHighest.withValues(alpha: 0.5);
 
     return GlassCard(
-      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      padding: const EdgeInsets.all(12),
-      borderRadius: 22,
+      margin: compactGrid
+          ? const EdgeInsets.symmetric(horizontal: 4, vertical: 5)
+          : const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      padding: EdgeInsets.all(compactGrid ? 10 : 12),
+      borderRadius: compactGrid ? 18 : 22,
       enableBlur: false,
       onTap: () => context.push('/vn/${entry.id}', extra: entry),
       onLongPress: () => showDialog<bool>(
@@ -1009,173 +1017,202 @@ class _ListEntryTile extends ConsumerWidget {
       ).then((saved) {
         if (saved == true) onEdited();
       }),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          vn?.image?.thumbnail != null
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final useVertical = compactGrid && constraints.maxWidth < 230;
+          final effectiveW = useVertical
+              ? coverW.clamp(48.0, constraints.maxWidth)
+              : (coverW > constraints.maxWidth * 0.42
+                  ? constraints.maxWidth * 0.42
+                  : coverW);
+          final effectiveH = effectiveW * (80.0 / 56.0);
+          final effectiveRadius =
+              (14.0 * (effectiveW / 56.0)).clamp(10.0, 22.0);
+          final effectiveCacheW = (effectiveW * 3).round().clamp(112, 560);
+
+          final coverWidget = vn?.image?.thumbnail != null
               ? ClipRRect(
-                  borderRadius: BorderRadius.circular(coverRadius),
+                  borderRadius: BorderRadius.circular(effectiveRadius),
                   child: CachedNetworkImage(
                     imageUrl: vn!.image!.thumbnail!,
-                    width: coverW,
-                    height: coverH,
-                    memCacheWidth: cacheW,
+                    width: effectiveW,
+                    height: effectiveH,
+                    memCacheWidth: effectiveCacheW,
                     filterQuality: FilterQuality.medium,
                     fadeInDuration: const Duration(milliseconds: 120),
                     fit: BoxFit.cover,
                     placeholder: (_, __) => Container(
-                      width: coverW,
-                      height: coverH,
+                      width: effectiveW,
+                      height: effectiveH,
                       color: fallbackBg,
                     ),
                     errorWidget: (_, __, ___) => Container(
-                      width: coverW,
-                      height: coverH,
+                      width: effectiveW,
+                      height: effectiveH,
                       color: fallbackBg,
                       child: const Icon(Icons.broken_image_outlined, size: 20),
                     ),
                   ),
                 )
               : ClipRRect(
-                  borderRadius: BorderRadius.circular(coverRadius),
+                  borderRadius: BorderRadius.circular(effectiveRadius),
                   child: Container(
-                    width: coverW,
-                    height: coverH,
+                    width: effectiveW,
+                    height: effectiveH,
                     color: fallbackBg,
                     child: const Icon(Icons.book_outlined),
                   ),
-                ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
+                );
+
+          final infoColumn = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: useVertical ? 13 : 14,
+                        height: 1.25,
+                      ),
+                    ),
+                  ),
+                  if (entry.vote != null) ...[
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: glass.pillBg,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
                       child: Text(
-                        title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        '★ ${(entry.vote! / 10).toStringAsFixed(1)}',
+                        style: TextStyle(
+                          fontSize: 10.5,
                           fontWeight: FontWeight.w700,
-                          fontSize: 14,
-                          height: 1.25,
+                          color: scheme.primary,
                         ),
                       ),
                     ),
-                    if (entry.vote != null) ...[
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: glass.pillBg,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          '★ ${(entry.vote! / 10).toStringAsFixed(1)}',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: scheme.primary,
+                  ],
+                ],
+              ),
+              if (labels.any((l) => l.id >= 1 && l.id <= 6) ||
+                  renderInlineRelease ||
+                  (!hideLangPlat &&
+                      (langs.isNotEmpty || plats.isNotEmpty))) ...[
+                const SizedBox(height: 5),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    for (final l in labels)
+                      if (l.id >= 1 && l.id <= 6)
+                        VndbIcons.listImage(l.id, size: 15),
+                    if (renderInlineRelease)
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.calendar_today_outlined,
+                            size: 12,
+                            color: Theme.of(context).textTheme.bodySmall?.color,
                           ),
-                        ),
+                          const SizedBox(width: 3),
+                          Text(
+                            releasedText,
+                            style: Theme.of(context).textTheme.bodySmall,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
                       ),
-                    ],
+                    if (!hideLangPlat && langs.isNotEmpty)
+                      VndbIcons.langRow(langs),
+                    if (!hideLangPlat && plats.isNotEmpty)
+                      VndbIcons.platRow(plats),
                   ],
                 ),
-                if (labels.any((l) => l.id >= 1 && l.id <= 6) ||
-                    renderInlineRelease ||
-                    (!hideLangPlat &&
-                        (langs.isNotEmpty || plats.isNotEmpty))) ...[
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      for (final l in labels)
-                        if (l.id >= 1 && l.id <= 6)
-                          VndbIcons.listImage(l.id, size: 16),
-                      if (renderInlineRelease)
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.calendar_today_outlined,
-                              size: 12,
-                              color:
-                                  Theme.of(context).textTheme.bodySmall?.color,
-                            ),
-                            const SizedBox(width: 3),
-                            Text(
-                              releasedText,
-                              style: Theme.of(context).textTheme.bodySmall,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
-                        ),
-                      if (!hideLangPlat && langs.isNotEmpty)
-                        VndbIcons.langRow(langs),
-                      if (!hideLangPlat && plats.isNotEmpty)
-                        VndbIcons.platRow(plats),
-                    ],
-                  ),
-                ],
-                if (labels.isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    children: labels
-                        .map<Widget>(
-                          (l) => Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: glass.pillBg,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              l.label,
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w600,
-                                color: scheme.primary,
-                              ),
+              ],
+              if (labels.isNotEmpty) ...[
+                const SizedBox(height: 5),
+                Wrap(
+                  spacing: 5,
+                  runSpacing: 4,
+                  children: labels
+                      .map<Widget>(
+                        (l) => Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: glass.pillBg,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            l.label,
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w600,
+                              color: scheme.primary,
                             ),
                           ),
-                        )
-                        .toList(),
-                  ),
-                ],
-                if (dateText.isNotEmpty) ...[
-                  const SizedBox(height: 5),
-                  Text(
-                    dateText,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          fontSize: 11,
                         ),
-                  ),
-                ],
-                if (entry.notes != null && entry.notes!.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    entry.notes!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ],
+                      )
+                      .toList(),
+                ),
               ],
-            ),
-          ),
-        ],
+              if (dateText.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  dateText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        fontSize: 11,
+                      ),
+                ),
+              ],
+              if (!useVertical &&
+                  entry.notes != null &&
+                  entry.notes!.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  entry.notes!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ],
+          );
+
+          if (useVertical) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(child: coverWidget),
+                const SizedBox(height: 8),
+                infoColumn,
+              ],
+            );
+          }
+
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              coverWidget,
+              const SizedBox(width: 12),
+              Expanded(child: infoColumn),
+            ],
+          );
+        },
       ),
     );
   }

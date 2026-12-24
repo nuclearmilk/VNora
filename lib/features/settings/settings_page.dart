@@ -167,13 +167,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       ),
               ),
               ListTile(
-                leading: ProfileAvatar(
-                  initial: (auth.user?.username ?? 'V')
-                      .substring(0, 1)
-                      .toUpperCase(),
-                  customAvatarPath: theme.customAvatarPath,
-                  size: 32,
-                ),
+                leading: const Icon(Icons.account_circle_outlined),
                 title: const Text('本地头像'),
                 subtitle: Text(
                   theme.customAvatarPath != null &&
@@ -618,6 +612,48 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     ],
                   ),
                 ),
+              SwitchListTile(
+                secondary: const Icon(Icons.tablet_mac_rounded),
+                title: const Text('平板模式'),
+                subtitle: const Text('开启后可调整所有视觉小说卡片页面的排列列数'),
+                value: theme.tabletMode,
+                onChanged: (v) =>
+                    ref.read(themeNotifierProvider.notifier).setTabletMode(v),
+              ),
+              Opacity(
+                opacity: theme.tabletMode ? 1.0 : 0.45,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 2, 16, 14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '视觉小说卡片列数${theme.tabletMode ? '' : '（需先开启平板模式）'}',
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                      ),
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        child: SegmentedButton<int>(
+                          segments: const [
+                            ButtonSegment(value: 1, label: Text('1 列')),
+                            ButtonSegment(value: 2, label: Text('2 列')),
+                            ButtonSegment(value: 4, label: Text('4 列')),
+                          ],
+                          selected: {theme.vnCardColumns},
+                          onSelectionChanged: theme.tabletMode
+                              ? (set) => ref
+                                  .read(themeNotifierProvider.notifier)
+                                  .setVnCardColumns(set.first)
+                              : null,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ],
           ),
           _SectionTitle(l10n.tr('language'), icon: Icons.language_outlined),
@@ -1199,6 +1235,9 @@ class _CustomOrderScaffold extends StatelessWidget {
     required this.onMove,
     required this.onReorderItem,
     required this.onReset,
+    this.onRemove,
+    this.hiddenItems = const [],
+    this.onRestore,
   });
 
   final String title;
@@ -1207,6 +1246,9 @@ class _CustomOrderScaffold extends StatelessWidget {
   final void Function(int from, int to) onMove;
   final void Function(int oldIndex, int newIndex) onReorderItem;
   final VoidCallback onReset;
+  final void Function(int index)? onRemove;
+  final List<_OrderItemData> hiddenItems;
+  final void Function(String key)? onRestore;
 
   @override
   Widget build(BuildContext context) {
@@ -1233,95 +1275,160 @@ class _CustomOrderScaffold extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: ReorderableListView.builder(
-              padding: EdgeInsets.fromLTRB(
-                12,
-                4,
-                12,
-                MediaQuery.paddingOf(context).bottom + 24,
-              ),
-              buildDefaultDragHandles: false,
-              itemCount: items.length,
-              onReorderItem: onReorderItem,
-              itemBuilder: (context, index) {
-                final item = items[index];
-                return Padding(
-                  key: ValueKey(item.key),
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: GlassCard(
-                    borderRadius: 18,
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 34,
-                          height: 34,
-                          decoration: BoxDecoration(
-                            color: scheme.primary.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child:
-                              Icon(item.icon, size: 18, color: scheme.primary),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+            child: items.isEmpty
+                ? const Center(child: Text('当前没有显示任何模块，可从下方恢复'))
+                : ReorderableListView.builder(
+                    padding: EdgeInsets.fromLTRB(
+                      12,
+                      4,
+                      12,
+                      hiddenItems.isEmpty
+                          ? MediaQuery.paddingOf(context).bottom + 24
+                          : 8,
+                    ),
+                    buildDefaultDragHandles: false,
+                    itemCount: items.length,
+                    onReorderItem: onReorderItem,
+                    itemBuilder: (context, index) {
+                      final item = items[index];
+                      return Padding(
+                        key: ValueKey(item.key),
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: GlassCard(
+                          borderRadius: 18,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 6),
+                          child: Row(
                             children: [
-                              Text(
-                                item.label,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                  fontSize: 14,
+                              Container(
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  color:
+                                      scheme.primary.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Icon(item.icon,
+                                    size: 18, color: scheme.primary),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      item.label,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 14,
+                                      ),
+                                    ),
+                                    Text(
+                                      '第 ${index + 1} 位',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall
+                                          ?.copyWith(fontSize: 11),
+                                    ),
+                                  ],
                                 ),
                               ),
-                              Text(
-                                '第 ${index + 1} 位',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .bodySmall
-                                    ?.copyWith(fontSize: 11),
+                              IconButton(
+                                icon: const Icon(Icons.arrow_upward_rounded,
+                                    size: 18),
+                                tooltip: '上移',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: index > 0
+                                    ? () => onMove(index, index - 1)
+                                    : null,
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.arrow_downward_rounded,
+                                    size: 18),
+                                tooltip: '下移',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: index < items.length - 1
+                                    ? () => onMove(index, index + 1)
+                                    : null,
+                              ),
+                              if (onRemove != null)
+                                IconButton(
+                                  icon: Icon(
+                                    Icons.delete_outline_rounded,
+                                    size: 18,
+                                    color: scheme.error,
+                                  ),
+                                  tooltip: '从首页移除',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => onRemove!(index),
+                                ),
+                              ReorderableDragStartListener(
+                                index: index,
+                                child: const Padding(
+                                  padding: EdgeInsets.all(6),
+                                  child: Icon(Icons.drag_handle_rounded),
+                                ),
                               ),
                             ],
                           ),
                         ),
-                        IconButton(
-                          icon: const Icon(Icons.arrow_upward_rounded, size: 18),
-                          tooltip: '上移',
-                          onPressed:
-                              index > 0 ? () => onMove(index, index - 1) : null,
+                      );
+                    },
+                  ),
+          ),
+          if (hiddenItems.isNotEmpty && onRestore != null)
+            Container(
+              width: double.infinity,
+              constraints: const BoxConstraints(maxHeight: 220),
+              padding: EdgeInsets.fromLTRB(
+                14,
+                10,
+                14,
+                MediaQuery.paddingOf(context).bottom + 14,
+              ),
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+                borderRadius:
+                    const BorderRadius.vertical(top: Radius.circular(20)),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '已隐藏模块（${hiddenItems.length}，点击恢复显示）',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          fontWeight: FontWeight.w700,
                         ),
-                        IconButton(
-                          icon:
-                              const Icon(Icons.arrow_downward_rounded, size: 18),
-                          tooltip: '下移',
-                          onPressed: index < items.length - 1
-                              ? () => onMove(index, index + 1)
-                              : null,
-                        ),
-                        ReorderableDragStartListener(
-                          index: index,
-                          child: const Padding(
-                            padding: EdgeInsets.all(8),
-                            child: Icon(Icons.drag_handle_rounded),
-                          ),
-                        ),
-                      ],
+                  ),
+                  const SizedBox(height: 8),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          for (final h in hiddenItems)
+                            ActionChip(
+                              avatar: Icon(h.icon, size: 16),
+                              label: Text('+ ${h.label}'),
+                              onPressed: () => onRestore!(h.key),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
-                );
-              },
+                ],
+              ),
             ),
-          ),
         ],
       ),
     );
   }
 }
 
-/// Page allowing the user to customize the display order of Home modules
-/// via drag-and-drop or up/down buttons.
+/// Page allowing the user to customize the display order and visibility of Home
+/// modules via drag-and-drop, up/down buttons, or remove/restore controls.
 class _HomeLayoutOrderPage extends ConsumerStatefulWidget {
   const _HomeLayoutOrderPage();
 
@@ -1332,52 +1439,98 @@ class _HomeLayoutOrderPage extends ConsumerStatefulWidget {
 
 class _HomeLayoutOrderPageState extends ConsumerState<_HomeLayoutOrderPage> {
   late List<HomeModule> _order;
+  late Set<HomeModule> _hidden;
 
   @override
   void initState() {
     super.initState();
-    _order = List<HomeModule>.from(
-      ref.read(themeNotifierProvider).homeModuleOrder,
-    );
+    final theme = ref.read(themeNotifierProvider);
+    _order = List<HomeModule>.from(theme.homeModuleOrder);
+    _hidden = Set<HomeModule>.from(theme.hiddenHomeModules);
   }
 
-  void _save() {
+  List<HomeModule> get _visible =>
+      _order.where((m) => !_hidden.contains(m)).toList();
+
+  List<HomeModule> get _hiddenOrdered =>
+      _order.where((m) => _hidden.contains(m)).toList();
+
+  void _saveOrder() {
     ref.read(themeNotifierProvider.notifier).setHomeModuleOrder(_order);
   }
 
-  void _move(int from, int to) {
-    if (to < 0 || to >= _order.length || from == to) return;
+  void _saveHidden() {
+    ref.read(themeNotifierProvider.notifier).setHiddenHomeModules(_hidden);
+  }
+
+  void _moveVisible(int from, int to) {
+    final visible = _visible;
+    if (to < 0 || to >= visible.length || from == to) return;
     setState(() {
-      final item = _order.removeAt(from);
-      _order.insert(to, item);
+      final moved = visible.removeAt(from);
+      visible.insert(to, moved);
+      _order = [...visible, ..._hiddenOrdered];
     });
-    _save();
+    _saveOrder();
+  }
+
+  void _removeVisible(int index) {
+    final visible = _visible;
+    if (index < 0 || index >= visible.length) return;
+    final target = visible[index];
+    setState(() {
+      _hidden.add(target);
+    });
+    _saveHidden();
+  }
+
+  void _restoreModule(String key) {
+    final target = HomeModule.fromId(key);
+    if (target == null) return;
+    setState(() {
+      _hidden.remove(target);
+      _order.remove(target);
+      _order.add(target);
+    });
+    _saveOrder();
+    _saveHidden();
   }
 
   @override
   Widget build(BuildContext context) {
+    final visible = _visible;
+    final hidden = _hiddenOrdered;
     return _CustomOrderScaffold(
       title: '首页模块排序',
-      description: '长按右侧把手拖动，或点击上下箭头调整首页各模块的排列顺序（实时保存）。',
+      description: '长按右侧把手拖动或点上下箭头排序；点击垃圾桶可将模块从首页隐藏，随时可在下方恢复。',
       items: [
-        for (final m in _order)
+        for (final m in visible)
           _OrderItemData(key: m.id, label: m.label, icon: m.icon),
       ],
-      onMove: _move,
+      hiddenItems: [
+        for (final m in hidden)
+          _OrderItemData(key: m.id, label: m.label, icon: m.icon),
+      ],
+      onMove: _moveVisible,
       onReorderItem: (oldIndex, newIndex) {
+        final nextVisible = List<HomeModule>.from(visible);
+        final item = nextVisible.removeAt(oldIndex);
+        nextVisible.insert(newIndex, item);
         setState(() {
-          final item = _order.removeAt(oldIndex);
-          _order.insert(newIndex, item);
+          _order = [...nextVisible, ...hidden];
         });
-        _save();
+        _saveOrder();
       },
+      onRemove: _removeVisible,
+      onRestore: _restoreModule,
       onReset: () {
         setState(() {
           _order = List<HomeModule>.from(HomeModule.values);
+          _hidden = {};
         });
         ref.read(themeNotifierProvider.notifier).resetHomeModuleOrder();
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('已恢复默认首页模块顺序')),
+          const SnackBar(content: Text('已恢复默认首页模块与显示顺序')),
         );
       },
     );

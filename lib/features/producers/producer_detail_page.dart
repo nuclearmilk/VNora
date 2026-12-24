@@ -10,7 +10,9 @@ import '../../core/services/follow_service.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/section_header.dart';
+import '../../core/providers/theme_provider.dart';
 import '../../widgets/vn_card.dart';
+import '../../widgets/vn_card_grid.dart';
 import '../../widgets/vndb_rich_text.dart';
 
 final _producerProvider =
@@ -225,21 +227,22 @@ class _ProducerBodyState extends ConsumerState<_ProducerBody> {
             ),
           )
         else
-          SliverPadding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            sliver: SliverList.builder(
-              itemCount: _items.length,
-              itemBuilder: (context, i) {
-                final vn = _items[i];
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: VnCard(
-                    vn: vn,
-                    onTap: () => context.push('/vn/${vn.id}'),
-                  ),
-                );
-              },
+          SliverVnCardGridList(
+            itemCount: _items.length,
+            columns: ref.watch(
+              themeNotifierProvider.select((s) => s.effectiveVnCardColumns),
             ),
+            itemBuilder: (context, i) {
+              final vn = _items[i];
+              final cols = ref.watch(
+                themeNotifierProvider.select((s) => s.effectiveVnCardColumns),
+              );
+              return VnCard(
+                vn: vn,
+                compactGrid: cols > 1,
+                onTap: () => context.push('/vn/${vn.id}'),
+              );
+            },
           ),
         if (_loading && _items.isNotEmpty)
           const SliverToBoxAdapter(

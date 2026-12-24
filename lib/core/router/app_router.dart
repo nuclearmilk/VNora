@@ -30,6 +30,7 @@ import '../../features/tags/tag_list_page.dart';
 import '../../features/traits/trait_detail_page.dart';
 import '../../features/traits/trait_list_page.dart';
 import '../../features/users/user_search_page.dart';
+import '../../features/vn_browse/vn_browse_page.dart';
 import '../../core/models/list_entry.dart';
 import '../../features/vn_detail/vn_detail_page.dart';
 import '../../features/webview/webview_page.dart';
@@ -149,6 +150,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             ],
           ),
         ],
+      ),
+      GoRoute(
+        path: '/vns',
+        builder: (context, state) => const VnBrowsePage(),
       ),
       GoRoute(
         path: '/vn/:id',

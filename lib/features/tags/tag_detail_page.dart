@@ -9,7 +9,9 @@ import '../../core/providers/endpoints_provider.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/section_header.dart';
+import '../../core/providers/theme_provider.dart';
 import '../../widgets/vn_card.dart';
+import '../../widgets/vn_card_grid.dart';
 
 final _tagProvider =
     FutureProvider.autoDispose.family<Tag, String>((ref, id) {
@@ -133,10 +135,25 @@ class _TagBodyState extends ConsumerState<_TagBody> {
               child: Center(child: Text('暂无相关 VN')),
             )
           else
-            ..._vns.map((vn) => VnCard(
-                  vn: vn,
-                  onTap: () => context.push('/vn/${vn.id}'),
-                )),
+            Builder(
+              builder: (context) {
+                final cols = ref.watch(
+                  themeNotifierProvider.select((s) => s.effectiveVnCardColumns),
+                );
+                return VnCardGridColumn(
+                  itemCount: _vns.length,
+                  columns: cols,
+                  itemBuilder: (context, i) {
+                    final vn = _vns[i];
+                    return VnCard(
+                      vn: vn,
+                      compactGrid: cols > 1,
+                      onTap: () => context.push('/vn/${vn.id}'),
+                    );
+                  },
+                );
+              },
+            ),
           if (_loading)
             const Padding(
               padding: EdgeInsets.all(16),

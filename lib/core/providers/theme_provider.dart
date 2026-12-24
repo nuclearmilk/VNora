@@ -127,6 +127,7 @@ class ThemeSettings {
     this.customAvatarPath,
     this.showAvatar = true,
     this.homeModuleOrder = HomeModule.values,
+    this.hiddenHomeModules = const {},
     this.horizontalSwipeMode = HorizontalSwipeMode.innerTabs,
     this.autoCollapseTopBar = false,
     this.listTabOrder = const ['all', '1', '2', '3', '4', '5', '7', '6'],
@@ -138,6 +139,8 @@ class ThemeSettings {
     this.showListReleaseDateAfterIcons = true,
     this.enableCustomCoverSize = false,
     this.coverSizeScale = 1.0,
+    this.tabletMode = false,
+    this.vnCardColumns = 1,
   });
 
   final Color seedColor;
@@ -177,6 +180,14 @@ class ThemeSettings {
   /// Custom display order for modules on the home page.
   final List<HomeModule> homeModuleOrder;
 
+  /// Modules hidden/removed by the user from the home page.
+  final Set<HomeModule> hiddenHomeModules;
+
+  /// Ordered list of home modules currently visible on [HomePage].
+  List<HomeModule> get visibleHomeModules => homeModuleOrder
+      .where((m) => !hiddenHomeModules.contains(m))
+      .toList(growable: false);
+
   /// Whether horizontal swipes switch inner page tabs or top-level bottom nav pages.
   final HorizontalSwipeMode horizontalSwipeMode;
 
@@ -214,6 +225,15 @@ class ThemeSettings {
   /// Effective cover image scale (`1.0` when custom sizing is disabled).
   double get effectiveCoverScale => enableCustomCoverSize ? coverSizeScale : 1.0;
 
+  /// Whether tablet multi-column layout mode is enabled.
+  final bool tabletMode;
+
+  /// Column count (`1`, `2`, or `4`) for VN card lists when [tabletMode] is on.
+  final int vnCardColumns;
+
+  /// Effective column count for VN card lists (`1` whenever [tabletMode] is off).
+  int get effectiveVnCardColumns => tabletMode ? vnCardColumns : 1;
+
   /// Effective descending direction for [field] (defaults to `true`).
   bool isListSortReverse(String field) => listSortReverseMap[field] ?? true;
 
@@ -245,6 +265,7 @@ class ThemeSettings {
     bool clearCustomAvatarPath = false,
     bool? showAvatar,
     List<HomeModule>? homeModuleOrder,
+    Set<HomeModule>? hiddenHomeModules,
     HorizontalSwipeMode? horizontalSwipeMode,
     bool? autoCollapseTopBar,
     List<String>? listTabOrder,
@@ -256,6 +277,8 @@ class ThemeSettings {
     bool? showListReleaseDateAfterIcons,
     bool? enableCustomCoverSize,
     double? coverSizeScale,
+    bool? tabletMode,
+    int? vnCardColumns,
   }) {
     return ThemeSettings(
       seedColor: seedColor ?? this.seedColor,
@@ -274,6 +297,7 @@ class ThemeSettings {
           : (customAvatarPath ?? this.customAvatarPath),
       showAvatar: showAvatar ?? this.showAvatar,
       homeModuleOrder: homeModuleOrder ?? this.homeModuleOrder,
+      hiddenHomeModules: hiddenHomeModules ?? this.hiddenHomeModules,
       horizontalSwipeMode: horizontalSwipeMode ?? this.horizontalSwipeMode,
       autoCollapseTopBar: autoCollapseTopBar ?? this.autoCollapseTopBar,
       listTabOrder: listTabOrder ?? this.listTabOrder,
@@ -287,6 +311,8 @@ class ThemeSettings {
       enableCustomCoverSize:
           enableCustomCoverSize ?? this.enableCustomCoverSize,
       coverSizeScale: coverSizeScale ?? this.coverSizeScale,
+      tabletMode: tabletMode ?? this.tabletMode,
+      vnCardColumns: vnCardColumns ?? this.vnCardColumns,
     );
   }
 }
@@ -310,6 +336,7 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
   static const _keyCustomAvatar = 'theme_custom_avatar_path';
   static const _keyShowAvatar = 'theme_show_avatar';
   static const _keyHomeModuleOrder = 'home_module_order';
+  static const _keyHiddenHomeModules = 'hidden_home_modules';
   static const _keyHorizontalSwipeMode = 'horizontal_swipe_mode';
   static const _keyAutoCollapseTopBar = 'auto_collapse_top_bar';
   static const _keyListTabOrder = 'list_tab_order';
@@ -322,6 +349,8 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
       'show_list_release_date_after_icons';
   static const _keyEnableCustomCoverSize = 'enable_custom_cover_size';
   static const _keyCoverSizeScale = 'cover_size_scale';
+  static const _keyTabletMode = 'tablet_mode';
+  static const _keyVnCardColumns = 'vn_card_columns';
 
   static ThemeSettings _readInitial(SharedPreferences prefs) {
     final seed = prefs.getInt(_keySeed);
@@ -337,6 +366,7 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     final customAvatar = prefs.getString(_keyCustomAvatar);
     final showAvatar = prefs.getBool(_keyShowAvatar);
     final rawOrder = prefs.getStringList(_keyHomeModuleOrder);
+    final rawHiddenHome = prefs.getStringList(_keyHiddenHomeModules);
     final swipeModeStr = prefs.getString(_keyHorizontalSwipeMode);
     final autoCollapse = prefs.getBool(_keyAutoCollapseTopBar);
     final rawListTabOrder = prefs.getStringList(_keyListTabOrder);
@@ -349,6 +379,8 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
         prefs.getBool(_keyShowListReleaseDateAfterIcons);
     final enableCustomCoverSize = prefs.getBool(_keyEnableCustomCoverSize);
     final coverSizeScale = prefs.getDouble(_keyCoverSizeScale);
+    final tabletMode = prefs.getBool(_keyTabletMode);
+    final vnCardColumns = prefs.getInt(_keyVnCardColumns);
 
     return ThemeSettings(
       seedColor: seed == null
@@ -379,6 +411,7 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
       customAvatarPath: customAvatar,
       showAvatar: showAvatar ?? true,
       homeModuleOrder: _parseModuleOrder(rawOrder),
+      hiddenHomeModules: _parseHiddenModules(rawHiddenHome),
       horizontalSwipeMode: swipeModeStr == 'mainPages'
           ? HorizontalSwipeMode.mainPages
           : HorizontalSwipeMode.innerTabs,
@@ -394,7 +427,14 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
       showListReleaseDateAfterIcons: showListReleaseDateAfterIcons ?? true,
       enableCustomCoverSize: enableCustomCoverSize ?? false,
       coverSizeScale: (coverSizeScale ?? 1.0).clamp(0.6, 1.8),
+      tabletMode: tabletMode ?? false,
+      vnCardColumns: _normalizeVnCardColumns(vnCardColumns),
     );
+  }
+
+  static int _normalizeVnCardColumns(int? value) {
+    if (value == 2 || value == 4) return value!;
+    return 1;
   }
 
   static List<String> _parseListTabOrder(List<String>? raw) {
@@ -440,6 +480,16 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
       if (!parsed.contains(m)) parsed.add(m);
     }
     return parsed;
+  }
+
+  static Set<HomeModule> _parseHiddenModules(List<String>? raw) {
+    if (raw == null || raw.isEmpty) return const {};
+    final result = <HomeModule>{};
+    for (final id in raw) {
+      final m = HomeModule.fromId(id);
+      if (m != null) result.add(m);
+    }
+    return result;
   }
 
   /// Picks a custom seed color.
@@ -524,9 +574,22 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     );
   }
 
+  Future<void> setHiddenHomeModules(Set<HomeModule> hidden) async {
+    final normalized = Set<HomeModule>.unmodifiable(hidden);
+    state = state.copyWith(hiddenHomeModules: normalized);
+    await _prefs.setStringList(
+      _keyHiddenHomeModules,
+      normalized.map((e) => e.id).toList(),
+    );
+  }
+
   Future<void> resetHomeModuleOrder() async {
-    state = state.copyWith(homeModuleOrder: HomeModule.values);
+    state = state.copyWith(
+      homeModuleOrder: HomeModule.values,
+      hiddenHomeModules: const {},
+    );
     await _prefs.remove(_keyHomeModuleOrder);
+    await _prefs.remove(_keyHiddenHomeModules);
   }
 
   Future<void> setBlurNsfw(bool value) async {
@@ -643,6 +706,17 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     final clamped = value.clamp(0.6, 1.8);
     state = state.copyWith(coverSizeScale: clamped);
     await _prefs.setDouble(_keyCoverSizeScale, clamped);
+  }
+
+  Future<void> setTabletMode(bool value) async {
+    state = state.copyWith(tabletMode: value);
+    await _prefs.setBool(_keyTabletMode, value);
+  }
+
+  Future<void> setVnCardColumns(int columns) async {
+    final normalized = _normalizeVnCardColumns(columns);
+    state = state.copyWith(vnCardColumns: normalized);
+    await _prefs.setInt(_keyVnCardColumns, normalized);
   }
 
   String _ext(String path) {

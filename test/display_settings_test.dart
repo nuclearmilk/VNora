@@ -101,5 +101,38 @@ void main() {
       // No language/platform asset images rendered when hidden.
       expect(find.byType(Image), findsNothing);
     });
+
+    test('hiddenHomeModules persists removed modules and resets cleanly',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final notifier = ThemeNotifier(prefs);
+
+      expect(notifier.state.hiddenHomeModules, isEmpty);
+      expect(notifier.state.visibleHomeModules.length, HomeModule.values.length);
+
+      await notifier.setHiddenHomeModules({
+        HomeModule.stats,
+        HomeModule.siteLinks,
+      });
+      expect(notifier.state.visibleHomeModules, isNot(contains(HomeModule.stats)));
+      expect(
+        notifier.state.visibleHomeModules,
+        isNot(contains(HomeModule.siteLinks)),
+      );
+
+      final reloaded = ThemeNotifier(prefs);
+      expect(reloaded.state.hiddenHomeModules,
+          {HomeModule.stats, HomeModule.siteLinks});
+      expect(reloaded.state.visibleHomeModules.length,
+          HomeModule.values.length - 2);
+
+      await reloaded.resetHomeModuleOrder();
+      expect(reloaded.state.hiddenHomeModules, isEmpty);
+      expect(reloaded.state.visibleHomeModules.length, HomeModule.values.length);
+
+      notifier.dispose();
+      reloaded.dispose();
+    });
   });
 }

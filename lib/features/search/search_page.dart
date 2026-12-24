@@ -8,6 +8,8 @@ import '../../core/api/endpoints/character_endpoint.dart';
 import '../../core/api/endpoints/vn_endpoint.dart';
 import '../../core/i18n/vndb_zh.dart';
 import '../../core/l10n/app_localizations.dart';
+import '../../core/models/tag.dart';
+import '../../core/models/trait.dart';
 import '../../core/models/vn.dart';
 import '../../core/providers/endpoints_provider.dart';
 import '../../core/providers/theme_provider.dart';
@@ -15,6 +17,7 @@ import '../../core/theme/app_theme.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/vn_card.dart';
+import '../../widgets/vn_card_grid.dart';
 
 /// 搜索目标类型。每种目标有独立的字段筛选与排序选项。
 enum SearchTarget {
@@ -291,7 +294,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     }
     final tagTerm = _tagController.text.trim();
     if (tagTerm.isNotEmpty) {
-      parts.add(['tag', '=', tagTerm]);
+      parts.add(['tag', '=', VndbZh.resolveTagFilter(tagTerm)]);
     }
     final devTerm = _devController.text.trim();
     if (devTerm.isNotEmpty) {
@@ -332,7 +335,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     }
     final traitId = _traitController.text.trim();
     if (traitId.isNotEmpty) {
-      parts.add(['trait', '=', [traitId, _charTraitSpoiler]]);
+      parts.add([
+        'trait',
+        '=',
+        [VndbZh.resolveTraitFilter(traitId), _charTraitSpoiler],
+      ]);
     }
     final seiyuuId = _seiyuuController.text.trim();
     if (seiyuuId.isNotEmpty) {
@@ -481,21 +488,19 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               page: _page,
             );
       case SearchTarget.tag:
-        return ref.read(tagEndpointProvider).query(
-              filters: filters,
-              fields: 'name, category, vn_count, searchable',
-              sort: 'searchrank',
-              results: 20,
+        return ref.read(tagEndpointProvider).search(
+              _termController.text.trim(),
               page: _page,
+              results: 20,
+              fields: 'name, category, vn_count, searchable',
             );
       case SearchTarget.trait:
-        return ref.read(traitEndpointProvider).query(
-              filters: filters,
+        return ref.read(traitEndpointProvider).search(
+              _termController.text.trim(),
+              page: _page,
+              results: 20,
               fields:
                   'name, group_id, group_name, char_count, searchable, sexual',
-              sort: 'searchrank',
-              results: 20,
-              page: _page,
             );
     }
   }
@@ -708,9 +713,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       case SearchTarget.release:
         return '搜索发行版本标题…';
       case SearchTarget.tag:
-        return '搜索标签名、别名…';
+        return '搜索标签（支持中/英文或 g ID）…';
       case SearchTarget.trait:
-        return '搜索特质名、别名…';
+        return '搜索特质（支持中/英文或 i ID）…';
     }
   }
 
@@ -824,7 +829,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             TextField(
               controller: _tagController,
               decoration: const InputDecoration(
-                labelText: '标签 ID (如 g1)',
+                labelText: '标签 ID 或中文名 (如 g1 或 傲娇)',
                 isDense: true,
                 border: OutlineInputBorder(),
                 prefixIcon: Icon(Icons.label),
@@ -975,7 +980,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             TextField(
               controller: _traitController,
               decoration: const InputDecoration(
-                labelText: '特质 ID (如 i1)',
+                labelText: '特质 ID 或中文名 (如 i10 或 红发)',
                 isDense: true,
                 border: OutlineInputBorder(),
                 prefixIcon: Icon(Icons.category),
@@ -1138,6 +1143,27 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       );
     }
     final bottomInset = MediaQuery.paddingOf(context).bottom;
+    if (_target == SearchTarget.vn) {
+      final columns = ref.watch(
+        themeNotifierProvider.select((s) => s.effectiveVnCardColumns),
+      );
+      return VnCardGridList(
+        controller: _scrollController,
+        scrollCacheExtent: const ScrollCacheExtent.pixels(600),
+        padding: EdgeInsets.only(top: 4, bottom: bottomInset + 104),
+        itemCount: _items.length,
+        columns: columns,
+        hasMore: _hasMore,
+        itemBuilder: (context, i) {
+          final vn = _items[i] as Vn;
+          return VnCard(
+            vn: vn,
+            compactGrid: columns > 1,
+            onTap: () => context.push('/vn/${vn.id}'),
+          );
+        },
+      );
+    }
     return ListView.builder(
       controller: _scrollController,
       scrollCacheExtent: const ScrollCacheExtent.pixels(600),
@@ -1230,25 +1256,28 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           onTap: () => context.push('/release/${item.id}'),
         );
       case SearchTarget.tag:
+        final tag = item as Tag;
         return _GenericResultTile(
           leading: const CircleAvatar(child: Icon(Icons.label)),
-          title: VndbZh.tagTitle(item.id ?? '', item.name ?? ''),
+          title: VndbZh.tagTitle(tag.id, tag.name),
           subtitle: [
-            VndbZh.tagCategory(item.category),
-            if (item.vn_count != null) '${item.vn_count} VN',
+            VndbZh.tagCategory(tag.category),
+            '${tag.vnCount} VN',
           ].join(' · '),
-          onTap: () => context.push('/tag/${item.id}'),
+          onTap: () => context.push('/tag/${tag.id}'),
         );
       case SearchTarget.trait:
+        final trait = item as Trait;
         return _GenericResultTile(
           leading: const CircleAvatar(child: Icon(Icons.category)),
-          title: VndbZh.traitTitle(item.id ?? '', item.name ?? ''),
+          title: VndbZh.traitTitle(trait.id, trait.name),
           subtitle: [
-            if (item.group_name != null) VndbZh.traitGroup(item.group_name),
-            if (item.char_count != null) '${item.char_count} 角色',
-            if (item.sexual == true) '色情',
+            if (trait.groupName != null && trait.groupName!.isNotEmpty)
+              VndbZh.traitGroup(trait.groupName),
+            '${trait.charCount} 角色',
+            if (trait.sexual) '色情',
           ].join(' · '),
-          onTap: () => context.push('/trait/${item.id}'),
+          onTap: () => context.push('/trait/${trait.id}'),
         );
     }
   }

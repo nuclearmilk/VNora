@@ -436,54 +436,23 @@ class _HomePageState extends ConsumerState<HomePage> {
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 16,
-        title: Row(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 34,
-              height: 34,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(11),
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    scheme.primary,
-                    Color.lerp(scheme.primary, const Color(0xFF6366F1), 0.5)!,
-                  ],
-                ),
-              ),
-              child: Text(
-                'V',
-                style: TextStyle(
-                  color: scheme.onPrimary,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 17,
-                ),
-              ),
+            const Text(
+              'VNora',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text(
-                    'VNora',
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
-                  ),
-                  if (auth.isAuthenticated && user != null)
-                    Text(
-                      'Hello, ${user.username}',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            fontSize: 11,
-                          ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+            if (auth.isAuthenticated && user != null)
+              Text(
+                'Hello, ${user.username}',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      fontSize: 11,
                     ),
-                ],
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
-            ),
           ],
         ),
         actions: [
@@ -534,13 +503,7 @@ class _HomePageState extends ConsumerState<HomePage> {
             onPressed: () => context.push('/random'),
             icon: Icon(Icons.casino_outlined, size: 22, color: scheme.onSurface),
           ),
-          IconButton(
-            tooltip: l10n.tr('settings'),
-            onPressed: () => context.push('/settings'),
-            icon: Icon(Icons.settings_outlined,
-                size: 22, color: scheme.onSurface),
-          ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 4),
         ],
       ),
       body: RefreshIndicator(
@@ -563,9 +526,8 @@ class _HomePageState extends ConsumerState<HomePage> {
           scrollCacheExtent: const ScrollCacheExtent.pixels(600),
           padding: EdgeInsets.only(top: 6, bottom: bottomInset + 104),
           children: [
-            _GeminiSearchBarEntry(),
             for (final module in ref.watch(
-              themeNotifierProvider.select((s) => s.homeModuleOrder),
+              themeNotifierProvider.select((s) => s.visibleHomeModules),
             ))
               _buildModule(module, auth.isAuthenticated),
             _DonationCard(),
@@ -612,72 +574,6 @@ class _HomePageState extends ConsumerState<HomePage> {
   }
 }
 
-/// Gemini-inspired glowing search capsule at the top of HomePage.
-class _GeminiSearchBarEntry extends ConsumerWidget {
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final scheme = Theme.of(context).colorScheme;
-    final glass = AppGlassTheme.of(context);
-    final auroraFlow =
-        ref.watch(themeNotifierProvider.select((s) => s.auroraFlow));
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 6, 14, 8),
-      child: GeminiGlowPill(
-        animate: auroraFlow,
-        onTap: () => context.push('/search'),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        child: Row(
-          children: [
-            Icon(Icons.auto_awesome, size: 18, color: scheme.primary),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                '搜索视觉小说、角色、声优或标签…',
-                style: TextStyle(
-                  fontSize: 13,
-                  color: scheme.onSurfaceVariant,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            const SizedBox(width: 8),
-            InkWell(
-              borderRadius: BorderRadius.circular(999),
-              onTap: () => context.push('/random'),
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                decoration: BoxDecoration(
-                  color: glass.pillBg,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.casino_outlined,
-                        size: 14, color: scheme.primary),
-                    const SizedBox(width: 4),
-                    Text(
-                      '随机',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: scheme.primary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 /// A menu grid entry with Chinese label, Squircle gradient tint, and route action.
 class _MenuEntry {
   const _MenuEntry({
@@ -701,7 +597,7 @@ class _MenuGrid extends StatelessWidget {
         translatedLabel: '视觉小说',
         icon: Icons.menu_book_rounded,
         tint: const Color(0xFF0EA5E9),
-        onTap: () => context.push('/search'),
+        onTap: () => context.push('/vns'),
       ),
       _MenuEntry(
         translatedLabel: '标签词典',
