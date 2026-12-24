@@ -1,4 +1,5 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,6 +7,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/api/endpoints/character_endpoint.dart';
 import '../../core/api/endpoints/vn_endpoint.dart';
+import '../../core/api/vndb_filter_helpers.dart';
 import '../../core/i18n/vndb_zh.dart';
 import '../../core/l10n/app_localizations.dart';
 import '../../core/models/tag.dart';
@@ -63,6 +65,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   bool _loading = false;
   Object? _error;
   int _page = 1;
+  int _epoch = 0;
+  CancelToken? _cancelToken;
   Object? _activeFilters;
   bool _showAdvanced = false;
   bool _headerCollapsed = false;
@@ -129,13 +133,16 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     _DropdownOption(label: 'PS Vita', value: 'psv'),
     _DropdownOption(label: 'PS3', value: 'ps3'),
     _DropdownOption(label: 'PS4', value: 'ps4'),
+    _DropdownOption(label: 'PS5', value: 'ps5'),
     _DropdownOption(label: 'Nintendo Switch', value: 'swi'),
+    _DropdownOption(label: 'Nintendo Switch 2', value: 'sw2'),
     _DropdownOption(label: 'Nintendo DS', value: 'nds'),
-    _DropdownOption(label: 'Nintendo 3DS', value: 'n3ds'),
+    _DropdownOption(label: 'Nintendo 3DS', value: 'n3d'),
     _DropdownOption(label: 'Wii', value: 'wii'),
     _DropdownOption(label: 'Wii U', value: 'wiu'),
-    _DropdownOption(label: 'Xbox 360', value: 'x360'),
+    _DropdownOption(label: 'Xbox 360', value: 'xb3'),
     _DropdownOption(label: 'Xbox One', value: 'xbo'),
+    _DropdownOption(label: 'Xbox X/S', value: 'xxs'),
     _DropdownOption(label: 'Web', value: 'web'),
     _DropdownOption(label: 'Other', value: 'oth'),
   ];
@@ -233,6 +240,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   @override
   void dispose() {
+    _cancelToken?.cancel('disposed');
     _termController.dispose();
     _compactController.dispose();
     _scrollController.dispose();
@@ -258,10 +266,13 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   /// 切换搜索目标并清空当前结果。
   void _switchTarget(SearchTarget target) {
     if (target == _target) return;
+    _cancelToken?.cancel('target switched');
+    _epoch++;
     setState(() {
       _target = target;
       _items.clear();
       _hasMore = true;
+      _loading = false;
       _error = null;
       _activeFilters = null;
       _page = 1;
@@ -278,10 +289,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       parts.add(['search', '=', term]);
     }
     if (_language != null) {
-      parts.add(['lang', '=', _language!]);
+      parts.add(VndbFilterHelpers.buildLanguageFilter(_language!));
     }
     if (_platform != null) {
-      parts.add(['platform', '=', _platform!]);
+      parts.add(VndbFilterHelpers.buildPlatformFilter(_platform!));
     }
     if (_releasedFrom != null && _releasedFrom!.isNotEmpty) {
       parts.add(['released', '>=', _releasedFrom!]);
@@ -294,15 +305,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     }
     final tagTerm = _tagController.text.trim();
     if (tagTerm.isNotEmpty) {
-      parts.add(['tag', '=', VndbZh.resolveTagFilter(tagTerm)]);
+      parts.add(VndbFilterHelpers.buildTagFilter(tagTerm));
     }
     final devTerm = _devController.text.trim();
     if (devTerm.isNotEmpty) {
-      if (devTerm.startsWith('p') && int.tryParse(devTerm.substring(1)) != null) {
-        parts.add(['developer', '=', ['id', '=', devTerm]]);
-      } else {
-        parts.add(['developer', '=', ['search', '=', devTerm]]);
-      }
+      parts.add(VndbFilterHelpers.buildDeveloperFilter(devTerm));
     }
     if (parts.isEmpty) return <Object>[];
     if (parts.length == 1) return parts.first;
@@ -343,11 +350,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     }
     final seiyuuId = _seiyuuController.text.trim();
     if (seiyuuId.isNotEmpty) {
-      parts.add(['seiyuu', '=', ['id', '=', seiyuuId]]);
+      parts.add(VndbFilterHelpers.buildSeiyuuFilter(seiyuuId));
     }
     final vnId = _vnController.text.trim();
     if (vnId.isNotEmpty) {
-      parts.add(['vn', '=', ['id', '=', vnId]]);
+      parts.add(VndbFilterHelpers.buildVnNestedFilter(vnId));
     }
     if (parts.isEmpty) return null;
     if (parts.length == 1) return parts.first;
@@ -384,6 +391,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       _vnController.text.trim().isNotEmpty;
 
   Future<void> _runSearch() async {
+    _cancelToken?.cancel('new search');
+    _epoch++;
     setState(() {
       _items.clear();
       _page = 1;
@@ -406,23 +415,30 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   Future<void> _loadMore() async {
+    if (_loading || !_hasMore) return;
     _page += 1;
     await _fetch();
   }
 
   Future<void> _fetch() async {
+    final epoch = _epoch;
+    final token = CancelToken();
+    _cancelToken = token;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final dynamic result = await _runQuery();
+      final dynamic result = await _runQuery(cancelToken: token);
+      if (!mounted || epoch != _epoch) return;
       setState(() {
         _items.addAll(result.results as List);
         _hasMore = result.more as bool;
         _loading = false;
       });
     } catch (e) {
+      if (!mounted || epoch != _epoch) return;
+      if (e is DioException && e.type == DioExceptionType.cancel) return;
       setState(() {
         _error = e;
         _loading = false;
@@ -431,7 +447,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   /// Dispatches the query to the endpoint matching the current [_target].
-  Future<dynamic> _runQuery({bool compactFilters = false}) async {
+  Future<dynamic> _runQuery({
+    bool compactFilters = false,
+    CancelToken? cancelToken,
+  }) async {
     final filters = _activeFilters;
     switch (_target) {
       case SearchTarget.vn:
@@ -447,6 +466,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               page: _page,
               compactFilters: compactFilters,
               normalizedFilters: compactFilters,
+              cancelToken: cancelToken,
             );
       case SearchTarget.character:
         return ref.read(characterEndpointProvider).query(
@@ -455,6 +475,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               sort: _charSort,
               results: 20,
               page: _page,
+              cancelToken: cancelToken,
             );
       case SearchTarget.producer:
         return ref.read(producerEndpointProvider).query(
@@ -463,6 +484,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               sort: 'searchrank',
               results: 20,
               page: _page,
+              cancelToken: cancelToken,
             );
       case SearchTarget.staff:
         // 始终带 ismain=1 去重别名。
@@ -477,6 +499,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               sort: 'searchrank',
               results: 20,
               page: _page,
+              cancelToken: cancelToken,
             );
       case SearchTarget.release:
         return ref.read(releaseEndpointProvider).query(
@@ -486,6 +509,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               sort: 'searchrank',
               results: 20,
               page: _page,
+              cancelToken: cancelToken,
             );
       case SearchTarget.tag:
         return ref.read(tagEndpointProvider).search(

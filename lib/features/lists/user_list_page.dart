@@ -1,18 +1,20 @@
 import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/i18n/vndb_zh.dart';
+import '../../core/api/vndb_filter_helpers.dart';
 import '../../core/l10n/app_localizations.dart';
 import '../../core/models/list_entry.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/providers/detail_providers.dart';
 import '../../core/providers/endpoints_provider.dart';
 import '../../core/providers/theme_provider.dart';
+import '../../core/services/friend_service.dart';
 import '../../core/services/local_list_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/title_resolver.dart';
@@ -127,6 +129,12 @@ class _UserListPageState extends ConsumerState<UserListPage> {
                   title: const Text('浏览历史'),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => context.push('/history'),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.people_outline_rounded),
+                  title: const Text('好友关注'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => context.push('/friends'),
                 ),
                 ListTile(
                   leading: const Icon(Icons.favorite_outline_rounded),
@@ -317,6 +325,8 @@ class _ListTabView extends ConsumerStatefulWidget {
 class _ListTabViewState extends ConsumerState<_ListTabView>
     with AutomaticKeepAliveClientMixin {
   int _page = 1;
+  int _epoch = 0;
+  CancelToken? _cancelToken;
   final List<UlistEntry> _items = [];
   bool _hasMore = true;
   bool _loading = false;
@@ -368,13 +378,16 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
     _DropdownOption(label: 'PS Vita', value: 'psv'),
     _DropdownOption(label: 'PS3', value: 'ps3'),
     _DropdownOption(label: 'PS4', value: 'ps4'),
+    _DropdownOption(label: 'PS5', value: 'ps5'),
     _DropdownOption(label: 'Nintendo Switch', value: 'swi'),
+    _DropdownOption(label: 'Nintendo Switch 2', value: 'sw2'),
     _DropdownOption(label: 'Nintendo DS', value: 'nds'),
-    _DropdownOption(label: 'Nintendo 3DS', value: 'n3ds'),
+    _DropdownOption(label: 'Nintendo 3DS', value: 'n3d'),
     _DropdownOption(label: 'Wii', value: 'wii'),
     _DropdownOption(label: 'Wii U', value: 'wiu'),
-    _DropdownOption(label: 'Xbox 360', value: 'x360'),
+    _DropdownOption(label: 'Xbox 360', value: 'xb3'),
     _DropdownOption(label: 'Xbox One', value: 'xbo'),
+    _DropdownOption(label: 'Xbox X/S', value: 'xxs'),
     _DropdownOption(label: 'Web', value: 'web'),
     _DropdownOption(label: 'Other', value: 'oth'),
   ];
@@ -408,6 +421,7 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
 
   @override
   void dispose() {
+    _cancelToken?.cancel('disposed');
     _scrollController.dispose();
     _searchController.dispose();
     _debounce?.cancel();
@@ -445,8 +459,12 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
     if (_searchTerm.isNotEmpty) {
       parts.add(['search', '=', _searchTerm]);
     }
-    if (_language != null) parts.add(['lang', '=', _language!]);
-    if (_platform != null) parts.add(['platform', '=', _platform!]);
+    if (_language != null) {
+      parts.add(VndbFilterHelpers.buildLanguageFilter(_language!));
+    }
+    if (_platform != null) {
+      parts.add(VndbFilterHelpers.buildPlatformFilter(_platform!));
+    }
     if (_releasedFrom != null && _releasedFrom!.isNotEmpty) {
       parts.add(['released', '>=', _releasedFrom!]);
     }
@@ -458,10 +476,12 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
     }
     final tagTerm = _tagController.text.trim();
     if (tagTerm.isNotEmpty) {
-      parts.add(['tag', '=', VndbZh.resolveTagFilter(tagTerm)]);
+      parts.add(VndbFilterHelpers.buildTagFilter(tagTerm));
     }
     final devTerm = _devController.text.trim();
-    if (devTerm.isNotEmpty) parts.add(['developer', '=', devTerm]);
+    if (devTerm.isNotEmpty) {
+      parts.add(VndbFilterHelpers.buildDeveloperFilter(devTerm));
+    }
     if (parts.isEmpty) return null;
     if (parts.length == 1) return parts.first;
     return ['and', ...parts];
@@ -501,12 +521,17 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
       });
       return;
     }
-    if (_loading) return;
+    if (_loading && !reset) return;
     if (reset) {
+      _cancelToken?.cancel('reset');
+      _epoch++;
       _items.clear();
       _page = 1;
       _hasMore = true;
     }
+    final epoch = _epoch;
+    final token = CancelToken();
+    _cancelToken = token;
     setState(() {
       _loading = true;
       _error = null;
@@ -519,15 +544,17 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
             reverse: _reverse,
             page: _page,
             extraFilters: _buildExtraFilters(),
+            cancelToken: token,
           );
-      if (!mounted) return;
+      if (!mounted || epoch != _epoch) return;
       setState(() {
         _items.addAll(result.results);
         _hasMore = result.more;
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || epoch != _epoch) return;
+      if (e is DioException && e.type == DioExceptionType.cancel) return;
       setState(() {
         _error = e;
         _loading = false;
@@ -1393,8 +1420,35 @@ class ProfilePage extends ConsumerWidget {
                       onTap: () => context.push('/history'),
                     ),
                     ListTile(
+                      leading: const Icon(Icons.people_outline_rounded),
+                      title: const Text('好友关注'),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Builder(
+                            builder: (ctx) {
+                              final count = ref.watch(
+                                friendServiceProvider
+                                    .select((s) => s.friends.length),
+                              );
+                              if (count == 0) return const SizedBox.shrink();
+                              return Padding(
+                                padding: const EdgeInsets.only(right: 4),
+                                child: Text(
+                                  '$count 位',
+                                  style: Theme.of(ctx).textTheme.bodySmall,
+                                ),
+                              );
+                            },
+                          ),
+                          const Icon(Icons.chevron_right_rounded),
+                        ],
+                      ),
+                      onTap: () => context.push('/friends'),
+                    ),
+                    ListTile(
                       leading: const Icon(Icons.favorite_outline_rounded),
-                      title: const Text('关注列表'),
+                      title: const Text('关注制作商'),
                       trailing: const Icon(Icons.chevron_right_rounded),
                       onTap: () => context.push('/followed-producers'),
                     ),

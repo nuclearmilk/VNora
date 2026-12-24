@@ -145,15 +145,18 @@ class AuthNotifier extends StateNotifier<AuthState> {
   }
 
   Future<void> _applyToken(String token) async {
-    _client.setToken(token);
+    final previousToken = _client.token;
     state = AuthState(
       token: token,
       status: AuthStatus.loading,
     );
     try {
-      final json = await _client.get('/authinfo');
+      // Probe `/authinfo` with the candidate token without mutating the shared
+      // client header first, and suppress global 401 logout races during login.
+      final json = await _client.getWithToken('/authinfo', token);
       if (!mounted) return;
       final user = UserInfo.fromJson(json);
+      _client.setToken(token);
       await _storage.write(key: AppConstants.tokenKey, value: token);
       await _persistUserMetaIfChanged(user);
       if (!mounted) return;
@@ -167,20 +170,24 @@ class AuthNotifier extends StateNotifier<AuthState> {
       if (e.isUnauthorized) {
         await _clearStorage();
         _client.setToken(null);
-        state = const AuthState(status: AuthStatus.unauthenticated);
-      } else {
-        state = AuthState(
-          token: token,
+        state = const AuthState(
           status: AuthStatus.error,
-          error: e.message,
+          error: 'API Token 无效或已过期，请检查后重试',
+        );
+      } else {
+        // Do not leave an unverified token attached to the shared HTTP client.
+        _client.setToken(previousToken == token ? null : previousToken);
+        state = AuthState(
+          status: AuthStatus.error,
+          error: friendlyErrorMessage(e),
         );
       }
     } catch (e) {
       if (!mounted) return;
+      _client.setToken(previousToken == token ? null : previousToken);
       state = AuthState(
-        token: token,
         status: AuthStatus.error,
-        error: e.toString(),
+        error: friendlyErrorMessage(e),
       );
     }
   }

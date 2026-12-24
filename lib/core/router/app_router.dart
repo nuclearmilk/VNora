@@ -7,6 +7,8 @@ import '../providers/auth_provider.dart';
 import '../providers/theme_provider.dart';
 import '../../features/about/about_page.dart';
 import '../../features/follows/follow_list_page.dart';
+import '../../features/friends/friends_page.dart';
+import '../../features/friends/user_profile_page.dart';
 import '../../features/characters/character_detail_page.dart';
 import '../../features/characters/character_list_page.dart';
 import '../../features/history/browsing_history_page.dart';
@@ -32,6 +34,8 @@ import '../../features/traits/trait_list_page.dart';
 import '../../features/users/user_search_page.dart';
 import '../../features/vn_browse/vn_browse_page.dart';
 import '../../core/models/list_entry.dart';
+import '../../features/vn_detail/length_votes_view_page.dart';
+import '../../features/vn_detail/vn_all_votes_page.dart';
 import '../../features/vn_detail/vn_detail_page.dart';
 import '../../features/webview/webview_page.dart';
 
@@ -164,6 +168,20 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         ),
       ),
       GoRoute(
+        path: '/vn/:id/lengthvotes',
+        builder: (context, state) => LengthVotesViewPage(
+          vnId: state.pathParameters['id']!,
+          vnTitle: state.uri.queryParameters['title'],
+        ),
+      ),
+      GoRoute(
+        path: '/vn/:id/votes',
+        builder: (context, state) => VnAllVotesPage(
+          vnId: state.pathParameters['id']!,
+          vnTitle: state.uri.queryParameters['title'],
+        ),
+      ),
+      GoRoute(
         path: '/release/:id',
         builder: (context, state) =>
             ReleaseDetailPage(id: state.pathParameters['id']!),
@@ -227,8 +245,14 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/user/:id',
-        builder: (context, state) => ProfilePage(
-          userId: state.pathParameters['id'],
+        builder: (context, state) => UserProfilePage(
+          userId: state.pathParameters['id']!,
+        ),
+      ),
+      GoRoute(
+        path: '/friends',
+        builder: (context, state) => FriendsPage(
+          initialTab: state.uri.queryParameters['tab'] == 'feed' ? 1 : 0,
         ),
       ),
       GoRoute(

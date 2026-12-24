@@ -5,6 +5,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../api/vndb_client.dart';
 import '../constants/app_constants.dart';
 
 /// Thrown when the user needs to sign in to the VNDB website before editing
@@ -275,13 +276,20 @@ class VndbWebLengthService {
               BaseOptions(
                 baseUrl: AppConstants.siteBaseUrl,
                 connectTimeout: const Duration(seconds: 15),
+                sendTimeout: const Duration(seconds: 15),
                 receiveTimeout: const Duration(seconds: 30),
+                headers: const {
+                  'User-Agent': 'VNora-Flutter/VNDB-Web',
+                },
                 validateStatus: (s) => s != null && s < 500,
                 followRedirects: true,
               ),
             )..transformer = BackgroundTransformer();
 
   final Dio _dio;
+
+  /// Releases underlying HTTP resources.
+  void close() => _dio.close(force: true);
   static const _storage = FlutterSecureStorage();
   static const _cookieKey = 'vndb_web_cookies';
   static const _webUserKey = 'vndb_web_user';
@@ -459,7 +467,7 @@ class VndbWebLengthService {
           'VNDB 网页端拦截了直连账号密码请求 (HTTP 503：站点反爬虫保护)。请点击下方「使用内嵌浏览器登录」。',
         );
       }
-      throw VndbLengthVoteException('网络错误: ${e.message ?? e.type.name}');
+      throw VndbLengthVoteException(friendlyErrorMessage(e));
     }
   }
 
@@ -524,7 +532,7 @@ class VndbWebLengthService {
       }
       return parsed;
     } on DioException catch (e) {
-      throw VndbLengthVoteException('网络错误: ${e.message ?? e.type.name}');
+      throw VndbLengthVoteException(friendlyErrorMessage(e));
     }
   }
 
@@ -610,11 +618,13 @@ class VndbWebLengthService {
           'VNDB 网页端拦截了直连请求 (HTTP 503)，请尝试使用内嵌浏览器登录刷新会话。',
         );
       }
-      throw VndbLengthVoteException('网络错误: ${e.message ?? e.type.name}');
+      throw VndbLengthVoteException(friendlyErrorMessage(e));
     }
   }
 }
 
 final vndbWebLengthServiceProvider = Provider<VndbWebLengthService>((ref) {
-  return VndbWebLengthService();
+  final service = VndbWebLengthService();
+  ref.onDispose(service.close);
+  return service;
 });

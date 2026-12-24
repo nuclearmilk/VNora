@@ -32,8 +32,9 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     if (!mounted) return;
     setState(() => _busy = false);
     if (!ok) {
+      final msg = ref.read(authNotifierProvider).error ?? 'Token 无效或网络错误';
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Token 无效或网络错误')),
+        SnackBar(content: Text(msg)),
       );
     }
     // On success the auth state changes and the router redirects automatically.

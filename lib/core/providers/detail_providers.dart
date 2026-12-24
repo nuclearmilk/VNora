@@ -64,13 +64,9 @@ final userVnListEntryProvider =
     }
     return local.getUlistEntry(vnId);
   }
-  try {
-    final result =
-        await ref.watch(listEndpointProvider).getEntry(userId, vnId);
-    return result.results.isEmpty ? null : result.results.first;
-  } catch (_) {
-    return null;
-  }
+  final result =
+      await ref.watch(listEndpointProvider).getEntry(userId, vnId);
+  return result.results.isEmpty ? null : result.results.first;
 });
 
 /// 今日生日的角色列表（按日缓存，同一自然日冷启动跳过重复请求）。

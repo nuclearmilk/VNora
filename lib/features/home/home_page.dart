@@ -18,6 +18,7 @@ import '../../core/providers/detail_providers.dart';
 import '../../core/providers/theme_provider.dart';
 import '../../core/router/app_router.dart';
 import '../../core/services/follow_service.dart';
+import '../../core/services/friend_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
@@ -520,6 +521,7 @@ class _HomePageState extends ConsumerState<HomePage> {
             ref
                 .read(followServiceProvider.notifier)
                 .checkForNewWorks(force: true),
+            ref.read(friendServiceProvider.notifier).syncAll(force: false),
           ]);
         },
         child: ListView(
@@ -1352,8 +1354,14 @@ class _UserMenuSection extends ConsumerWidget {
               onTap: () => context.push('/list?tab=wishlist'),
             ),
             ListTile(
+              leading: const Icon(Icons.people_outline_rounded, size: 20),
+              title: const Text('好友关注', style: TextStyle(fontSize: 14)),
+              trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+              onTap: () => context.push('/friends'),
+            ),
+            ListTile(
               leading: const Icon(Icons.favorite_outline_rounded, size: 20),
-              title: const Text('关注列表', style: TextStyle(fontSize: 14)),
+              title: const Text('关注制作商', style: TextStyle(fontSize: 14)),
               trailing: const Icon(Icons.chevron_right_rounded, size: 20),
               onTap: () => context.push('/followed-producers'),
             ),

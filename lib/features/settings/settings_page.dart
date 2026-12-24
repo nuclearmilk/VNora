@@ -552,6 +552,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     .setHideDetailLangPlat(v),
               ),
               SwitchListTile(
+                secondary: const Icon(Icons.rate_review_outlined),
+                title: const Text('显示详情页评论板块'),
+                subtitle: const Text('在视觉小说详情页「人员」栏后显示 VNDB 用户评测（默认关闭）'),
+                value: theme.showDetailReviewsTab,
+                onChanged: (v) => ref
+                    .read(themeNotifierProvider.notifier)
+                    .setShowDetailReviewsTab(v),
+              ),
+              SwitchListTile(
                 secondary: const Icon(Icons.photo_size_select_large_rounded),
                 title: const Text('自定义封面图大小'),
                 subtitle: Text(

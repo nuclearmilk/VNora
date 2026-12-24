@@ -1,3 +1,5 @@
+import 'package:dio/dio.dart';
+
 import '../vndb_client.dart';
 import '../../models/query_result.dart';
 
@@ -60,6 +62,7 @@ abstract class BaseEndpoint<T> {
     bool count = false,
     bool compactFilters = false,
     bool normalizedFilters = false,
+    CancelToken? cancelToken,
   }) async {
     // The VNDB API only accepts the "searchrank" sort when the top-level
     // filter is a "search", or an "and" containing at most one "search".
@@ -80,7 +83,11 @@ abstract class BaseEndpoint<T> {
       compactFilters: compactFilters,
       normalizedFilters: normalizedFilters,
     );
-    final json = await client.post(path, body: params.toJson());
+    final json = await client.post(
+      path,
+      body: params.toJson(),
+      cancelToken: cancelToken,
+    );
     return QueryResult.fromJson(json, fromJson);
   }
 }

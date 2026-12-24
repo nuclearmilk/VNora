@@ -19,6 +19,9 @@ import '../../core/providers/locale_provider.dart';
 import '../../core/providers/theme_provider.dart';
 import '../../core/router/app_router.dart';
 import '../../core/services/browsing_history_service.dart';
+import '../../core/services/friend_service.dart';
+import '../../core/services/friend_taste_analyzer.dart';
+import '../../core/services/vndb_web_data_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/title_resolver.dart';
 import '../../widgets/async_value_widget.dart';
@@ -29,6 +32,8 @@ import '../../widgets/vndb_icons.dart';
 import '../../widgets/vndb_rich_text.dart';
 import 'length_vote_page.dart';
 import 'list_edit_dialog.dart';
+import 'vn_reviews_tab.dart';
+import 'vn_vote_stats_card.dart';
 import 'vote_dialog.dart';
 
 /// Detailed view for a single visual novel.
@@ -45,10 +50,11 @@ class VnDetailPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final vn = ref.watch(vnDetailProvider(id));
-    // Kick off releases, characters, and user list entry in parallel with vnDetailProvider.
+    // Kick off releases, characters, user list entry, and vote stats in parallel.
     ref.listen(releasesByVnProvider(id), (_, __) {});
     ref.listen(charactersByVnProvider(id), (_, __) {});
     ref.listen(userVnListEntryProvider(id), (_, __) {});
+    ref.listen(vnVoteStatsProvider(id), (_, __) {});
     return Scaffold(
       body: AsyncValueWidget(
         value: vn,
@@ -104,17 +110,35 @@ class _VnDetailView extends ConsumerStatefulWidget {
 }
 
 class _VnDetailViewState extends ConsumerState<_VnDetailView>
-    with SingleTickerProviderStateMixin {
-  late final TabController _tabController;
+    with TickerProviderStateMixin {
+  late TabController _tabController;
+  bool _hasReviewsTab = false;
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 4, vsync: this);
+    _hasReviewsTab = ref.read(themeNotifierProvider).showDetailReviewsTab;
+    _tabController = TabController(
+      length: _hasReviewsTab ? 5 : 4,
+      vsync: this,
+    );
     // Record this VN in the browsing history (most-recent first).
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(browsingHistoryProvider.notifier).record(widget.id);
     });
+  }
+
+  void _syncTabControllerLength(bool showReviewsTab) {
+    if (_hasReviewsTab == showReviewsTab) return;
+    final prevIndex = _tabController.index;
+    _tabController.dispose();
+    _hasReviewsTab = showReviewsTab;
+    final nextLen = showReviewsTab ? 5 : 4;
+    _tabController = TabController(
+      length: nextLen,
+      initialIndex: prevIndex.clamp(0, nextLen - 1),
+      vsync: this,
+    );
   }
 
   @override
@@ -134,6 +158,9 @@ class _VnDetailViewState extends ConsumerState<_VnDetailView>
     final canWriteList = !auth.isAuthenticated || auth.canWriteList;
     final titleMode =
         ref.watch(themeNotifierProvider.select((s) => s.titleDisplay));
+    final showReviewsTab =
+        ref.watch(themeNotifierProvider.select((s) => s.showDetailReviewsTab));
+    _syncTabControllerLength(showReviewsTab);
     final displayTitle = TitleResolver.resolve(vn, titleMode);
     final secondaryTitle = TitleResolver.secondary(vn, titleMode);
 
@@ -361,6 +388,9 @@ class _VnDetailViewState extends ConsumerState<_VnDetailView>
                 _StatColumn(
                   label: '投票',
                   value: '${vn.votecount}',
+                  onTap: () => context.push(
+                    '/vn/${vn.id}/votes?title=${Uri.encodeComponent(displayTitle)}',
+                  ),
                 ),
                 _StatColumn(
                   label: '贝叶斯排名',
@@ -382,15 +412,15 @@ class _VnDetailViewState extends ConsumerState<_VnDetailView>
           ),
         ),
 
-        // --- 4. Flat Pill Tab Bar (No outer container box) ---
+        // --- 4. Flat Pill Tab Bar (All tabs fit cleanly in one screen width) ---
         SliverToBoxAdapter(
           child: SizedBox(
             height: 44,
             child: TabBar(
               controller: _tabController,
-              isScrollable: true,
-              tabAlignment: TabAlignment.start,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
+              isScrollable: false,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+              labelPadding: EdgeInsets.zero,
               dividerColor: Colors.transparent,
               indicatorSize: TabBarIndicatorSize.tab,
               indicator: BoxDecoration(
@@ -404,31 +434,12 @@ class _VnDetailViewState extends ConsumerState<_VnDetailView>
               unselectedLabelStyle:
                   const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
               splashBorderRadius: BorderRadius.circular(999),
-              tabs: const [
-                Tab(
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 14),
-                    child: Text('概况'),
-                  ),
-                ),
-                Tab(
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 14),
-                    child: Text('角色'),
-                  ),
-                ),
-                Tab(
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 14),
-                    child: Text('版本'),
-                  ),
-                ),
-                Tab(
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 14),
-                    child: Text('人员'),
-                  ),
-                ),
+              tabs: [
+                const Tab(text: '概况'),
+                const Tab(text: '角色'),
+                const Tab(text: '版本'),
+                const Tab(text: '人员'),
+                if (showReviewsTab) const Tab(text: '评论'),
               ],
             ),
           ),
@@ -440,8 +451,12 @@ class _VnDetailViewState extends ConsumerState<_VnDetailView>
               // Overview tab
               _OverviewTab(
                 vn: vn,
+                displayTitle: displayTitle,
                 releases: releases,
                 characters: characters,
+                onOpenReviewsTab: showReviewsTab
+                    ? () => _tabController.animateTo(4)
+                    : null,
               ),
               // Characters tab
               _CharactersTab(characters: characters),
@@ -449,6 +464,8 @@ class _VnDetailViewState extends ConsumerState<_VnDetailView>
               _ReleasesTab(releases: releases),
               // Staff tab
               _StaffTab(vn: vn),
+              // Reviews tab (optional, disabled by default in Settings)
+              if (showReviewsTab) VnReviewsTab(vnId: vn.id),
             ],
           ),
     );
@@ -720,13 +737,17 @@ class _StatColumn extends StatelessWidget {
 class _OverviewTab extends ConsumerWidget {
   const _OverviewTab({
     required this.vn,
+    required this.displayTitle,
     required this.releases,
     required this.characters,
+    this.onOpenReviewsTab,
   });
 
   final Vn vn;
+  final String displayTitle;
   final AsyncValue<List<Release>> releases;
   final AsyncValue<List<Character>> characters;
+  final VoidCallback? onOpenReviewsTab;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -735,6 +756,8 @@ class _OverviewTab extends ConsumerWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
       children: [
+        // Zero-request local-cache friend evaluations (hidden if no friend played it)
+        _FriendReviewsCard(vnId: vn.id),
         // Description with translation
         _DescriptionSection(vnId: vn.id, description: vn.description),
         // Info rows
@@ -867,6 +890,12 @@ class _OverviewTab extends ConsumerWidget {
             ],
           ),
         ],
+        // Modern Material 3 vote distribution chart & recent votes
+        VnVoteStatsSection(
+          vnId: vn.id,
+          vnTitle: displayTitle,
+          onOpenReviewsTab: onOpenReviewsTab,
+        ),
         const SizedBox(height: 16),
       ],
     );
@@ -887,6 +916,155 @@ class _OverviewTab extends ConsumerWidget {
         ),
       ),
     ));
+  }
+}
+
+/// Zero-request card displaying followed friends who have this VN in their
+/// locally cached public lists (status, vote, and optional short notes).
+class _FriendReviewsCard extends ConsumerWidget {
+  const _FriendReviewsCard({required this.vnId});
+
+  final String vnId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final records = ref.watch(friendVnRecordsProvider(vnId));
+    if (records.isEmpty) return const SizedBox.shrink();
+
+    final scheme = Theme.of(context).colorScheme;
+    final glass = AppGlassTheme.of(context);
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: GlassCard(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.people_alt_rounded, size: 17, color: scheme.primary),
+                const SizedBox(width: 6),
+                Text(
+                  '好友评价 · ${records.length} 位好友',
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            for (var i = 0; i < records.length; i++) ...[
+              if (i > 0)
+                Divider(
+                  height: 12,
+                  thickness: 1,
+                  color: glass.hairlineDivider,
+                ),
+              _buildFriendRow(context, records[i], scheme, glass),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFriendRow(
+    BuildContext context,
+    FriendVnRecord record,
+    ColorScheme scheme,
+    AppGlassTheme glass,
+  ) {
+    final friend = record.friend;
+    final entry = record.entry;
+    final statusLabels = entry.labels
+        .where((l) => l.id != 0 && l.id != AppConstants.labelVoted)
+        .toList();
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: () => context.push('/user/${friend.id}'),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    friend.displayName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                for (final l in statusLabels.take(2)) ...[
+                  const SizedBox(width: 4),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 6, vertical: 1.5),
+                    decoration: BoxDecoration(
+                      color: glass.pillBg,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      translateListLabel(l.id, l.label),
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.primary,
+                      ),
+                    ),
+                  ),
+                ],
+                if (entry.vote != null) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: scheme.primary.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '★ ${(entry.vote! / 10).toStringAsFixed(1)}',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: scheme.primary,
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(width: 2),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 16,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ],
+            ),
+            if (entry.notes != null && entry.notes!.trim().isNotEmpty) ...[
+              const SizedBox(height: 5),
+              Text(
+                '“${entry.notes!.trim()}”',
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      fontSize: 12,
+                      height: 1.35,
+                    ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 }
 

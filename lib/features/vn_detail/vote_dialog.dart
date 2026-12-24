@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/api/vndb_client.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/providers/detail_providers.dart';
 import '../../core/providers/endpoints_provider.dart';
@@ -33,7 +34,9 @@ class _VoteDialogState extends ConsumerState<VoteDialog> {
   }
 
   Future<void> _loadExistingVote() async {
-    final entry = await ref.read(userVnListEntryProvider(widget.vnId).future);
+    final entry = await ref
+        .read(userVnListEntryProvider(widget.vnId).future)
+        .catchError((_) => null);
     if (!mounted || entry?.vote == null || entry!.vote! <= 0) return;
     final rating = entry.vote! / 10.0;
     setState(() {
@@ -79,7 +82,7 @@ class _VoteDialogState extends ConsumerState<VoteDialog> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('投票失败: $e')),
+          SnackBar(content: Text('投票失败：${friendlyErrorMessage(e)}')),
         );
       }
     } finally {
@@ -114,7 +117,7 @@ class _VoteDialogState extends ConsumerState<VoteDialog> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('撤销失败: $e')),
+          SnackBar(content: Text('撤销失败：${friendlyErrorMessage(e)}')),
         );
       }
     } finally {

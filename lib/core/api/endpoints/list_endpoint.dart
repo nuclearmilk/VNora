@@ -1,3 +1,5 @@
+import 'package:dio/dio.dart';
+
 import '../../models/list_entry.dart';
 import '../../models/query_result.dart';
 import '../../models/vn.dart';
@@ -43,6 +45,7 @@ class ListEndpoint extends BaseEndpoint<UlistEntry> {
     int results = 50,
     Object? extraFilters,
     String? fields,
+    CancelToken? cancelToken,
   }) {
     Object filters;
     if (labelId != null) {
@@ -64,6 +67,7 @@ class ListEndpoint extends BaseEndpoint<UlistEntry> {
       results: results,
       page: page,
       user: userId,
+      cancelToken: cancelToken,
     );
   }
 

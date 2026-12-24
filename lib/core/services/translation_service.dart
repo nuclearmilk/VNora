@@ -34,8 +34,12 @@ class VndbtranService {
           BaseOptions(
             baseUrl: 'https://vndbtran.hjymoon.bbroot.com',
             connectTimeout: const Duration(seconds: 15),
+            sendTimeout: const Duration(seconds: 15),
             receiveTimeout: const Duration(seconds: 30),
-            headers: {'Accept': 'application/json'},
+            headers: {
+              'Accept': 'application/json',
+              'User-Agent': 'VNora-Flutter/VNDB-Kana',
+            },
           ),
         )..transformer = BackgroundTransformer();
 
@@ -59,7 +63,7 @@ class VndbtranService {
 
   /// Looks up the community human translation for [vnId].
   /// Returns null when the VN is not present in the mirror.
-  Future<String?> lookup(String vnId) async {
+  Future<String?> lookup(String vnId, {CancelToken? cancelToken}) async {
     final n = _vnNumber(vnId);
     if (n == null) return null;
 
@@ -74,8 +78,13 @@ class VndbtranService {
     if (_shardCache.containsKey(shard)) {
       shardMap = _shardCache[shard];
     } else {
-      shardMap = await _downloadShard(shardFile);
-      _shardCache[shard] = shardMap;
+      final result = await _downloadShard(shardFile, cancelToken: cancelToken);
+      shardMap = result.data;
+      // Only negative-cache confirmed 404 shards; never cache transient
+      // network failures permanently for the whole session.
+      if (result.shouldCache) {
+        _shardCache[shard] = shardMap;
+      }
     }
 
     final hit = shardMap?[n.toString()];
@@ -86,11 +95,17 @@ class VndbtranService {
     return null;
   }
 
-  Future<Map<String, String>?> _downloadShard(String shardFile) async {
+  Future<({Map<String, String>? data, bool shouldCache})> _downloadShard(
+    String shardFile, {
+    CancelToken? cancelToken,
+  }) async {
     try {
-      final response = await _dio.get<List<dynamic>>('/$shardFile.json');
+      final response = await _dio.get<List<dynamic>>(
+        '/$shardFile.json',
+        cancelToken: cancelToken,
+      );
       final list = response.data;
-      if (list == null) return null;
+      if (list == null) return (data: null, shouldCache: false);
       final map = <String, String>{};
       for (final entry in list) {
         if (entry is Map<String, dynamic>) {
@@ -102,12 +117,14 @@ class VndbtranService {
           map[key] = t;
         }
       }
-      return map;
-    } on DioException {
-      // 404 (shard not published yet) or transient network error.
-      return null;
+      return (data: map, shouldCache: true);
+    } on DioException catch (e) {
+      // Cache confirmed 404 (shard not published yet), but allow retry on
+      // transient network/timeout/5xx errors.
+      final isNotFound = e.response?.statusCode == 404;
+      return (data: null, shouldCache: isNotFound);
     } catch (_) {
-      return null;
+      return (data: null, shouldCache: false);
     }
   }
 }
@@ -158,7 +175,7 @@ class TranslationService {
   }) async {
     if (useHumanTranslation) {
       try {
-        final human = await _vndbtran.lookup(vnId);
+        final human = await _vndbtran.lookup(vnId, cancelToken: cancelToken);
         if (human != null && human.trim().isNotEmpty) {
           return DescriptionTranslation(text: human, humanTranslated: true);
         }

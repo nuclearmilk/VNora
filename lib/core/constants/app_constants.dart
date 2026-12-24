@@ -57,6 +57,12 @@ class AppConstants {
   /// SharedPreferences key for producer new-work notifications (JSON).
   static const String producerNotificationsKey = 'vndb_producer_notifications';
 
+  /// SharedPreferences key for the list of followed friends (JSON).
+  static const String followedFriendsKey = 'vndb_followed_friends_v1';
+
+  /// SharedPreferences key for the last friends sync timestamp.
+  static const String friendsLastSyncKey = 'vndb_friends_last_sync_at_v1';
+
   /// SharedPreferences key for the browsing history (JSON array of VN ids).
   static const String browsingHistoryKey = 'vndb_browsing_history';
 

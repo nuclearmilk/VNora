@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/api/vndb_client.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/models/vndb_export_data.dart';
 import '../../core/providers/auth_provider.dart';
@@ -74,7 +75,9 @@ class _ListEditDialogState extends ConsumerState<ListEditDialog> {
   /// 从服务器读取该 VN 当前的列表记录并预填表单。
   Future<void> _prefill() async {
     if (_loaded) return;
-    final entry = await ref.read(userVnListEntryProvider(widget.vnId).future);
+    final entry = await ref
+        .read(userVnListEntryProvider(widget.vnId).future)
+        .catchError((_) => null);
     if (!mounted || entry == null) {
       _loaded = true;
       return;
@@ -147,7 +150,7 @@ class _ListEditDialogState extends ConsumerState<ListEditDialog> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('保存失败: $e')),
+          SnackBar(content: Text('保存失败：${friendlyErrorMessage(e)}')),
         );
       }
     } finally {
@@ -189,7 +192,7 @@ class _ListEditDialogState extends ConsumerState<ListEditDialog> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('删除失败: $e')),
+          SnackBar(content: Text('删除失败：${friendlyErrorMessage(e)}')),
         );
       }
     } finally {

@@ -136,6 +136,7 @@ class ThemeSettings {
     this.listDateDisplay = ListDateDisplay.playDates,
     this.hideListLangPlat = true,
     this.hideDetailLangPlat = true,
+    this.showDetailReviewsTab = false,
     this.showListReleaseDateAfterIcons = true,
     this.enableCustomCoverSize = false,
     this.coverSizeScale = 1.0,
@@ -212,6 +213,9 @@ class ThemeSettings {
   /// Hide language & platform rows on the VN detail page.
   final bool hideDetailLangPlat;
 
+  /// Whether to show the VNDB user reviews tab after Staff on the VN detail page.
+  final bool showDetailReviewsTab;
+
   /// When [hideListLangPlat] is true, show the VN release date inline after
   /// status icons in the list page (matching the search card style).
   final bool showListReleaseDateAfterIcons;
@@ -274,6 +278,7 @@ class ThemeSettings {
     ListDateDisplay? listDateDisplay,
     bool? hideListLangPlat,
     bool? hideDetailLangPlat,
+    bool? showDetailReviewsTab,
     bool? showListReleaseDateAfterIcons,
     bool? enableCustomCoverSize,
     double? coverSizeScale,
@@ -306,6 +311,7 @@ class ThemeSettings {
       listDateDisplay: listDateDisplay ?? this.listDateDisplay,
       hideListLangPlat: hideListLangPlat ?? this.hideListLangPlat,
       hideDetailLangPlat: hideDetailLangPlat ?? this.hideDetailLangPlat,
+      showDetailReviewsTab: showDetailReviewsTab ?? this.showDetailReviewsTab,
       showListReleaseDateAfterIcons:
           showListReleaseDateAfterIcons ?? this.showListReleaseDateAfterIcons,
       enableCustomCoverSize:
@@ -345,6 +351,7 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
   static const _keyListDateDisplay = 'list_date_display';
   static const _keyHideListLangPlat = 'hide_list_lang_plat';
   static const _keyHideDetailLangPlat = 'hide_detail_lang_plat';
+  static const _keyShowDetailReviewsTab = 'show_detail_reviews_tab';
   static const _keyShowListReleaseDateAfterIcons =
       'show_list_release_date_after_icons';
   static const _keyEnableCustomCoverSize = 'enable_custom_cover_size';
@@ -375,6 +382,7 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     final listDateDisplayStr = prefs.getString(_keyListDateDisplay);
     final hideListLangPlat = prefs.getBool(_keyHideListLangPlat);
     final hideDetailLangPlat = prefs.getBool(_keyHideDetailLangPlat);
+    final showDetailReviewsTab = prefs.getBool(_keyShowDetailReviewsTab);
     final showListReleaseDateAfterIcons =
         prefs.getBool(_keyShowListReleaseDateAfterIcons);
     final enableCustomCoverSize = prefs.getBool(_keyEnableCustomCoverSize);
@@ -424,6 +432,7 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
       listDateDisplay: ListDateDisplay.fromKey(listDateDisplayStr),
       hideListLangPlat: hideListLangPlat ?? true,
       hideDetailLangPlat: hideDetailLangPlat ?? true,
+      showDetailReviewsTab: showDetailReviewsTab ?? false,
       showListReleaseDateAfterIcons: showListReleaseDateAfterIcons ?? true,
       enableCustomCoverSize: enableCustomCoverSize ?? false,
       coverSizeScale: (coverSizeScale ?? 1.0).clamp(0.6, 1.8),
@@ -681,6 +690,11 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
   Future<void> setHideDetailLangPlat(bool value) async {
     state = state.copyWith(hideDetailLangPlat: value);
     await _prefs.setBool(_keyHideDetailLangPlat, value);
+  }
+
+  Future<void> setShowDetailReviewsTab(bool value) async {
+    state = state.copyWith(showDetailReviewsTab: value);
+    await _prefs.setBool(_keyShowDetailReviewsTab, value);
   }
 
   Future<void> setShowListReleaseDateAfterIcons(bool value) async {

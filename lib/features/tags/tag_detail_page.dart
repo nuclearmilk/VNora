@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/api/vndb_client.dart';
 import '../../core/i18n/vndb_zh.dart';
 import '../../core/models/tag.dart';
 import '../../core/models/vn.dart';
@@ -88,6 +89,7 @@ class _TagBodyState extends ConsumerState<_TagBody> {
             page: _page,
             results: 20,
           );
+      if (!mounted) return;
       setState(() {
         _vns.addAll(result.results);
         _hasMore = result.more;
@@ -97,7 +99,7 @@ class _TagBodyState extends ConsumerState<_TagBody> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('加载失败: $e')),
+          SnackBar(content: Text(friendlyErrorMessage(e))),
         );
       }
     } finally {

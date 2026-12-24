@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/api/vndb_client.dart';
+import '../../core/api/vndb_filter_helpers.dart';
 import '../../core/providers/endpoints_provider.dart';
 import '../../widgets/glass_surface.dart';
 
@@ -83,13 +85,16 @@ class _RandomPageState extends ConsumerState<RandomPage> {
     _LangOption('PS Vita', 'psv'),
     _LangOption('PS3', 'ps3'),
     _LangOption('PS4', 'ps4'),
+    _LangOption('PS5', 'ps5'),
     _LangOption('Nintendo Switch', 'swi'),
+    _LangOption('Nintendo Switch 2', 'sw2'),
     _LangOption('Nintendo DS', 'nds'),
-    _LangOption('Nintendo 3DS', 'n3ds'),
+    _LangOption('Nintendo 3DS', 'n3d'),
     _LangOption('Wii', 'wii'),
     _LangOption('Wii U', 'wiu'),
-    _LangOption('Xbox 360', 'x360'),
+    _LangOption('Xbox 360', 'xb3'),
     _LangOption('Xbox One', 'xbo'),
+    _LangOption('Xbox X/S', 'xxs'),
     _LangOption('Web', 'web'),
   ];
 
@@ -109,32 +114,28 @@ class _RandomPageState extends ConsumerState<RandomPage> {
 
     // --- 包含语言 (OR) ---
     if (_incLangs.isNotEmpty) {
-      if (_incLangs.length == 1) {
-        parts.add(['lang', '=', _incLangs.first]);
-      } else {
-        parts.add(['or', ..._incLangs.map((l) => ['lang', '=', l])]);
-      }
+      parts.add(VndbFilterHelpers.buildMultiLanguageIncludeFilter(_incLangs));
     }
 
     // --- 排除语言 (AND of !=) ---
     if (_excLangs.isNotEmpty) {
-      if (_excLangs.length == 1) {
-        parts.add(['lang', '!=', _excLangs.first]);
-      } else {
-        parts.add(['and', ..._excLangs.map((l) => ['lang', '!=', l])]);
-      }
+      parts.add(VndbFilterHelpers.buildMultiLanguageExcludeFilter(_excLangs));
     }
 
     // --- 平台 ---
     if (_platform != null) {
-      parts.add(['platform', '=', _platform!]);
+      parts.add(VndbFilterHelpers.buildPlatformFilter(_platform!));
     }
 
     // --- 标签 ---
     final tagTerm = _tagController.text.trim();
     if (_tagMode != null && tagTerm.isNotEmpty) {
-      final op = _tagMode == 'has' ? '=' : '!=';
-      parts.add(['tag', op, tagTerm]);
+      parts.add(
+        VndbFilterHelpers.buildTagFilter(
+          tagTerm,
+          exclude: _tagMode != 'has',
+        ),
+      );
     }
 
     // --- 评分 ---
@@ -150,7 +151,9 @@ class _RandomPageState extends ConsumerState<RandomPage> {
 
     // --- 开发商 ---
     final devTerm = _devController.text.trim();
-    if (devTerm.isNotEmpty) parts.add(['developer', '=', devTerm]);
+    if (devTerm.isNotEmpty) {
+      parts.add(VndbFilterHelpers.buildDeveloperFilter(devTerm));
+    }
 
     // --- R18 (release 嵌套过滤) ---
     // R18 = release 中 minage>=18 或 has_ero=true
@@ -205,7 +208,7 @@ class _RandomPageState extends ConsumerState<RandomPage> {
       if (!mounted) return;
       setState(() {
         _rolling = false;
-        _error = '失败: $e';
+        _error = friendlyErrorMessage(e);
       });
     }
   }

@@ -133,9 +133,12 @@ class GlassGroupCard extends StatelessWidget {
     return GlassCard(
       margin: margin,
       borderRadius: borderRadius,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: divided,
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: divided,
+        ),
       ),
     );
   }

@@ -1,0 +1,656 @@
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../core/router/app_router.dart';
+import '../../core/services/translation_service.dart';
+import '../../core/services/vndb_web_data_service.dart';
+import '../../core/theme/app_theme.dart';
+import '../../widgets/async_value_widget.dart';
+import '../../widgets/glass_surface.dart';
+
+/// Native VNDB user reviews tab (`/v<id>/reviews`) placed after the Staff tab
+/// on the VN detail page when enabled in settings.
+class VnReviewsTab extends ConsumerStatefulWidget {
+  const VnReviewsTab({super.key, required this.vnId});
+
+  final String vnId;
+
+  @override
+  ConsumerState<VnReviewsTab> createState() => _VnReviewsTabState();
+}
+
+class _VnReviewsTabState extends ConsumerState<VnReviewsTab>
+    with AutomaticKeepAliveClientMixin {
+  ReviewLengthFilter _filter = ReviewLengthFilter.all;
+  final Set<String> _revealedSpoilers = {};
+  final Map<String, String> _translatedExcerpts = {};
+  final Set<String> _translatingIds = {};
+  final TranslationService _translationService = TranslationService();
+
+  @override
+  bool get wantKeepAlive => true;
+
+  Future<void> _toggleTranslate(VnReviewItem review) async {
+    final key = review.reviewId.isNotEmpty
+        ? review.reviewId
+        : '${review.userId}_${review.date}';
+    if (_translatedExcerpts.containsKey(key)) {
+      setState(() => _translatedExcerpts.remove(key));
+      return;
+    }
+    if (_translatingIds.contains(key)) return;
+    setState(() => _translatingIds.add(key));
+    try {
+      final translated = await _translationService.translate(
+        review.excerpt,
+        sourceLang: 'en',
+        targetLang: 'zh',
+      );
+      if (!mounted) return;
+      setState(() {
+        _translatedExcerpts[key] = translated;
+        _translatingIds.remove(key);
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _translatingIds.remove(key));
+    }
+  }
+
+  void _openFullReview(VnReviewItem item) {
+    if (item.reviewId.isEmpty) return;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _FullReviewSheet(
+        item: item,
+        translationService: _translationService,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final query = (vnId: widget.vnId, filter: _filter);
+    final reviewsAsync = ref.watch(vnReviewsProvider(query));
+    final scheme = Theme.of(context).colorScheme;
+
+    return Column(
+      children: [
+        // Filter strip (All / Short / Medium / Long) + Web fallback icon
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 8, 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final f in ReviewLengthFilter.values) ...[
+                        GlassChip(
+                          label: _filterChipLabel(
+                            f,
+                            reviewsAsync.valueOrNull,
+                          ),
+                          selected: _filter == f,
+                          fontSize: 12,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 11,
+                            vertical: 6,
+                          ),
+                          onTap: () => setState(() => _filter = f),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                icon: Icon(
+                  Icons.public_rounded,
+                  size: 19,
+                  color: scheme.onSurfaceVariant,
+                ),
+                tooltip: '在网页查看全部评论',
+                onPressed: () => openWebView(
+                  context,
+                  'https://vndb.org/${widget.vnId}/reviews#review',
+                  title: '用户评论',
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: AsyncValueWidget<VnReviewsPageData>(
+            value: reviewsAsync,
+            errorRetry: () => ref.invalidate(vnReviewsProvider(query)),
+            data: (page) {
+              if (page.reviews.isEmpty) {
+                return Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.rate_review_outlined,
+                          size: 46,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          _filter == ReviewLengthFilter.all
+                              ? '该作品暂无用户评论'
+                              : '该篇幅分类下暂无评论',
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }
+
+              return RefreshIndicator(
+                onRefresh: () async {
+                  ref.invalidate(vnReviewsProvider(query));
+                  await ref.read(vnReviewsProvider(query).future);
+                },
+                child: ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 96),
+                  itemCount: page.reviews.length,
+                  itemBuilder: (context, i) => _buildReviewCard(
+                    context,
+                    page.reviews[i],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _filterChipLabel(ReviewLengthFilter f, VnReviewsPageData? page) {
+    if (page == null) return f.label;
+    final count = page.countFor(f);
+    return '${f.label} ($count)';
+  }
+
+  Widget _buildReviewCard(BuildContext context, VnReviewItem review) {
+    final scheme = Theme.of(context).colorScheme;
+    final glass = AppGlassTheme.of(context);
+    final key = review.reviewId.isNotEmpty
+        ? review.reviewId
+        : '${review.userId}_${review.date}';
+    final isHiddenSpoiler =
+        review.hasSpoilers && !_revealedSpoilers.contains(key);
+    final translated = _translatedExcerpts[key];
+    final isTranslating = _translatingIds.contains(key);
+
+    return GlassCard(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
+      borderRadius: 20,
+      enableBlur: false,
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+          // Header: length pill, author, date, release, score
+          Row(
+            children: [
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: glass.pillBg,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  review.localizedLength,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    color: scheme.primary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: review.userId.isNotEmpty
+                      ? () => context.push('/user/${review.userId}')
+                      : null,
+                  child: Text(
+                    review.username,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+              if (review.scoreText != null) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: scheme.primary.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '★ ${review.scoreText}',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: scheme.primary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                review.date,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      fontSize: 11,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+              ),
+              if (review.releaseId != null)
+                InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: () => context.push('/release/${review.releaseId}'),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 1.5),
+                    decoration: BoxDecoration(
+                      color: glass.pillBg,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      review.releaseId!,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.primary,
+                      ),
+                    ),
+                  ),
+                ),
+              if (review.hasSpoilers)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 1.5),
+                  decoration: BoxDecoration(
+                    color: scheme.errorContainer.withValues(alpha: 0.7),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '含剧透',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: scheme.onErrorContainer,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+
+          // Body or spoiler shield
+          if (isHiddenSpoiler)
+            InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => setState(() => _revealedSpoilers.add(key)),
+              child: Container(
+                width: double.infinity,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+                decoration: BoxDecoration(
+                  color: glass.pillBg,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.visibility_off_outlined,
+                      size: 16,
+                      color: scheme.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '该评论包含剧透，点击查看',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.primary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else ...[
+            Text(
+              translated ?? review.excerpt,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    fontSize: 13.5,
+                    height: 1.55,
+                  ),
+            ),
+            if (translated != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                '由 MyMemory 机器翻译',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      fontSize: 10.5,
+                      color: scheme.onSurfaceVariant,
+                    ),
+              ),
+            ],
+          ],
+
+          const SizedBox(height: 10),
+          // Footer: points, comments, translate, read more
+          Row(
+            children: [
+              Icon(
+                Icons.thumb_up_alt_outlined,
+                size: 13.5,
+                color: scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                '${review.points}',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+              ),
+              const SizedBox(width: 12),
+              InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: review.reviewId.isNotEmpty
+                    ? () => openWebView(
+                          context,
+                          'https://vndb.org/${review.reviewId}#threadstart',
+                          title: '评论讨论',
+                        )
+                    : null,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.chat_bubble_outline_rounded,
+                        size: 13.5,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '${review.commentCount} 讨论',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              fontSize: 11.5,
+                            ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const Spacer(),
+              if (!isHiddenSpoiler && review.excerpt.isNotEmpty)
+                InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: isTranslating ? null : () => _toggleTranslate(review),
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    child: isTranslating
+                        ? const SizedBox(
+                            width: 13,
+                            height: 13,
+                            child: CircularProgressIndicator(strokeWidth: 1.8),
+                          )
+                        : Text(
+                            translated != null ? '原文' : '翻译',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: scheme.primary,
+                            ),
+                          ),
+                  ),
+                ),
+              if (review.isTruncated && review.reviewId.isNotEmpty) ...[
+                const SizedBox(width: 4),
+                FilledButton.tonal(
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                  ),
+                  onPressed: () => _openFullReview(review),
+                  child: const Text(
+                    '阅读全文',
+                    style: TextStyle(fontSize: 11.5),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+      ),
+    );
+  }
+}
+
+class _FullReviewSheet extends ConsumerStatefulWidget {
+  const _FullReviewSheet({
+    required this.item,
+    required this.translationService,
+  });
+
+  final VnReviewItem item;
+  final TranslationService translationService;
+
+  @override
+  ConsumerState<_FullReviewSheet> createState() => _FullReviewSheetState();
+}
+
+class _FullReviewSheetState extends ConsumerState<_FullReviewSheet> {
+  String? _translated;
+  bool _translating = false;
+  CancelToken? _cancelToken;
+
+  @override
+  void dispose() {
+    _cancelToken?.cancel('closed');
+    super.dispose();
+  }
+
+  Future<void> _toggleTranslate(String body) async {
+    if (_translated != null) {
+      setState(() => _translated = null);
+      return;
+    }
+    if (_translating) return;
+    final token = CancelToken();
+    _cancelToken = token;
+    setState(() => _translating = true);
+    try {
+      final result = await widget.translationService.translate(
+        body,
+        sourceLang: 'en',
+        targetLang: 'zh',
+        cancelToken: token,
+      );
+      if (!mounted) return;
+      setState(() {
+        _translated = result;
+        _translating = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _translating = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fullAsync = ref.watch(vnFullReviewProvider(widget.item.reviewId));
+    final scheme = Theme.of(context).colorScheme;
+    final glass = AppGlassTheme.of(context);
+
+    return DraggableScrollableSheet(
+      initialChildSize: 0.82,
+      minChildSize: 0.45,
+      maxChildSize: 0.96,
+      expand: false,
+      builder: (context, scrollController) {
+        return Container(
+          decoration: BoxDecoration(
+            color: scheme.surface,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+          ),
+          child: Column(
+            children: [
+              Container(
+                width: 36,
+                height: 4,
+                margin: const EdgeInsets.only(top: 10, bottom: 8),
+                decoration: BoxDecoration(
+                  color: scheme.onSurfaceVariant.withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 2, 10, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${widget.item.username} 的${widget.item.localizedLength}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${widget.item.date}'
+                            '${widget.item.scoreText != null ? ' · ★ ${widget.item.scoreText}' : ''}',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (fullAsync.valueOrNull != null)
+                      TextButton.icon(
+                        onPressed: _translating
+                            ? null
+                            : () => _toggleTranslate(
+                                  fullAsync.valueOrNull!.body,
+                                ),
+                        icon: _translating
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.translate_rounded, size: 17),
+                        label: Text(_translated != null ? '原文' : '翻译'),
+                      ),
+                    IconButton(
+                      icon: const Icon(Icons.public_rounded, size: 20),
+                      tooltip: '在网页查看',
+                      onPressed: () {
+                        Navigator.of(context).pop();
+                        openWebView(
+                          context,
+                          'https://vndb.org/${widget.item.reviewId}',
+                          title: '评论全文',
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              Divider(height: 1, thickness: 1, color: glass.hairlineDivider),
+              Expanded(
+                child: AsyncValueWidget<VnFullReview?>(
+                  value: fullAsync,
+                  errorRetry: () => ref
+                      .invalidate(vnFullReviewProvider(widget.item.reviewId)),
+                  data: (full) {
+                    final text = _translated ??
+                        full?.body ??
+                        widget.item.excerpt;
+                    return ListView(
+                      controller: scrollController,
+                      padding: const EdgeInsets.fromLTRB(18, 14, 18, 32),
+                      children: [
+                        if (full?.lastUpdated != null) ...[
+                          Text(
+                            '最后更新于 ${full!.lastUpdated}',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(fontSize: 11),
+                          ),
+                          const SizedBox(height: 10),
+                        ],
+                        SelectableText(
+                          text,
+                          style:
+                              Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                    fontSize: 14,
+                                    height: 1.65,
+                                  ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}

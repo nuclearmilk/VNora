@@ -9,8 +9,9 @@ import '../../core/constants/app_constants.dart';
 /// A reusable WebView page used for every non-API feature (forums, edits,
 /// profile, FAQ, etc.).
 ///
-/// Cookies are persisted to [FlutterSecureStorage] so that a single login in
-/// the WebView keeps the user signed in across all WebView screens.
+/// Cookies are persisted to [FlutterSecureStorage] and restored before loading
+/// the initial URL so a single login in the WebView keeps the user signed in
+/// across all WebView screens.
 class WebViewPage extends ConsumerStatefulWidget {
   const WebViewPage({
     super.key,
@@ -26,9 +27,10 @@ class WebViewPage extends ConsumerStatefulWidget {
 }
 
 class _WebViewPageState extends ConsumerState<WebViewPage> {
-  late final InAppWebViewController _controller;
+  InAppWebViewController? _controller;
   String _title = '';
   bool _loading = true;
+  bool _cookiesReady = false;
   bool _canGoBack = false;
   bool _canGoForward = false;
   double _progress = 0;
@@ -43,28 +45,39 @@ class _WebViewPageState extends ConsumerState<WebViewPage> {
     _restoreCookies();
   }
 
+  static bool _isVndbHost(Uri? uri) {
+    final host = uri?.host.toLowerCase() ?? '';
+    return host == 'vndb.org' || host.endsWith('.vndb.org');
+  }
+
   Future<void> _restoreCookies() async {
     try {
       final raw = await _storage.read(key: _cookieKey);
-      if (raw == null) return;
-      final cm = CookieManager.instance();
-      final cookies = raw.split(';').map((c) => c.trim()).where((c) => c.isNotEmpty);
-      final uri = Uri.parse(AppConstants.siteBaseUrl);
-      for (final c in cookies) {
-        final eq = c.indexOf('=');
-        if (eq <= 0) continue;
-        final name = c.substring(0, eq);
-        final value = c.substring(eq + 1);
-        await cm.setCookie(
-          url: WebUri(uri.toString()),
-          name: name,
-          value: value,
-          domain: '.vndb.org',
-          isSecure: true,
-        );
+      if (raw != null && raw.isNotEmpty) {
+        final cm = CookieManager.instance();
+        final cookies =
+            raw.split(';').map((c) => c.trim()).where((c) => c.isNotEmpty);
+        final uri = Uri.parse(AppConstants.siteBaseUrl);
+        for (final c in cookies) {
+          final eq = c.indexOf('=');
+          if (eq <= 0) continue;
+          final name = c.substring(0, eq);
+          final value = c.substring(eq + 1);
+          await cm.setCookie(
+            url: WebUri(uri.toString()),
+            name: name,
+            value: value,
+            domain: '.vndb.org',
+            isSecure: true,
+          );
+        }
       }
     } catch (_) {
       // Cookie restoration is best-effort.
+    } finally {
+      if (mounted) {
+        setState(() => _cookiesReady = true);
+      }
     }
   }
 
@@ -89,8 +102,9 @@ class _WebViewPageState extends ConsumerState<WebViewPage> {
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
           onPressed: () {
-            if (_canGoBack) {
-              _controller.goBack();
+            final ctrl = _controller;
+            if (_canGoBack && ctrl != null) {
+              ctrl.goBack();
             } else {
               Navigator.of(context).maybePop();
             }
@@ -104,70 +118,82 @@ class _WebViewPageState extends ConsumerState<WebViewPage> {
         actions: [
           IconButton(
             icon: const Icon(Icons.arrow_forward),
-            onPressed: _canGoForward ? () => _controller.goForward() : null,
+            onPressed: _canGoForward && _controller != null
+                ? () => _controller?.goForward()
+                : null,
           ),
           IconButton(
             icon: const Icon(Icons.refresh),
-            onPressed: () => _controller.reload(),
+            onPressed: _controller != null ? () => _controller?.reload() : null,
           ),
           IconButton(
             icon: const Icon(Icons.share),
-            onPressed: () => _shareCurrent(),
+            onPressed: _shareCurrent,
           ),
         ],
         bottom: _loading
             ? PreferredSize(
                 preferredSize: const Size.fromHeight(2),
-                child: LinearProgressIndicator(value: _progress == 0 ? null : _progress),
+                child: LinearProgressIndicator(
+                    value: _progress == 0 ? null : _progress),
               )
             : null,
       ),
-      body: InAppWebView(
-        initialUrlRequest: URLRequest(url: WebUri(widget.url)),
-        initialSettings: InAppWebViewSettings(
-          javaScriptEnabled: true,
-          domStorageEnabled: true,
-          useShouldOverrideUrlLoading: true,
-        ),
-        onWebViewCreated: (controller) => _controller = controller,
-        shouldOverrideUrlLoading: (controller, action) async {
-          // Open external (non-vndb) links in the system browser.
-          final url = action.request.url;
-          if (url != null && !url.toString().contains('vndb.org')) {
-            await launchUrl(url, mode: LaunchMode.externalApplication);
-            return NavigationActionPolicy.CANCEL;
-          }
-          return NavigationActionPolicy.ALLOW;
-        },
-        onLoadStart: (controller, url) {
-          setState(() => _loading = true);
-        },
-        onLoadStop: (controller, url) async {
-          await _persistCookies();
-          final t = await controller.getTitle();
-          final back = await controller.canGoBack();
-          final fwd = await controller.canGoForward();
-          setState(() {
-            _loading = false;
-            if (t != null && t.isNotEmpty) _title = t;
-            _canGoBack = back;
-            _canGoForward = fwd;
-          });
-        },
-        onProgressChanged: (controller, progress) {
-          setState(() => _progress = progress / 100);
-        },
-        onTitleChanged: (controller, title) {
-          if (title != null && title.isNotEmpty) {
-            setState(() => _title = title);
-          }
-        },
-      ),
+      body: !_cookiesReady
+          ? const Center(child: CircularProgressIndicator())
+          : InAppWebView(
+              initialUrlRequest: URLRequest(url: WebUri(widget.url)),
+              initialSettings: InAppWebViewSettings(
+                javaScriptEnabled: true,
+                domStorageEnabled: true,
+                useShouldOverrideUrlLoading: true,
+              ),
+              onWebViewCreated: (controller) {
+                _controller = controller;
+                if (mounted) setState(() {});
+              },
+              shouldOverrideUrlLoading: (controller, action) async {
+                // Open external (non-vndb) links in the system browser.
+                final url = action.request.url;
+                if (url != null && !_isVndbHost(url)) {
+                  await launchUrl(url, mode: LaunchMode.externalApplication);
+                  return NavigationActionPolicy.CANCEL;
+                }
+                return NavigationActionPolicy.ALLOW;
+              },
+              onLoadStart: (controller, url) {
+                if (!mounted) return;
+                setState(() => _loading = true);
+              },
+              onLoadStop: (controller, url) async {
+                await _persistCookies();
+                final t = await controller.getTitle();
+                final back = await controller.canGoBack();
+                final fwd = await controller.canGoForward();
+                if (!mounted) return;
+                setState(() {
+                  _loading = false;
+                  if (t != null && t.isNotEmpty) _title = t;
+                  _canGoBack = back;
+                  _canGoForward = fwd;
+                });
+              },
+              onProgressChanged: (controller, progress) {
+                if (!mounted) return;
+                setState(() => _progress = progress / 100);
+              },
+              onTitleChanged: (controller, title) {
+                if (!mounted) return;
+                if (title != null && title.isNotEmpty) {
+                  setState(() => _title = title);
+                }
+              },
+            ),
     );
   }
 
   Future<void> _shareCurrent() async {
-    final uri = await _controller.getUrl();
+    final uri = await _controller?.getUrl() ?? Uri.tryParse(widget.url);
     if (uri != null) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     }

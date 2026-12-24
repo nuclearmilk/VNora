@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/router/app_router.dart';
 import '../../core/services/vndb_web_length_service.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/vndb_icons.dart';
@@ -394,13 +393,12 @@ class _LengthVotePageState extends ConsumerState<LengthVotePage> {
         title: const Text('游玩时长投票'),
         actions: [
           IconButton(
-            icon: const Icon(Icons.bar_chart),
-            tooltip: '查看官网统计与投票列表',
-            onPressed: () => openWebView(
-              context,
-              'https://vndb.org/${widget.vnId}/lengthvotes',
-              title: '时长投票统计',
-            ),
+            icon: const Icon(Icons.bar_chart_rounded),
+            tooltip: '查看时长投票统计与列表',
+            onPressed: () {
+              final title = Uri.encodeComponent(widget.vnTitle);
+              context.push('/vn/${widget.vnId}/lengthvotes?title=$title');
+            },
           ),
         ],
       ),
