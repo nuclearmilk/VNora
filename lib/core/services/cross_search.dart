@@ -76,10 +76,10 @@ class CrossSearch {
   /// Fixed ordered table of supported external search sites.
   static final List<CrossSearchSite> sites = List.unmodifiable([
     CrossSearchSite(
-      id: 'touchgal',
-      name: 'TouchGal',
-      openMode: CrossSearchOpenMode.inAppTouchGal,
-      urlBuilder: (_) => 'https://www.touchgal.pro/search',
+      id: 'kungal',
+      name: '鲲galgame',
+      openMode: CrossSearchOpenMode.externalBrowser,
+      urlBuilder: (q) => 'https://www.kungal.com/search?keywords=$q',
     ),
     CrossSearchSite(
       id: 'shinnku',
@@ -104,6 +104,12 @@ class CrossSearch {
       name: 'SearchGal',
       openMode: CrossSearchOpenMode.inAppSearchGal,
       urlBuilder: (q) => 'https://www.searchgal.top/?s=$q',
+    ),
+    CrossSearchSite(
+      id: 'touchgal',
+      name: 'TouchGal',
+      openMode: CrossSearchOpenMode.inAppTouchGal,
+      urlBuilder: (_) => 'https://www.touchgal.pro/search',
     ),
     CrossSearchSite(
       id: '2dfan',

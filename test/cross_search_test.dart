@@ -12,19 +12,29 @@ import 'package:vnora/features/vn_detail/cross_search_sheet.dart';
 
 void main() {
   group('CrossSearch pure logic', () {
-    test('exposes exactly 7 sites in the fixed order with expected modes', () {
-      expect(CrossSearch.sites, hasLength(7));
+    test('exposes exactly 8 sites in the fixed order with expected modes', () {
+      expect(CrossSearch.sites, hasLength(8));
       expect(
         CrossSearch.sites.map((s) => s.name).toList(),
-        ['TouchGal', '失落小站', '一起萌', '稻荷', 'SearchGal', '2DFan', 'Moyu'],
+        [
+          '鲲galgame',
+          '失落小站',
+          '一起萌',
+          '稻荷',
+          'SearchGal',
+          'TouchGal',
+          '2DFan',
+          'Moyu',
+        ],
       );
-      expect(CrossSearch.sites[0].requiresInjection, isTrue);
-      expect(CrossSearch.sites[4].requiresInjection, isTrue);
+      expect(CrossSearch.sites[0].requiresInjection, isFalse);
       expect(CrossSearch.sites[1].requiresInjection, isFalse);
       expect(CrossSearch.sites[2].requiresInjection, isFalse);
       expect(CrossSearch.sites[3].requiresInjection, isFalse);
-      expect(CrossSearch.sites[5].requiresInjection, isFalse);
+      expect(CrossSearch.sites[4].requiresInjection, isTrue);
+      expect(CrossSearch.sites[5].requiresInjection, isTrue);
       expect(CrossSearch.sites[6].requiresInjection, isFalse);
+      expect(CrossSearch.sites[7].requiresInjection, isFalse);
     });
 
     test('default keyword picks Japanese title with kana > alttitle > title',
@@ -109,7 +119,7 @@ void main() {
 
       expect(
         CrossSearch.sites[0].buildUrl(kw),
-        'https://www.touchgal.pro/search',
+        'https://www.kungal.com/search?keywords=$encoded',
       );
       expect(
         CrossSearch.sites[1].buildUrl(kw),
@@ -129,10 +139,14 @@ void main() {
       );
       expect(
         CrossSearch.sites[5].buildUrl(kw),
-        'https://2dfan.com/subjects/search?keyword=$encoded',
+        'https://www.touchgal.pro/search',
       );
       expect(
         CrossSearch.sites[6].buildUrl(kw),
+        'https://2dfan.com/subjects/search?keyword=$encoded',
+      );
+      expect(
+        CrossSearch.sites[7].buildUrl(kw),
         'https://www.moyu.moe/search?q=$encoded',
       );
     });
