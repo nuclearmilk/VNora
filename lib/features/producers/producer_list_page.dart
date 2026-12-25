@@ -7,6 +7,7 @@ import '../../core/api/vndb_client.dart';
 import '../../core/models/producer.dart';
 import '../../core/providers/endpoints_provider.dart';
 import '../../widgets/async_value_widget.dart';
+import '../../widgets/silent_pull_to_refresh.dart';
 
 /// A searchable, paginated list of all producers.
 class ProducerListPage extends ConsumerStatefulWidget {
@@ -130,7 +131,7 @@ class _ProducerListPageState extends ConsumerState<ProducerListPage> {
                   )
                 : _fetched && _items.isEmpty && !_loading
                     ? const Center(child: Text('未找到制作商'))
-                    : RefreshIndicator(
+                    : SilentPullToRefresh(
                         onRefresh: () => _fetch(reset: true),
                         child: ListView.builder(
                           controller: _scrollController,

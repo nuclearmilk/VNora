@@ -9,6 +9,7 @@ import '../../core/theme/app_theme.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/vndb_icons.dart';
+import '../../widgets/silent_pull_to_refresh.dart';
 
 /// Native viewer for VNDB's `/v<id>/lengthvotes` public play time statistics
 /// and paginated user votes table.
@@ -166,7 +167,7 @@ class _LengthVotesViewPageState extends ConsumerState<LengthVotesViewPage> {
           const SizedBox(width: 4),
         ],
       ),
-      body: RefreshIndicator(
+      body: SilentPullToRefresh(
         onRefresh: () => _fetch(reset: true),
         child: _buildBody(context, bottomInset),
       ),

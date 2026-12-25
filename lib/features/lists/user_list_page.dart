@@ -24,17 +24,26 @@ import '../../widgets/glass_surface.dart';
 import '../../widgets/section_header.dart';
 import '../../widgets/vn_card_grid.dart';
 import '../../widgets/vndb_icons.dart';
+import '../../widgets/silent_pull_to_refresh.dart';
 import '../vn_detail/list_edit_dialog.dart';
 
 /// A tabbed view of the user's VN list. The top bar shows all available
 /// labels (Playing, Finished, Stalled, Dropped, Wishlist, Voted, Blacklist,
 /// plus any custom labels) fetched from the API.
 class UserListPage extends ConsumerStatefulWidget {
-  const UserListPage({super.key, this.initialTab});
+  const UserListPage({
+    super.key,
+    this.initialTab,
+    this.standalone = false,
+  });
 
   /// `'votes'`, `'wishlist'`, `'playing'`, `'finished'`, `'stalled'`,
   /// `'dropped'`, `'blacklist'` or null (all).
   final String? initialTab;
+
+  /// True when pushed as a standalone secondary page outside [HomeShell]
+  /// without the floating bottom navigation bar.
+  final bool standalone;
 
   @override
   ConsumerState<UserListPage> createState() => _UserListPageState();
@@ -82,7 +91,12 @@ class _UserListPageState extends ConsumerState<UserListPage> {
           ],
         ),
         body: ListView(
-          padding: EdgeInsets.fromLTRB(12, 16, 12, bottomInset + 104),
+          padding: EdgeInsets.fromLTRB(
+            12,
+            16,
+            12,
+            bottomInset + (widget.standalone ? 24 : 104),
+          ),
           children: [
             GlassCard(
               padding: const EdgeInsets.all(22),
@@ -248,6 +262,7 @@ class _UserListPageState extends ConsumerState<UserListPage> {
         autoCollapseTopBar: autoCollapseTopBar,
         horizontalSwipeMode: horizontalSwipeMode,
         headerCollapsed: _headerCollapsed,
+        standalone: widget.standalone,
       ),
     );
   }
@@ -263,6 +278,7 @@ class _UserListTabHost extends StatefulWidget {
     required this.autoCollapseTopBar,
     required this.horizontalSwipeMode,
     required this.headerCollapsed,
+    required this.standalone,
   });
 
   final List<_ListTab> tabs;
@@ -270,6 +286,7 @@ class _UserListTabHost extends StatefulWidget {
   final bool autoCollapseTopBar;
   final HorizontalSwipeMode horizontalSwipeMode;
   final ValueNotifier<bool> headerCollapsed;
+  final bool standalone;
 
   @override
   State<_UserListTabHost> createState() => _UserListTabHostState();
@@ -347,8 +364,9 @@ class _UserListTabHostState extends State<_UserListTabHost>
             },
             child: TabBarView(
               controller: _controller,
-              physics: widget.horizontalSwipeMode ==
-                      HorizontalSwipeMode.mainPages
+              physics: !widget.standalone &&
+                      widget.horizontalSwipeMode ==
+                          HorizontalSwipeMode.mainPages
                   ? const NeverScrollableScrollPhysics()
                   : null,
               children: [
@@ -366,6 +384,7 @@ class _UserListTabHostState extends State<_UserListTabHost>
                       activeTabListenable: _activeIndex,
                       autoCollapseTopBar: widget.autoCollapseTopBar,
                       headerCollapsedListenable: widget.headerCollapsed,
+                      standalone: widget.standalone,
                     ),
                   ),
               ],
@@ -397,6 +416,7 @@ class _ListTabView extends ConsumerStatefulWidget {
     required this.activeTabListenable,
     required this.autoCollapseTopBar,
     required this.headerCollapsedListenable,
+    required this.standalone,
   });
 
   final int? labelId;
@@ -404,6 +424,7 @@ class _ListTabView extends ConsumerStatefulWidget {
   final ValueNotifier<int> activeTabListenable;
   final bool autoCollapseTopBar;
   final ValueNotifier<bool> headerCollapsedListenable;
+  final bool standalone;
 
   @override
   ConsumerState<_ListTabView> createState() => _ListTabViewState();
@@ -883,7 +904,7 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
         ),
         if (_showAdvanced) Flexible(child: _buildAdvancedFilters()),
         Expanded(
-          child: RefreshIndicator(
+          child: SilentPullToRefresh(
             onRefresh: _onRefresh,
             child: _buildBody(columns),
           ),
@@ -1074,7 +1095,10 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
     return VnCardGridList(
       controller: _scrollController,
       scrollCacheExtent: const ScrollCacheExtent.pixels(600),
-      padding: EdgeInsets.only(top: 4, bottom: bottomInset + 104),
+      padding: EdgeInsets.only(
+        top: 4,
+        bottom: bottomInset + (widget.standalone ? 24 : 104),
+      ),
       itemCount: _items.length,
       columns: columns,
       hasMore: _hasMore,
@@ -1520,26 +1544,26 @@ class ProfilePage extends ConsumerWidget {
                         leading: const Icon(Icons.bookmark_outline_rounded),
                         title: const Text('我的 VN 列表'),
                         trailing: const Icon(Icons.chevron_right_rounded),
-                        onTap: () => context.push('/list'),
+                        onTap: () => context.push('/my-list'),
                       ),
                       ListTile(
                         leading: const Icon(Icons.star_outline_rounded),
                         title: const Text('我的投票'),
                         trailing: const Icon(Icons.chevron_right_rounded),
-                        onTap: () => context.push('/list?tab=votes'),
+                        onTap: () => context.push('/my-list?tab=votes'),
                       ),
                       ListTile(
                         leading: const Icon(Icons.card_giftcard_outlined),
                         title: const Text('我的愿望单'),
                         trailing: const Icon(Icons.chevron_right_rounded),
-                        onTap: () => context.push('/list?tab=wishlist'),
+                        onTap: () => context.push('/my-list?tab=wishlist'),
                       ),
                     ] else ...[
                       ListTile(
                         leading: const Icon(Icons.bookmark_outline_rounded),
                         title: const Text('本地 VN 列表'),
                         trailing: const Icon(Icons.chevron_right_rounded),
-                        onTap: () => context.push('/list'),
+                        onTap: () => context.push('/my-list'),
                       ),
                     ],
                     ListTile(

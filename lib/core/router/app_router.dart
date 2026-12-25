@@ -155,6 +155,26 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         ],
       ),
       GoRoute(
+        path: '/my-list',
+        builder: (context, state) {
+          final tab = state.uri.queryParameters['tab'];
+          return UserListPage(initialTab: tab, standalone: true);
+        },
+      ),
+      GoRoute(
+        path: '/quick-search',
+        builder: (context, state) {
+          final devId = state.uri.queryParameters['developerId'];
+          final devName = state.uri.queryParameters['developerName'];
+          return SearchPage(
+            initialTarget: SearchTarget.vn,
+            initialDeveloperId: devId,
+            initialDeveloperName: devName,
+            standalone: true,
+          );
+        },
+      ),
+      GoRoute(
         path: '/vns',
         builder: (context, state) => const VnBrowsePage(),
       ),

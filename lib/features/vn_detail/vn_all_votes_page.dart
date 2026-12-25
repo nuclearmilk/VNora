@@ -8,6 +8,7 @@ import '../../core/services/vndb_web_data_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
+import '../../widgets/silent_pull_to_refresh.dart';
 
 /// Native viewer for VNDB's `/v<id>/votes` paginated public votes table.
 class VnAllVotesPage extends ConsumerStatefulWidget {
@@ -222,7 +223,7 @@ class _VnAllVotesPageState extends ConsumerState<VnAllVotesPage> {
             ),
           ),
           Expanded(
-            child: RefreshIndicator(
+            child: SilentPullToRefresh(
               onRefresh: () => _fetch(reset: true),
               child: _buildBody(context, bottomInset),
             ),

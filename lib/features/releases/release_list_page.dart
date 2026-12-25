@@ -8,6 +8,7 @@ import '../../core/models/release.dart';
 import '../../core/providers/endpoints_provider.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/release_card.dart';
+import '../../widgets/silent_pull_to_refresh.dart';
 
 /// A searchable, paginated list of all releases.
 class ReleaseListPage extends ConsumerStatefulWidget {
@@ -131,7 +132,7 @@ class _ReleaseListPageState extends ConsumerState<ReleaseListPage> {
                   )
                 : _fetched && _items.isEmpty && !_loading
                     ? const Center(child: Text('未找到发售'))
-                    : RefreshIndicator(
+                    : SilentPullToRefresh(
                         onRefresh: () => _fetch(reset: true),
                         child: ListView.builder(
                           controller: _scrollController,

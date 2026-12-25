@@ -9,6 +9,7 @@ import '../../core/services/vndb_web_data_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
+import '../../widgets/silent_pull_to_refresh.dart';
 
 /// Native VNDB user reviews tab (`/v<id>/reviews`) placed after the Staff tab
 /// on the VN detail page when enabled in settings.
@@ -173,7 +174,7 @@ class _VnReviewsTabState extends ConsumerState<VnReviewsTab>
                 );
               }
 
-              return RefreshIndicator(
+              return SilentPullToRefresh(
                 onRefresh: () async {
                   ref.invalidate(vnReviewsProvider(query));
                   await ref.read(vnReviewsProvider(query).future);
