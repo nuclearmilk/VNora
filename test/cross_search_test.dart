@@ -33,7 +33,7 @@ void main() {
       expect(CrossSearch.sites[2].requiresInjection, isFalse);
       expect(CrossSearch.sites[3].requiresInjection, isFalse);
       expect(CrossSearch.sites[4].requiresInjection, isTrue);
-      expect(CrossSearch.sites[5].requiresInjection, isTrue);
+      expect(CrossSearch.sites[5].requiresInjection, isFalse);
       expect(CrossSearch.sites[6].requiresInjection, isFalse);
       expect(CrossSearch.sites[7].requiresInjection, isFalse);
       expect(CrossSearch.sites[8].requiresInjection, isFalse);
@@ -198,15 +198,15 @@ void main() {
   group('CrossSearchWebViewInjector', () {
     test('allows target host and Cloudflare hosts while rejecting others', () {
       const config = CrossSearchWebViewConfig(
-        siteId: 'touchgal',
-        siteName: 'TouchGal',
-        openMode: CrossSearchOpenMode.inAppTouchGal,
+        siteId: 'searchgal',
+        siteName: 'SearchGal',
+        openMode: CrossSearchOpenMode.inAppSearchGal,
         keyword: 'サクラノ詩',
-        allowedHost: 'www.touchgal.pro',
+        allowedHost: 'www.searchgal.top',
       );
 
       expect(
-        config.allowsHost(Uri.parse('https://www.touchgal.pro/search')),
+        config.allowsHost(Uri.parse('https://www.searchgal.top/?s=test')),
         isTrue,
       );
       expect(
@@ -219,21 +219,13 @@ void main() {
       );
     });
 
-    test('generates escaped, idempotent scripts with Cloudflare detection', () {
-      final touchGalJs = CrossSearchWebViewInjector.buildTouchGalFunctionBody(
-        keyword: 'A "quote" & \'test\'',
-        idempotencyKey: 'touchgal:k1',
-      );
-      expect(touchGalJs, contains('__vnoraCrossSearchDone'));
-      expect(touchGalJs, contains('HTMLInputElement.prototype'));
-      expect(touchGalJs, contains('MutationObserver'));
-      expect(touchGalJs, contains('cloudflare'));
-
+    test('generates escaped, idempotent script with Cloudflare detection', () {
       final searchGalJs = CrossSearchWebViewInjector.buildSearchGalFunctionBody(
-        keyword: 'サクラノ詩',
+        keyword: 'A "quote" & \'サクラノ詩\'',
         idempotencyKey: 'searchgal:k2',
       );
       expect(searchGalJs, contains('__vnoraCrossSearchDone'));
+      expect(searchGalJs, contains('MutationObserver'));
       expect(searchGalJs, contains('Enter'));
       expect(searchGalJs, contains('cloudflare'));
     });
@@ -286,19 +278,15 @@ void main() {
         'https://www.shinnku.com/search?q=${Uri.encodeQueryComponent('サクラノ詩')}',
       );
 
-      // Tap Chinese candidate chip and test TouchGal WebView injection dispatch.
+      // Tap Chinese candidate chip and verify TouchGal opens in external browser.
       await tester.tap(find.text('樱之诗'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('TouchGal'));
       await tester.pump();
-      expect(webViewCalls.last.$1, 'https://www.touchgal.pro/search');
-      expect(webViewCalls.last.$2.keyword, '樱之诗');
-      expect(
-        webViewCalls.last.$2.openMode,
-        CrossSearchOpenMode.inAppTouchGal,
-      );
+      expect(externalUris.last.toString(), 'https://www.touchgal.pro/search');
+      expect(webViewCalls, isEmpty);
 
-      // Switch to VN ID mode and tap SearchGal.
+      // Switch to VN ID mode and tap SearchGal -> opens in-app WebView.
       await tester.tap(find.text('按 VN 编号搜 (v66374)'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('SearchGal'));

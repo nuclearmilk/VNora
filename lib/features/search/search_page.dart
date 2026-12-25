@@ -641,43 +641,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       appBar: AppBar(
         title: Text(l10n.tr('search')),
         actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 10),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(999),
-              onTap: () => context.push('/image-search'),
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                decoration: BoxDecoration(
-                  color: glass.pillBg,
-                  borderRadius: BorderRadius.circular(999),
-                  border: glass.glassBorder.a > 0.001
-                      ? Border.all(color: glass.glassBorder, width: 1)
-                      : null,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.image_search_rounded,
-                      size: 16,
-                      color: scheme.primary,
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      l10n.tr('imageSearch'),
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: scheme.onSurface,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+          IconButton(
+            icon: const Icon(Icons.image_search_rounded),
+            tooltip: l10n.tr('imageSearch'),
+            onPressed: () => context.push('/image-search'),
           ),
+          const SizedBox(width: 4),
         ],
       ),
       body: Column(

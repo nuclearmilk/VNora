@@ -14,10 +14,6 @@ enum CrossSearchOpenMode {
   /// Open directly in the system external browser via `url_launcher`.
   externalBrowser,
 
-  /// Open in the in-app WebView and inject a React-compatible input & submit
-  /// script for TouchGal.
-  inAppTouchGal,
-
   /// Open in the in-app WebView and inject an Enter/submit trigger for
   /// SearchGal after `?s=` pre-fills the input.
   inAppSearchGal,
@@ -115,7 +111,7 @@ class CrossSearch {
     CrossSearchSite(
       id: 'touchgal',
       name: 'TouchGal',
-      openMode: CrossSearchOpenMode.inAppTouchGal,
+      openMode: CrossSearchOpenMode.externalBrowser,
       urlBuilder: (_) => 'https://www.touchgal.pro/search',
     ),
     CrossSearchSite(

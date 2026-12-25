@@ -98,8 +98,16 @@ class _CrossSearchSheetState extends ConsumerState<CrossSearchSheet> {
     }
     if (site.id == 'touchgal' && keyword.isNotEmpty) {
       // TouchGal does not read search keywords from URL query params; copy the
-      // keyword when forcing external browser so the user can paste right away.
+      // keyword so the user can paste it immediately in the external browser.
       await Clipboard.setData(ClipboardData(text: keyword));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('已复制关键词「$keyword」，正在外部浏览器打开 TouchGal'),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      }
     }
     await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
