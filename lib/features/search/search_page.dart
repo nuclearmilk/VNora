@@ -44,12 +44,14 @@ class SearchPage extends ConsumerStatefulWidget {
     this.initialTarget,
     this.initialDeveloperId,
     this.initialDeveloperName,
+    this.initialQuery,
     this.standalone = false,
   });
 
   final SearchTarget? initialTarget;
   final String? initialDeveloperId;
   final String? initialDeveloperName;
+  final String? initialQuery;
   final bool standalone;
 
   @override
@@ -233,6 +235,14 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _runSearch();
       });
+    } else if (widget.initialQuery != null &&
+        widget.initialQuery!.trim().isNotEmpty) {
+      _target = SearchTarget.vn;
+      _termController.text = widget.initialQuery!.trim();
+      _showAdvanced = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _runSearch();
+      });
     }
   }
 
@@ -244,6 +254,13 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       _target = SearchTarget.vn;
       _termController.clear();
       _devController.text = widget.initialDeveloperId!;
+      _showAdvanced = false;
+      _runSearch();
+    } else if (widget.initialQuery != null &&
+        widget.initialQuery!.trim().isNotEmpty &&
+        widget.initialQuery != oldWidget.initialQuery) {
+      _target = SearchTarget.vn;
+      _termController.text = widget.initialQuery!.trim();
       _showAdvanced = false;
       _runSearch();
     }
@@ -739,6 +756,13 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                           },
                         ),
                         IconButton(
+                          icon: Icon(Icons.image_search_rounded,
+                              size: 20, color: scheme.primary),
+                          tooltip: l10n.tr('imageSearch'),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => context.push('/image-search'),
+                        ),
+                        IconButton(
                           icon: Icon(Icons.search_rounded,
                               size: 20, color: scheme.primary),
                           tooltip: '搜索',
@@ -1198,6 +1222,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   Widget _buildList(int columns) {
     if (_items.isEmpty && !_loading && _error == null) {
+      final l10n = ref.read(l10nProvider);
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1214,6 +1239,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               Text('已有高级筛选条件',
                   style: Theme.of(context).textTheme.bodySmall),
             ],
+            const SizedBox(height: 16),
+            FilledButton.tonalIcon(
+              onPressed: () => context.push('/image-search'),
+              icon: const Icon(Icons.image_search_rounded, size: 18),
+              label: Text(l10n.tr('imageSearch')),
+            ),
           ],
         ),
       );
