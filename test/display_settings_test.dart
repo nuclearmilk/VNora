@@ -37,7 +37,7 @@ void main() {
 
       // Clamp bounds check.
       await notifier.setCoverSizeScale(5.0);
-      expect(notifier.state.coverSizeScale, 1.8);
+      expect(notifier.state.coverSizeScale, 2.5);
       await notifier.setCoverSizeScale(0.1);
       expect(notifier.state.coverSizeScale, 0.6);
 

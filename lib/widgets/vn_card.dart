@@ -160,7 +160,7 @@ class VnCard extends ConsumerWidget {
       enableBlur: false,
       onTap: onTap,
       child: !compactGrid
-          ? buildHorizontal(140)
+          ? buildHorizontal(180)
           : LayoutBuilder(
               builder: (context, constraints) {
                 final useVertical = constraints.maxWidth < 230;
@@ -258,7 +258,7 @@ class _Cover extends StatelessWidget {
         : rawWidth;
     final height = width * (88.0 / 62.0);
     final radius = (14.0 * (width / 62.0)).clamp(10.0, 22.0);
-    final cacheWidth = (width * 3).round().clamp(120, 600);
+    final cacheWidth = (width * 3).round().clamp(120, 750);
     final fallbackBg = Theme.of(context).colorScheme.surfaceContainerHighest;
     if (url == null || url!.isEmpty) {
       return ClipRRect(

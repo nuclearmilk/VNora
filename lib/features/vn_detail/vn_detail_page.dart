@@ -1223,7 +1223,8 @@ class _Section extends StatelessWidget {
 ///  1. the community human-translation mirror (500 VNs per JSON shard),
 ///     which yields hand-edited Chinese descriptions — only consulted while
 ///     the app language is Chinese, since the mirror only holds Chinese;
-///  2. the MyMemory machine-translation API as a fallback.
+///  2. the configured machine-translation engine (Google / Microsoft / MyMemory)
+///     as a fallback.
 /// The active source is shown under the translated text, and the user can
 /// toggle between original and translated views.
 class _DescriptionSection extends ConsumerStatefulWidget {
@@ -1240,6 +1241,7 @@ class _DescriptionSectionState extends ConsumerState<_DescriptionSection> {
   CancelToken? _cancelToken;
   String? _translated;
   bool _humanTranslated = false;
+  String? _sourceLabel;
   bool _translating = false;
   bool _showTranslated = false;
   String? _error;
@@ -1271,9 +1273,17 @@ class _DescriptionSectionState extends ConsumerState<_DescriptionSection> {
                 cancelToken: cancelToken,
               );
       if (!mounted || cancelToken.isCancelled) return;
+      if (!result.succeeded) {
+        setState(() {
+          _error = '所有翻译引擎均不可用，请检查网络或稍后重试';
+          _translating = false;
+        });
+        return;
+      }
       setState(() {
         _translated = result.text;
         _humanTranslated = result.humanTranslated;
+        _sourceLabel = result.sourceLabel;
         _translating = false;
         _showTranslated = true;
       });
@@ -1336,18 +1346,20 @@ class _DescriptionSectionState extends ConsumerState<_DescriptionSection> {
                   .bodyMedium
                   ?.copyWith(height: 1.55),
             ),
-            const SizedBox(height: 10),
-            Divider(height: 1, color: glass.hairlineDivider),
-            const SizedBox(height: 8),
-            Text(
-              _humanTranslated
-                  ? '— 来自 vndbtran 社区人工翻译'
-                  : '— 由 MyMemory API 机器翻译',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    fontStyle: FontStyle.italic,
-                    color: _humanTranslated ? scheme.primary : null,
-                  ),
-            ),
+            if (_humanTranslated || _sourceLabel != null) ...[
+              const SizedBox(height: 10),
+              Divider(height: 1, color: glass.hairlineDivider),
+              const SizedBox(height: 8),
+              Text(
+                _humanTranslated
+                    ? '— 来自 vndbtran 社区人工翻译'
+                    : '— 由 $_sourceLabel',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      fontStyle: FontStyle.italic,
+                      color: _humanTranslated ? scheme.primary : null,
+                    ),
+              ),
+            ],
           ] else
             VndbRichText(
               text: desc,
