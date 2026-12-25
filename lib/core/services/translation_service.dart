@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -42,6 +43,9 @@ class _LruMap<K, V> {
 }
 
 /// Result of a machine-translation call including which engine succeeded.
+///
+/// When all candidate engines fail, [engine] is `null`, [succeeded] is `false`,
+/// and [text] contains the original untranslated input.
 class MachineTranslationResult {
   const MachineTranslationResult({
     required this.text,
@@ -49,13 +53,20 @@ class MachineTranslationResult {
   });
 
   final String text;
-  final TranslationEngine engine;
 
-  String get sourceLabel => switch (engine) {
+  /// The engine that produced [text], or `null` when translation failed.
+  final TranslationEngine? engine;
+
+  /// Whether a machine-translation engine actually translated [text].
+  bool get succeeded => engine != null;
+
+  /// Human-readable source attribution, or `null` when translation failed.
+  String? get sourceLabel => switch (engine) {
         TranslationEngine.google => 'Google 翻译',
         TranslationEngine.microsoft => 'Microsoft 翻译',
         TranslationEngine.mymemory => 'MyMemory 翻译',
         TranslationEngine.auto => '机器翻译',
+        null => null,
       };
 }
 
@@ -67,24 +78,29 @@ class DescriptionTranslation {
     this.engine,
   });
 
-  /// The translated (Chinese) description text.
+  /// The translated (Chinese) description text, or original text on failure.
   final String text;
 
   /// True when the text came from the community human-translation mirror
   /// (vndbtran); false when it was machine-translated.
   final bool humanTranslated;
 
-  /// The machine-translation engine that produced [text], when
-  /// [humanTranslated] is false.
+  /// The machine-translation engine that produced [text], or `null` when
+  /// [humanTranslated] is true or all translation engines failed.
   final TranslationEngine? engine;
 
-  String get sourceLabel {
+  /// Whether either human translation or a machine engine succeeded.
+  bool get succeeded => humanTranslated || engine != null;
+
+  /// Source attribution, or `null` when translation failed.
+  String? get sourceLabel {
     if (humanTranslated) return '社区翻译';
     return switch (engine) {
       TranslationEngine.google => 'Google 翻译',
       TranslationEngine.microsoft => 'Microsoft 翻译',
       TranslationEngine.mymemory => 'MyMemory 翻译',
-      _ => '机器翻译',
+      TranslationEngine.auto => '机器翻译',
+      null => null,
     };
   }
 }
@@ -219,7 +235,7 @@ class _TextChunk {
 /// Multi-engine translation service supporting:
 ///  1. Community human-translation mirror ([VndbtranService]) for VN descriptions,
 ///  2. Google Translate web/Chrome POST endpoint (default primary),
-///  3. Microsoft Edge free translator endpoint (automatic fallback),
+///  3. Microsoft Edge auth-free `translatetext` endpoint (automatic fallback),
 ///  4. MyMemory API (final fallback),
 /// with paragraph-preserving chunking and bounded persistent LRU caching.
 class TranslationService {
@@ -249,9 +265,9 @@ class TranslationService {
             (Dio(
               BaseOptions(
                 baseUrl: 'https://translate.googleapis.com',
-                connectTimeout: const Duration(seconds: 12),
-                sendTimeout: const Duration(seconds: 12),
-                receiveTimeout: const Duration(seconds: 25),
+                connectTimeout: const Duration(seconds: 5),
+                sendTimeout: const Duration(seconds: 5),
+                receiveTimeout: const Duration(seconds: 10),
                 headers: const {
                   'Accept': 'application/json, text/plain, */*',
                   'User-Agent': _browserUserAgent,
@@ -263,9 +279,9 @@ class TranslationService {
         _edgeDio = edgeDio ??
             (Dio(
               BaseOptions(
-                connectTimeout: const Duration(seconds: 12),
-                sendTimeout: const Duration(seconds: 12),
-                receiveTimeout: const Duration(seconds: 25),
+                connectTimeout: const Duration(seconds: 8),
+                sendTimeout: const Duration(seconds: 8),
+                receiveTimeout: const Duration(seconds: 15),
                 headers: const {
                   'Accept': 'application/json, text/plain, */*',
                   'User-Agent': _browserUserAgent,
@@ -290,9 +306,8 @@ class TranslationService {
   static const _browserUserAgent =
       'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
-  static const _edgeAuthUrl = 'https://edge.microsoft.com/translate/auth';
   static const _edgeTranslateUrl =
-      'https://api-edge.cognitive.microsofttranslator.com/translate';
+      'https://edge.microsoft.com/translate/translatetext';
   static const _diskCacheKey = 'machine_translation_cache_v1';
 
   /// Large chunk limit for Google & Microsoft Edge POST requests.
@@ -313,6 +328,9 @@ class TranslationService {
   final TranslationEngine Function()? _engineResolver;
   final bool _legacyMyMemoryOnly;
 
+  @visibleForTesting
+  Dio get googleDio => _googleDio;
+
   /// Bounded LRU cache of machine translations (persisted via [SwrFileStore]).
   final _LruMap<String, MachineTranslationResult> _machineCache = _LruMap(200);
   Timer? _persistTimer;
@@ -320,11 +338,6 @@ class TranslationService {
   // Cooldown timestamps when an engine responds with 429/403 in `auto` mode.
   DateTime? _googleCooldownUntil;
   DateTime? _edgeCooldownUntil;
-
-  // Cached Microsoft Edge JWT token.
-  String? _edgeToken;
-  DateTime? _edgeTokenExpiry;
-  Future<String?>? _edgeTokenInFlight;
 
   void close() {
     _persistTimer?.cancel();
@@ -361,6 +374,15 @@ class TranslationService {
         '${h2.toRadixString(16).padLeft(8, '0')}';
   }
 
+  static TranslationEngine? _concreteEngineFromKey(String? key) {
+    return switch (key) {
+      'google' => TranslationEngine.google,
+      'microsoft' => TranslationEngine.microsoft,
+      'mymemory' => TranslationEngine.mymemory,
+      _ => null,
+    };
+  }
+
   void _loadDiskCache() {
     final prefs = _prefs;
     if (prefs == null) return;
@@ -373,14 +395,11 @@ class TranslationService {
         final v = entry.value;
         if (v is Map<String, dynamic>) {
           final text = v['t']?.toString();
-          final engineKey = v['e']?.toString();
-          if (text != null && text.isNotEmpty) {
+          final engine = _concreteEngineFromKey(v['e']?.toString());
+          if (text != null && text.isNotEmpty && engine != null) {
             _machineCache.put(
               entry.key,
-              MachineTranslationResult(
-                text: text,
-                engine: TranslationEngine.fromKey(engineKey),
-              ),
+              MachineTranslationResult(text: text, engine: engine),
             );
           }
         }
@@ -398,10 +417,11 @@ class TranslationService {
       _persistTimer = null;
       final payload = <String, Map<String, String>>{
         for (final entry in _machineCache.entries)
-          entry.key: {
-            't': entry.value.text,
-            'e': entry.value.engine.key,
-          },
+          if (entry.value.engine != null)
+            entry.key: {
+              't': entry.value.text,
+              'e': entry.value.engine!.key,
+            },
       };
       unawaited(
         SwrFileStore.writeAsync(_diskCacheKey, jsonEncode(payload), prefs),
@@ -428,10 +448,7 @@ class TranslationService {
   static int _measure(String s, {required bool byUtf8Bytes}) =>
       byUtf8Bytes ? _utf8Len(s) : s.length;
 
-  /// Detects when text passed with default `'en'` source language is actually
-  /// predominantly Japanese (kana-heavy) so it still translates cleanly.
-  static String _resolveSourceLang(String text, String requested) {
-    if (requested != 'en' && requested != 'auto') return requested;
+  static bool _isPredominantlyJapanese(String text) {
     var kana = 0;
     var latin = 0;
     for (final rune in text.runes) {
@@ -443,8 +460,16 @@ class TranslationService {
         latin++;
       }
     }
-    if (kana >= 6 && kana > latin) return 'ja';
-    return requested == 'auto' ? 'en' : requested;
+    return kana >= 6 && kana > latin;
+  }
+
+  /// Detects when text passed with default `'en'` source language is actually
+  /// predominantly Japanese (kana-heavy) so it still translates cleanly, while
+  /// preserving explicit `'auto'` for engines that support auto-detection.
+  static String _resolveSourceLang(String text, String requested) {
+    if (requested == 'auto') return 'auto';
+    if (requested == 'en' && _isPredominantlyJapanese(text)) return 'ja';
+    return requested;
   }
 
   static String _googleLang(String code) {
@@ -545,7 +570,8 @@ class TranslationService {
   }
 
   /// Translates [text] and returns both the translated string and the engine
-  /// that produced it.
+  /// that produced it. When every candidate engine fails, returns the original
+  /// text with `engine == null` (`succeeded == false`) without caching.
   Future<MachineTranslationResult> translateWithMeta(
     String text, {
     String sourceLang = 'en',
@@ -554,11 +580,11 @@ class TranslationService {
     CancelToken? cancelToken,
   }) async {
     final trimmed = text.trim();
-    final requestedEngine = _effectiveRequestedEngine(engine);
     if (trimmed.isEmpty) {
-      return MachineTranslationResult(text: '', engine: requestedEngine);
+      return const MachineTranslationResult(text: '', engine: null);
     }
 
+    final requestedEngine = _effectiveRequestedEngine(engine);
     final effectiveSource = _resolveSourceLang(trimmed, sourceLang);
     final cacheKey =
         '${requestedEngine.key}|$effectiveSource|$targetLang|${trimmed.length}|${_stableHash(trimmed)}';
@@ -615,7 +641,7 @@ class TranslationService {
 
     return MachineTranslationResult(
       text: trimmed,
-      engine: chain.first,
+      engine: null,
     );
   }
 
@@ -830,74 +856,7 @@ class TranslationService {
     }
   }
 
-  // ---- Microsoft Edge free translator endpoint ----
-
-  static DateTime _parseJwtExpiry(String token) {
-    final fallback = DateTime.now().add(const Duration(minutes: 8));
-    try {
-      final parts = token.split('.');
-      if (parts.length < 2) return fallback;
-      final normalized = base64Url.normalize(parts[1]);
-      final payload = jsonDecode(utf8.decode(base64Url.decode(normalized)));
-      if (payload is Map<String, dynamic> && payload['exp'] is num) {
-        final exp = DateTime.fromMillisecondsSinceEpoch(
-          (payload['exp'] as num).toInt() * 1000,
-        );
-        return exp.subtract(const Duration(seconds: 60));
-      }
-    } catch (_) {}
-    return fallback;
-  }
-
-  Future<String?> _getEdgeToken({
-    bool forceRefresh = false,
-    CancelToken? cancelToken,
-  }) async {
-    final now = DateTime.now();
-    if (!forceRefresh &&
-        _edgeToken != null &&
-        _edgeTokenExpiry != null &&
-        now.isBefore(_edgeTokenExpiry!)) {
-      return _edgeToken;
-    }
-    if (forceRefresh) {
-      _edgeToken = null;
-      _edgeTokenExpiry = null;
-    }
-
-    final future = _edgeTokenInFlight ??= _fetchEdgeToken().whenComplete(() {
-      _edgeTokenInFlight = null;
-    });
-
-    if (cancelToken != null) {
-      return Future.any<String?>([
-        future,
-        cancelToken.whenCancel.then(
-          (_) => throw DioException.requestCancelled(
-            requestOptions: RequestOptions(path: _edgeAuthUrl),
-            reason: 'cancelled',
-          ),
-        ),
-      ]);
-    }
-    return future;
-  }
-
-  Future<String?> _fetchEdgeToken() async {
-    try {
-      final response = await _edgeDio.get<String>(
-        _edgeAuthUrl,
-        options: Options(responseType: ResponseType.plain),
-      );
-      final token = response.data?.trim();
-      if (token == null || token.isEmpty) return null;
-      _edgeToken = token;
-      _edgeTokenExpiry = _parseJwtExpiry(token);
-      return token;
-    } catch (_) {
-      return null;
-    }
-  }
+  // ---- Microsoft Edge auth-free translatetext endpoint ----
 
   Future<String?> _translateWithMicrosoft(
     String text,
@@ -937,30 +896,19 @@ class TranslationService {
     String sourceLang,
     String targetLang, {
     required bool recordCooldown,
-    bool retriedAuth = false,
     CancelToken? cancelToken,
   }) async {
-    final token = await _getEdgeToken(
-      forceRefresh: retriedAuth,
-      cancelToken: cancelToken,
-    );
-    if (token == null) return null;
-
     try {
       final response = await _edgeDio.post<dynamic>(
         _edgeTranslateUrl,
         queryParameters: {
-          'api-version': '3.0',
           if (sourceLang != 'auto') 'from': _microsoftLang(sourceLang),
           'to': _microsoftLang(targetLang),
-          'profanityAction': 'NoAction',
         },
-        data: [
-          {'Text': chunk},
-        ],
+        data: [chunk],
         options: Options(
           contentType: Headers.jsonContentType,
-          headers: {'Authorization': 'Bearer $token'},
+          responseType: ResponseType.plain,
         ),
         cancelToken: cancelToken,
       );
@@ -981,16 +929,6 @@ class TranslationService {
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel) rethrow;
       final code = e.response?.statusCode;
-      if (code == 401 && !retriedAuth) {
-        return _translateMicrosoftChunk(
-          chunk,
-          sourceLang,
-          targetLang,
-          recordCooldown: recordCooldown,
-          retriedAuth: true,
-          cancelToken: cancelToken,
-        );
-      }
       if (recordCooldown && (code == 429 || code == 403)) {
         _edgeCooldownUntil = DateTime.now().add(const Duration(minutes: 2));
       }
@@ -1008,6 +946,10 @@ class TranslationService {
     String targetLang, {
     CancelToken? cancelToken,
   }) async {
+    // MyMemory requires an explicit source language (does not support `auto`).
+    final effectiveSource = sourceLang == 'auto'
+        ? (_isPredominantlyJapanese(text) ? 'ja' : 'en')
+        : sourceLang;
     final chunks = _splitText(
       text,
       maxLimit: _myMemoryMaxChunkBytes,
@@ -1015,9 +957,10 @@ class TranslationService {
     );
     final results = List<String?>.filled(chunks.length, null);
     var nextIndex = 0;
+    var failed = false;
 
     Future<void> worker() async {
-      while (true) {
+      while (!failed) {
         if (cancelToken?.isCancelled == true) {
           throw DioException.requestCancelled(
             requestOptions: RequestOptions(path: '/get'),
@@ -1026,12 +969,17 @@ class TranslationService {
         }
         final idx = nextIndex++;
         if (idx >= chunks.length) break;
-        results[idx] = await _translateMyMemoryChunk(
+        final translated = await _translateMyMemoryChunk(
           chunks[idx].text,
-          sourceLang,
+          effectiveSource,
           targetLang,
           cancelToken: cancelToken,
         );
+        if (translated == null) {
+          failed = true;
+          break;
+        }
+        results[idx] = translated;
       }
     }
 
@@ -1040,19 +988,8 @@ class TranslationService {
         : _myMemoryMaxConcurrency;
     await Future.wait(List.generate(workerCount, (_) => worker()));
 
-    var anyTranslated = false;
-    final resolved = <String>[];
-    for (var i = 0; i < chunks.length; i++) {
-      final hit = results[i];
-      if (hit != null) {
-        anyTranslated = true;
-        resolved.add(hit);
-      } else {
-        resolved.add(chunks[i].text);
-      }
-    }
-    if (!anyTranslated) return null;
-    return _joinChunks(chunks, resolved);
+    if (failed || results.any((r) => r == null)) return null;
+    return _joinChunks(chunks, results.cast<String>());
   }
 
   Future<String?> _translateMyMemoryChunk(

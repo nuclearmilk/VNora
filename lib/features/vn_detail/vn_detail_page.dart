@@ -1273,6 +1273,13 @@ class _DescriptionSectionState extends ConsumerState<_DescriptionSection> {
                 cancelToken: cancelToken,
               );
       if (!mounted || cancelToken.isCancelled) return;
+      if (!result.succeeded) {
+        setState(() {
+          _error = '所有翻译引擎均不可用，请检查网络或稍后重试';
+          _translating = false;
+        });
+        return;
+      }
       setState(() {
         _translated = result.text;
         _humanTranslated = result.humanTranslated;
@@ -1339,18 +1346,20 @@ class _DescriptionSectionState extends ConsumerState<_DescriptionSection> {
                   .bodyMedium
                   ?.copyWith(height: 1.55),
             ),
-            const SizedBox(height: 10),
-            Divider(height: 1, color: glass.hairlineDivider),
-            const SizedBox(height: 8),
-            Text(
-              _humanTranslated
-                  ? '— 来自 vndbtran 社区人工翻译'
-                  : '— 由 ${_sourceLabel ?? '机器翻译'}',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    fontStyle: FontStyle.italic,
-                    color: _humanTranslated ? scheme.primary : null,
-                  ),
-            ),
+            if (_humanTranslated || _sourceLabel != null) ...[
+              const SizedBox(height: 10),
+              Divider(height: 1, color: glass.hairlineDivider),
+              const SizedBox(height: 8),
+              Text(
+                _humanTranslated
+                    ? '— 来自 vndbtran 社区人工翻译'
+                    : '— 由 $_sourceLabel',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      fontStyle: FontStyle.italic,
+                      color: _humanTranslated ? scheme.primary : null,
+                    ),
+              ),
+            ],
           ] else
             VndbRichText(
               text: desc,

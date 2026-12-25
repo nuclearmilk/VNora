@@ -29,6 +29,7 @@ class _VnReviewsTabState extends ConsumerState<VnReviewsTab>
   final Map<String, MachineTranslationResult> _translatedExcerpts = {};
   final Set<String> _showingTranslatedIds = {};
   final Set<String> _translatingIds = {};
+  final Set<String> _failedIds = {};
   final CancelToken _cancelToken = CancelToken();
 
   @override
@@ -49,11 +50,17 @@ class _VnReviewsTabState extends ConsumerState<VnReviewsTab>
       return;
     }
     if (_translatedExcerpts.containsKey(key)) {
-      setState(() => _showingTranslatedIds.add(key));
+      setState(() {
+        _failedIds.remove(key);
+        _showingTranslatedIds.add(key);
+      });
       return;
     }
     if (_translatingIds.contains(key)) return;
-    setState(() => _translatingIds.add(key));
+    setState(() {
+      _failedIds.remove(key);
+      _translatingIds.add(key);
+    });
     try {
       final translated =
           await ref.read(translationServiceProvider).translateWithMeta(
@@ -63,6 +70,13 @@ class _VnReviewsTabState extends ConsumerState<VnReviewsTab>
                 cancelToken: _cancelToken,
               );
       if (!mounted) return;
+      if (!translated.succeeded) {
+        setState(() {
+          _translatingIds.remove(key);
+          _failedIds.add(key);
+        });
+        return;
+      }
       setState(() {
         _translatedExcerpts[key] = translated;
         _showingTranslatedIds.add(key);
@@ -70,7 +84,10 @@ class _VnReviewsTabState extends ConsumerState<VnReviewsTab>
       });
     } catch (_) {
       if (!mounted) return;
-      setState(() => _translatingIds.remove(key));
+      setState(() {
+        _translatingIds.remove(key);
+        _failedIds.add(key);
+      });
     }
   }
 
@@ -379,7 +396,7 @@ class _VnReviewsTabState extends ConsumerState<VnReviewsTab>
                     height: 1.55,
                   ),
             ),
-            if (translated != null) ...[
+            if (translated != null && translated.sourceLabel != null) ...[
               const SizedBox(height: 4),
               Text(
                 '由 ${translated.sourceLabel}',
@@ -387,6 +404,15 @@ class _VnReviewsTabState extends ConsumerState<VnReviewsTab>
                       fontSize: 10.5,
                       color: scheme.onSurfaceVariant,
                     ),
+              ),
+            ] else if (_failedIds.contains(key)) ...[
+              const SizedBox(height: 4),
+              Text(
+                '翻译失败，请检查网络或稍后重试',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: scheme.error,
+                ),
               ),
             ],
           ],
@@ -490,6 +516,7 @@ class _FullReviewSheetState extends ConsumerState<_FullReviewSheet> {
   MachineTranslationResult? _translated;
   bool _showTranslated = false;
   bool _translating = false;
+  String? _error;
   CancelToken? _cancelToken;
 
   @override
@@ -504,13 +531,19 @@ class _FullReviewSheetState extends ConsumerState<_FullReviewSheet> {
       return;
     }
     if (_translated != null) {
-      setState(() => _showTranslated = true);
+      setState(() {
+        _error = null;
+        _showTranslated = true;
+      });
       return;
     }
     if (_translating) return;
     final token = CancelToken();
     _cancelToken = token;
-    setState(() => _translating = true);
+    setState(() {
+      _error = null;
+      _translating = true;
+    });
     try {
       final result = await widget.translationService.translateWithMeta(
         body,
@@ -519,6 +552,13 @@ class _FullReviewSheetState extends ConsumerState<_FullReviewSheet> {
         cancelToken: token,
       );
       if (!mounted) return;
+      if (!result.succeeded) {
+        setState(() {
+          _error = '翻译失败，请检查网络或稍后重试';
+          _translating = false;
+        });
+        return;
+      }
       setState(() {
         _translated = result;
         _showTranslated = true;
@@ -526,7 +566,10 @@ class _FullReviewSheetState extends ConsumerState<_FullReviewSheet> {
       });
     } catch (_) {
       if (!mounted) return;
-      setState(() => _translating = false);
+      setState(() {
+        _error = '翻译失败，请检查网络或稍后重试';
+        _translating = false;
+      });
     }
   }
 
@@ -641,7 +684,8 @@ class _FullReviewSheetState extends ConsumerState<_FullReviewSheet> {
                                     height: 1.65,
                                   ),
                         ),
-                        if (translated != null) ...[
+                        if (translated != null &&
+                            translated.sourceLabel != null) ...[
                           const SizedBox(height: 12),
                           Divider(height: 1, color: glass.hairlineDivider),
                           const SizedBox(height: 8),
@@ -651,6 +695,16 @@ class _FullReviewSheetState extends ConsumerState<_FullReviewSheet> {
                                 .textTheme
                                 .bodySmall
                                 ?.copyWith(fontStyle: FontStyle.italic),
+                          ),
+                        ],
+                        if (_error != null) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            _error!,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: scheme.error,
+                            ),
                           ),
                         ],
                       ],

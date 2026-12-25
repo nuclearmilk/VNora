@@ -522,6 +522,13 @@ class _CharacterDescriptionSectionState
                 cancelToken: cancelToken,
               );
       if (!mounted || cancelToken.isCancelled) return;
+      if (!result.succeeded) {
+        setState(() {
+          _error = '所有翻译引擎均不可用，请检查网络或稍后重试';
+          _translating = false;
+        });
+        return;
+      }
       setState(() {
         _translated = result.text;
         _sourceLabel = result.sourceLabel;
@@ -571,15 +578,17 @@ class _CharacterDescriptionSectionState
             text: _translated!,
             style: bodyStyle,
           ),
-          const SizedBox(height: 8),
-          Divider(height: 1, color: glass.hairlineDivider),
-          const SizedBox(height: 6),
-          Text(
-            '— 由 ${_sourceLabel ?? '机器翻译'}',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  fontStyle: FontStyle.italic,
-                ),
-          ),
+          if (_sourceLabel != null) ...[
+            const SizedBox(height: 8),
+            Divider(height: 1, color: glass.hairlineDivider),
+            const SizedBox(height: 6),
+            Text(
+              '— 由 $_sourceLabel',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontStyle: FontStyle.italic,
+                  ),
+            ),
+          ],
         ] else
           VndbRichText(
             text: widget.description,

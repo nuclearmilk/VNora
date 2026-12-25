@@ -59,14 +59,16 @@ ResponseBody _plainResponse(String text, {int status = 200}) {
   );
 }
 
-String _makeFakeJwt(int expEpochSeconds) {
-  final header = base64Url.encode(utf8.encode('{"alg":"HS256"}'));
-  final payload = base64Url.encode(utf8.encode('{"exp":$expEpochSeconds}'));
-  return '$header.$payload.sig';
-}
-
 void main() {
   group('Multi-engine TranslationService', () {
+    test('uses tight Google timeouts (5s connect/send, 10s receive)', () {
+      final service = TranslationService();
+      expect(service.googleDio.options.connectTimeout, const Duration(seconds: 5));
+      expect(service.googleDio.options.sendTimeout, const Duration(seconds: 5));
+      expect(service.googleDio.options.receiveTimeout, const Duration(seconds: 10));
+      service.close();
+    });
+
     test('uses Google POST primary, preserves paragraphs, and caches to disk across restarts',
         () async {
       SharedPreferences.setMockInitialValues({});
@@ -112,6 +114,7 @@ void main() {
       final res = await service.translateWithMeta(
         'First paragraph.\n\nSecond paragraph.',
       );
+      expect(res.succeeded, isTrue);
       expect(res.text, '第一段译文。\n\n第二段译文。');
       expect(res.engine, TranslationEngine.google);
       expect(res.sourceLabel, 'Google 翻译');
@@ -137,47 +140,45 @@ void main() {
       final cached = await restartedService.translateWithMeta(
         'First paragraph.\n\nSecond paragraph.',
       );
+      expect(cached.succeeded, isTrue);
       expect(cached.text, '第一段译文。\n\n第二段译文。');
       expect(cached.engine, TranslationEngine.google);
       expect(freshGoogleAdapter.calls, 0);
       restartedService.close();
     });
 
-    test('falls back Google 429 -> Microsoft Edge (with JWT reuse & 401 refresh) -> MyMemory',
+    test('falls back Google 429 -> Edge translatetext (string array, no auth) -> MyMemory',
         () async {
       final googleAdapter = _ScriptedHttpAdapter((options, call) async {
         return _plainResponse('rate limited', status: 429);
       });
 
-      var edgeAuthCalls = 0;
-      var edgeTranslateCalls = 0;
-      var failEdgeCompletely = false;
-      final futureExp =
-          DateTime.now().add(const Duration(minutes: 10)).millisecondsSinceEpoch ~/
-              1000;
-
+      var failEdge = false;
       final edgeAdapter = _ScriptedHttpAdapter((options, call) async {
-        if (options.path.contains('/translate/auth')) {
-          edgeAuthCalls++;
-          return _plainResponse(_makeFakeJwt(futureExp));
-        }
-        edgeTranslateCalls++;
-        if (failEdgeCompletely) {
+        expect(options.method, 'POST');
+        expect(options.uri.host, 'edge.microsoft.com');
+        expect(options.uri.path, '/translate/translatetext');
+        expect(options.headers.containsKey('Authorization'), isFalse);
+        expect(options.queryParameters['to'], 'zh-Hans');
+        // Body must be a JSON string array ["..."], not [{"Text": "..."}].
+        expect(options.data, isA<List<dynamic>>());
+        final bodyList = options.data as List<dynamic>;
+        expect(bodyList, hasLength(1));
+        expect(bodyList.first, isA<String>());
+
+        if (failEdge) {
           return _plainResponse('edge limited', status: 429);
         }
-        // First translate attempt simulates expired token (401), retry succeeds.
-        if (edgeTranslateCalls == 1) {
-          return _plainResponse('unauthorized', status: 401);
-        }
-        expect(options.queryParameters['profanityAction'], 'NoAction');
-        expect(options.queryParameters['to'], 'zh-Hans');
-        return _jsonResponse([
-          {
-            'translations': [
-              {'text': '微软译文结果', 'to': 'zh-Hans'},
-            ],
-          },
-        ]);
+        // Real Edge endpoint returns text/plain containing JSON array.
+        return _plainResponse(
+          jsonEncode([
+            {
+              'translations': [
+                {'text': '微软译文结果', 'to': 'zh-Hans'},
+              ],
+            },
+          ]),
+        );
       });
 
       final myMemoryAdapter = _ScriptedHttpAdapter((options, call) async {
@@ -196,27 +197,123 @@ void main() {
         engineResolver: () => TranslationEngine.auto,
       );
 
-      // 1. Google returns 429 -> falls back to Edge -> 401 refreshes token -> succeeds!
+      // 1. Google returns 429 -> falls back directly to auth-free Edge translatetext.
       final first = await service.translateWithMeta('A dark mystery story.');
+      expect(first.succeeded, isTrue);
       expect(first.text, '微软译文结果');
       expect(first.engine, TranslationEngine.microsoft);
       expect(first.sourceLabel, 'Microsoft 翻译');
       expect(googleAdapter.calls, 1);
-      expect(edgeAuthCalls, 2); // initial fetch + 401 refresh
-      expect(edgeTranslateCalls, 2);
+      expect(edgeAdapter.calls, 1);
+      expect(edgeAdapter.requests.first.queryParameters['from'], 'en');
 
-      // 2. While Google is in cooldown, next call skips Google and reuses cached Edge JWT!
-      final second = await service.translateWithMeta('Another VN review.');
+      // 2. While Google is in cooldown, explicit sourceLang='auto' omits `from` on Edge.
+      final second = await service.translateWithMeta(
+        'Another VN review.',
+        sourceLang: 'auto',
+      );
+      expect(second.succeeded, isTrue);
       expect(second.engine, TranslationEngine.microsoft);
       expect(googleAdapter.calls, 1); // still 1 (cooldown active)
-      expect(edgeAuthCalls, 2); // reused cached JWT!
+      expect(edgeAdapter.calls, 2);
+      expect(edgeAdapter.requests[1].queryParameters.containsKey('from'), isFalse);
+      expect(edgeAdapter.requests[1].queryParameters['to'], 'zh-Hans');
 
-      // 3. When Edge also fails, falls back cleanly to MyMemory!
-      failEdgeCompletely = true;
+      // 3. When Edge also fails, falls back cleanly to MyMemory.
+      failEdge = true;
       final third = await service.translateWithMeta('Third fallback test.');
+      expect(third.succeeded, isTrue);
       expect(third.text, '兜底 MyMemory 译文');
       expect(third.engine, TranslationEngine.mymemory);
       expect(myMemoryAdapter.calls, 1);
+
+      service.close();
+    });
+
+    test('rejects partial MyMemory chunk failure without returning mixed text or caching',
+        () async {
+      final para1 = 'A' * 300;
+      final para2 = 'B' * 300;
+      final twoChunks = '$para1\n\n$para2';
+
+      var failSecondChunk = true;
+      final myMemoryAdapter = _ScriptedHttpAdapter((options, call) async {
+        final q = options.queryParameters['q']?.toString() ?? '';
+        if (q.startsWith('B') && failSecondChunk) {
+          return _jsonResponse({
+            'responseStatus': 200,
+            'quotaFinished': true,
+            'responseData': {
+              'translatedText': 'MYMEMORY WARNING: QUOTA EXCEEDED',
+            },
+          });
+        }
+        return _jsonResponse({
+          'responseStatus': 200,
+          'responseData': {'translatedText': q.startsWith('A') ? '第一段' : '第二段'},
+        });
+      });
+
+      final service = TranslationService(
+        dio: Dio(BaseOptions(baseUrl: 'https://api.mymemory.translated.net'))
+          ..httpClientAdapter = myMemoryAdapter,
+        googleDio: Dio()..httpClientAdapter = _ScriptedHttpAdapter((_, __) async => _plainResponse('err', status: 500)),
+        edgeDio: Dio()..httpClientAdapter = _ScriptedHttpAdapter((_, __) async => _plainResponse('err', status: 500)),
+        engineResolver: () => TranslationEngine.mymemory,
+      );
+
+      // Partial chunk failure must fail the whole translation (not return mixed text) and not cache.
+      final failedRes = await service.translateWithMeta(twoChunks);
+      expect(failedRes.succeeded, isFalse);
+      expect(failedRes.engine, isNull);
+      expect(failedRes.sourceLabel, isNull);
+      expect(failedRes.text, twoChunks);
+
+      // Once all chunks succeed, retry must hit network (not cached) and return complete translation.
+      failSecondChunk = false;
+      final okRes = await service.translateWithMeta(twoChunks);
+      expect(okRes.succeeded, isTrue);
+      expect(okRes.engine, TranslationEngine.mymemory);
+      expect(okRes.text, '第一段\n\n第二段');
+
+      service.close();
+    });
+
+    test('marks translation failed (engine == null, sourceLabel == null) when all engines fail',
+        () async {
+      final failAdapter = _ScriptedHttpAdapter((_, __) async {
+        return _plainResponse('service unavailable', status: 503);
+      });
+
+      final service = TranslationService(
+        dio: Dio(BaseOptions(baseUrl: 'https://api.mymemory.translated.net'))
+          ..httpClientAdapter = failAdapter,
+        googleDio: Dio(BaseOptions(baseUrl: 'https://translate.googleapis.com'))
+          ..httpClientAdapter = failAdapter,
+        edgeDio: Dio()..httpClientAdapter = failAdapter,
+        engineResolver: () => TranslationEngine.auto,
+      );
+
+      final result = await service.translateWithMeta('Untranslatable right now.');
+      expect(result.succeeded, isFalse);
+      expect(result.engine, isNull);
+      expect(result.sourceLabel, isNull);
+      expect(result.text, 'Untranslatable right now.');
+
+      final descRes = await service.translateVnDescription(
+        'v999999',
+        'Untranslatable description.',
+        useHumanTranslation: false,
+      );
+      expect(descRes.succeeded, isFalse);
+      expect(descRes.humanTranslated, isFalse);
+      expect(descRes.engine, isNull);
+      expect(descRes.sourceLabel, isNull);
+
+      // Failed result must not be cached — calling again retries the chain.
+      final callsBeforeRetry = failAdapter.calls;
+      await service.translateWithMeta('Untranslatable right now.');
+      expect(failAdapter.calls, greaterThan(callsBeforeRetry));
 
       service.close();
     });
@@ -242,6 +339,7 @@ void main() {
       );
 
       final res = await service.translateWithMeta('これは日本語の説明文です。');
+      expect(res.succeeded, isTrue);
       expect(res.text, '这是一段日语简介。');
       expect(res.engine, TranslationEngine.google);
       service.close();
@@ -307,7 +405,7 @@ void main() {
       );
       await tester.pump();
 
-      // 62 * 2.5 = 155 <= 600 * 0.42 (252), height = 88 * 2.5 = 220.
+      // 62 * 2.5 = 155 <= 180 single-column cap, height = 88 * 2.5 = 220.
       final iconFinder = find.byIcon(Icons.image_outlined);
       final container = tester.widget<Container>(
         find.ancestor(of: iconFinder, matching: find.byType(Container)).first,
