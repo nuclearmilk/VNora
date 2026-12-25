@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../constants/app_constants.dart';
 import '../providers/auth_provider.dart';
 import '../providers/theme_provider.dart';
+import '../services/cross_search_webview_injector.dart';
 import '../../features/about/about_page.dart';
 import '../../features/follows/follow_list_page.dart';
 import '../../features/friends/friends_page.dart';
@@ -316,7 +317,14 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) {
           final url = state.uri.queryParameters['url'] ?? AppConstants.siteBaseUrl;
           final title = state.uri.queryParameters['title'];
-          return WebViewPage(url: url, title: title);
+          final crossConfig = state.extra is CrossSearchWebViewConfig
+              ? state.extra as CrossSearchWebViewConfig
+              : null;
+          return WebViewPage(
+            url: url,
+            title: title,
+            crossSearchConfig: crossConfig,
+          );
         },
       ),
     ],

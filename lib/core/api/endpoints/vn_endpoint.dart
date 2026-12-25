@@ -24,7 +24,7 @@ class VnEndpoint extends BaseEndpoint<Vn> {
   /// Full set of fields used on the VN detail page (unused `va` & `editions`
   /// arrays omitted to cut payload size and JSON parsing overhead).
   static const String detailFields =
-      'title, alttitle, titles{lang,title,main}, aliases, olang, devstatus,'
+      'title, alttitle, titles{lang,title,latin,main}, aliases, olang, devstatus,'
       'released, languages, platforms, image{id,url,thumbnail,sexual,violence},'
       'length, length_minutes, length_votes, description, rating, votecount,'
       'screenshots{id,url,thumbnail,sexual,violence},'

@@ -638,7 +638,17 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final columns = prefs.$3;
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.tr('search'))),
+      appBar: AppBar(
+        title: Text(l10n.tr('search')),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.image_search_rounded),
+            tooltip: l10n.tr('imageSearch'),
+            onPressed: () => context.push('/image-search'),
+          ),
+          const SizedBox(width: 4),
+        ],
+      ),
       body: Column(
         children: [
           ValueListenableBuilder<bool>(
@@ -754,13 +764,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                               },
                             );
                           },
-                        ),
-                        IconButton(
-                          icon: Icon(Icons.image_search_rounded,
-                              size: 20, color: scheme.primary),
-                          tooltip: l10n.tr('imageSearch'),
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => context.push('/image-search'),
                         ),
                         IconButton(
                           icon: Icon(Icons.search_rounded,
@@ -1222,7 +1225,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   Widget _buildList(int columns) {
     if (_items.isEmpty && !_loading && _error == null) {
-      final l10n = ref.read(l10nProvider);
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1239,12 +1241,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               Text('已有高级筛选条件',
                   style: Theme.of(context).textTheme.bodySmall),
             ],
-            const SizedBox(height: 16),
-            FilledButton.tonalIcon(
-              onPressed: () => context.push('/image-search'),
-              icon: const Icon(Icons.image_search_rounded, size: 18),
-              label: Text(l10n.tr('imageSearch')),
-            ),
           ],
         ),
       );

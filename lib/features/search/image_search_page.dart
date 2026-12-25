@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -10,6 +12,7 @@ import '../../core/l10n/app_localizations.dart';
 import '../../core/models/vn.dart';
 import '../../core/providers/endpoints_provider.dart';
 import '../../core/providers/theme_provider.dart';
+import '../../core/services/image_search_history_service.dart';
 import '../../core/services/image_search_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/title_resolver.dart';
@@ -48,7 +51,7 @@ class _MatchedWork {
 }
 
 /// Reverse image search page powered by AnimeTrace (default model only) and
-/// mapped to VNDB entries via `/vn` search.
+/// mapped to VNDB entries via `/vn` search, with local recognition history.
 class ImageSearchPage extends ConsumerStatefulWidget {
   const ImageSearchPage({
     super.key,
@@ -75,6 +78,7 @@ class _ImageSearchPageState extends ConsumerState<ImageSearchPage> {
   String? _errorText;
   bool _aiGenerated = false;
   List<_MatchedWork> _matches = const [];
+  DateTime? _viewingHistoryTime;
 
   int _generation = 0;
   CancelToken? _cancelToken;
@@ -103,6 +107,7 @@ class _ImageSearchPageState extends ConsumerState<ImageSearchPage> {
       _errorText = null;
       _aiGenerated = false;
       _matches = const [];
+      _viewingHistoryTime = null;
     });
   }
 
@@ -170,6 +175,7 @@ class _ImageSearchPageState extends ConsumerState<ImageSearchPage> {
       _errorText = null;
       _aiGenerated = false;
       _matches = const [];
+      _viewingHistoryTime = null;
     });
 
     try {
@@ -187,6 +193,14 @@ class _ImageSearchPageState extends ConsumerState<ImageSearchPage> {
           _matches = const [];
           _phase = _SearchPhase.done;
         });
+        unawaited(
+          ref.read(imageSearchHistoryProvider.notifier).record(
+                imageBytes: bytes,
+                filename: filename,
+                result: result,
+                matchedWorks: const [],
+              ),
+        );
         return;
       }
 
@@ -202,6 +216,17 @@ class _ImageSearchPageState extends ConsumerState<ImageSearchPage> {
         _matches = matched;
         _phase = _SearchPhase.done;
       });
+
+      unawaited(
+        ref.read(imageSearchHistoryProvider.notifier).record(
+              imageBytes: bytes,
+              filename: filename,
+              result: result,
+              matchedWorks: [
+                for (final m in matched) (work: m.work, vns: m.vns),
+              ],
+            ),
+      );
     } on DioException catch (e) {
       if (CancelToken.isCancel(e) || e.type == DioExceptionType.cancel) {
         return;
@@ -226,6 +251,41 @@ class _ImageSearchPageState extends ConsumerState<ImageSearchPage> {
         _phase = _SearchPhase.error;
         _errorText = l10n.tr('imageSearchErrorGeneric');
       });
+    }
+  }
+
+  Future<void> _restoreHistoryEntry(ImageSearchHistoryEntry entry) async {
+    _invalidateActiveTask();
+    final gen = _generation;
+    final bytes = await ImageSearchHistoryNotifier.readImageBytes(entry);
+    if (!mounted || _generation != gen) return;
+    setState(() {
+      _imageBytes = bytes;
+      _imageFilename = entry.filename;
+      _aiGenerated = entry.aiGenerated;
+      _errorText = null;
+      _viewingHistoryTime = entry.createdAt;
+      _matches = [
+        for (final w in entry.works)
+          _MatchedWork(
+            work: w.toRecognizedWork(),
+            vns: [for (final v in w.vns) v.toVn()],
+          ),
+      ];
+      _phase = _SearchPhase.done;
+    });
+  }
+
+  Future<void> _openHistorySheet() async {
+    final selected = await showModalBottomSheet<ImageSearchHistoryEntry>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => const _ImageSearchHistorySheet(),
+    );
+    if (selected != null && mounted) {
+      await _restoreHistoryEntry(selected);
     }
   }
 
@@ -341,12 +401,27 @@ class _ImageSearchPageState extends ConsumerState<ImageSearchPage> {
     final l10n = ref.watch(l10nProvider);
     final titleMode =
         ref.watch(themeNotifierProvider.select((s) => s.titleDisplay));
+    final historyCount =
+        ref.watch(imageSearchHistoryProvider.select((list) => list.length));
     final scheme = Theme.of(context).colorScheme;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     return Scaffold(
       appBar: AppBar(
         title: Text(l10n.tr('imageSearch')),
+        actions: [
+          IconButton(
+            tooltip: l10n.tr('imageSearchHistory'),
+            onPressed: _openHistorySheet,
+            icon: historyCount > 0
+                ? Badge.count(
+                    count: historyCount,
+                    child: const Icon(Icons.history_rounded),
+                  )
+                : const Icon(Icons.history_rounded),
+          ),
+          const SizedBox(width: 4),
+        ],
       ),
       body: ListView(
         padding: EdgeInsets.fromLTRB(16, 12, 16, bottomInset + 28),
@@ -357,6 +432,39 @@ class _ImageSearchPageState extends ConsumerState<ImageSearchPage> {
                   color: scheme.onSurfaceVariant,
                 ),
           ),
+          if (_viewingHistoryTime != null) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Icon(Icons.history_rounded,
+                    size: 15, color: scheme.primary),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    l10n.tr(
+                      'imageSearchHistoryViewing',
+                      params: {'time': _formatHistoryTime(_viewingHistoryTime!)},
+                    ),
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                          color: scheme.primary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                  ),
+                ),
+                if (_imageBytes != null)
+                  TextButton.icon(
+                    onPressed: _isBusy
+                        ? null
+                        : () => _runRecognition(_imageBytes!, _imageFilename),
+                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                    label: Text(l10n.tr('imageSearchReRecognize')),
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: 14),
           if (_imageBytes == null)
             _buildPickZone(context, l10n)
@@ -739,7 +847,8 @@ class _ImageSearchPageState extends ConsumerState<ImageSearchPage> {
     final year = vn.released != null && vn.released!.length >= 4
         ? vn.released!.substring(0, 4)
         : null;
-    final rating = vn.rating != null ? (vn.rating! / 10).toStringAsFixed(2) : null;
+    final rating =
+        vn.rating != null ? (vn.rating! / 10).toStringAsFixed(2) : null;
 
     return Material(
       color: glass.pillBg.withValues(alpha: 0.55),
@@ -860,6 +969,220 @@ class _ImageSearchPageState extends ConsumerState<ImageSearchPage> {
       ),
     );
   }
+}
+
+class _ImageSearchHistorySheet extends ConsumerWidget {
+  const _ImageSearchHistorySheet();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = ref.watch(l10nProvider);
+    final history = ref.watch(imageSearchHistoryProvider);
+    final scheme = Theme.of(context).colorScheme;
+    final glass = AppGlassTheme.of(context);
+    final maxHeight = MediaQuery.sizeOf(context).height * 0.78;
+
+    return Container(
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      decoration: BoxDecoration(
+        color: scheme.surface.withValues(alpha: glass.isLight ? 0.96 : 0.94),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        border: Border(
+          top: BorderSide(color: glass.glassBorder, width: 1),
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const SizedBox(height: 10),
+          Container(
+            width: 36,
+            height: 4,
+            decoration: BoxDecoration(
+              color: scheme.onSurfaceVariant.withValues(alpha: 0.3),
+              borderRadius: BorderRadius.circular(999),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 12, 10, 8),
+            child: Row(
+              children: [
+                Icon(Icons.history_rounded, size: 20, color: scheme.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    l10n.tr('imageSearchHistory'),
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                  ),
+                ),
+                if (history.isNotEmpty)
+                  TextButton(
+                    onPressed: () =>
+                        ref.read(imageSearchHistoryProvider.notifier).clear(),
+                    child: Text(l10n.tr('imageSearchHistoryClear')),
+                  ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          if (history.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.history_toggle_off_rounded,
+                    size: 40,
+                    color: scheme.onSurfaceVariant.withValues(alpha: 0.65),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    l10n.tr('imageSearchHistoryEmpty'),
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                  ),
+                ],
+              ),
+            )
+          else
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                padding: EdgeInsets.fromLTRB(
+                  14,
+                  10,
+                  14,
+                  MediaQuery.paddingOf(context).bottom + 18,
+                ),
+                itemCount: history.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 10),
+                itemBuilder: (context, index) {
+                  final entry = history[index];
+                  final primaryWork = entry.works.isNotEmpty
+                      ? entry.works.first.name
+                      : l10n.tr('imageSearchNoResult');
+                  final subtitle = entry.works.isNotEmpty
+                      ? [
+                          l10n.tr(
+                            'imageSearchWorksFound',
+                            params: {'count': '${entry.works.length}'},
+                          ),
+                          if (entry.works.first.characters.isNotEmpty)
+                            entry.works.first.characters.join('、'),
+                        ].join(' · ')
+                      : entry.filename;
+
+                  return GlassCard(
+                    enableBlur: false,
+                    borderRadius: 16,
+                    padding: const EdgeInsets.all(10),
+                    onTap: () => Navigator.of(context).pop(entry),
+                    child: Row(
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: SizedBox(
+                            width: 56,
+                            height: 56,
+                            child: entry.imagePath.isNotEmpty
+                                ? Image.file(
+                                    File(entry.imagePath),
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, __, ___) =>
+                                        _HistoryThumbFallback(scheme: scheme),
+                                  )
+                                : _HistoryThumbFallback(scheme: scheme),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                primaryWork,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodyMedium
+                                    ?.copyWith(fontWeight: FontWeight.w600),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                subtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(color: scheme.onSurfaceVariant),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                _formatHistoryTime(entry.createdAt),
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .labelSmall
+                                    ?.copyWith(
+                                      color: scheme.onSurfaceVariant
+                                          .withValues(alpha: 0.8),
+                                    ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          icon: Icon(
+                            Icons.delete_outline_rounded,
+                            size: 20,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                          onPressed: () => ref
+                              .read(imageSearchHistoryProvider.notifier)
+                              .remove(entry.id),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HistoryThumbFallback extends StatelessWidget {
+  const _HistoryThumbFallback({required this.scheme});
+
+  final ColorScheme scheme;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: scheme.surfaceContainerHighest,
+      alignment: Alignment.center,
+      child: Icon(
+        Icons.image_outlined,
+        size: 22,
+        color: scheme.onSurfaceVariant,
+      ),
+    );
+  }
+}
+
+String _formatHistoryTime(DateTime dt) {
+  final m = dt.month.toString().padLeft(2, '0');
+  final d = dt.day.toString().padLeft(2, '0');
+  final hh = dt.hour.toString().padLeft(2, '0');
+  final mm = dt.minute.toString().padLeft(2, '0');
+  return '$m-$d $hh:$mm';
 }
 
 class _OverlayPillButton extends StatelessWidget {

@@ -29,7 +29,9 @@ import '../../widgets/glass_surface.dart';
 import '../../widgets/nsf_image.dart';
 import '../../widgets/section_header.dart';
 import '../../widgets/vndb_icons.dart';
+import '../../core/l10n/app_localizations.dart';
 import '../../widgets/vndb_rich_text.dart';
+import 'cross_search_sheet.dart';
 import 'length_vote_page.dart';
 import 'list_edit_dialog.dart';
 import 'vn_reviews_tab.dart';
@@ -185,11 +187,44 @@ class _VnDetailViewState extends ConsumerState<_VnDetailView>
             tooltip: '返回',
           ),
           actions: [
-            IconButton(
+            PopupMenuButton<String>(
               icon: Icon(Icons.share_rounded,
                   size: 21, color: scheme.onSurface),
-              onPressed: () => _shareVn(context, vn),
               tooltip: '分享',
+              onSelected: (value) {
+                if (value == 'copy_link') {
+                  _shareVn(context, vn);
+                } else if (value == 'cross_search') {
+                  showCrossSearchSheet(context, vn);
+                }
+              },
+              itemBuilder: (ctx) {
+                final l10n = ref.read(l10nProvider);
+                return [
+                  PopupMenuItem<String>(
+                    value: 'copy_link',
+                    child: Row(
+                      children: [
+                        Icon(Icons.link_rounded,
+                            size: 18, color: scheme.primary),
+                        const SizedBox(width: 10),
+                        Text(l10n.tr('copyVnLink')),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem<String>(
+                    value: 'cross_search',
+                    child: Row(
+                      children: [
+                        Icon(Icons.travel_explore_rounded,
+                            size: 18, color: scheme.primary),
+                        const SizedBox(width: 10),
+                        Text(l10n.tr('crossSearchExternalMenu')),
+                      ],
+                    ),
+                  ),
+                ];
+              },
             ),
             const SizedBox(width: 6),
           ],
