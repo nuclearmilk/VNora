@@ -607,10 +607,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       ),
                       Slider(
                         value: (_coverScalePreview ?? theme.coverSizeScale)
-                            .clamp(0.6, 1.8),
+                            .clamp(0.6, 2.5),
                         min: 0.6,
-                        max: 1.8,
-                        divisions: 24,
+                        max: 2.5,
+                        divisions: 38,
                         label:
                             '${((_coverScalePreview ?? theme.coverSizeScale) * 100).round()}%',
                         onChanged: (v) =>
@@ -629,7 +629,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                               style: Theme.of(context).textTheme.bodySmall),
                           Text('默认 100%',
                               style: Theme.of(context).textTheme.bodySmall),
-                          Text('180%',
+                          Text('250%',
                               style: Theme.of(context).textTheme.bodySmall),
                         ],
                       ),
@@ -707,6 +707,29 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   onChanged: (l) {
                     if (l != null) {
                       ref.read(localeNotifierProvider.notifier).setLocale(l);
+                    }
+                  },
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.translate_rounded),
+                title: const Text('机翻引擎'),
+                subtitle: Text(theme.translationEngine.description),
+                trailing: DropdownButton<TranslationEngine>(
+                  value: theme.translationEngine,
+                  underline: const SizedBox(),
+                  items: [
+                    for (final engine in TranslationEngine.values)
+                      DropdownMenuItem(
+                        value: engine,
+                        child: Text(engine.label),
+                      ),
+                  ],
+                  onChanged: (engine) {
+                    if (engine != null) {
+                      ref
+                          .read(themeNotifierProvider.notifier)
+                          .setTranslationEngine(engine);
                     }
                   },
                 ),

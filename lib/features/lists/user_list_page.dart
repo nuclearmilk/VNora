@@ -1192,7 +1192,7 @@ class _ListEntryTile extends ConsumerWidget {
               : (coverW > maxWidth * 0.42 ? maxWidth * 0.42 : coverW));
       final effectiveH = effectiveW * (80.0 / 56.0);
       final effectiveRadius = (14.0 * (effectiveW / 56.0)).clamp(10.0, 22.0);
-      final effectiveCacheW = (effectiveW * 3).round().clamp(112, 560);
+      final effectiveCacheW = (effectiveW * 3).round().clamp(112, 720);
 
       final coverWidget = vn?.image?.thumbnail != null
           ? ClipRRect(

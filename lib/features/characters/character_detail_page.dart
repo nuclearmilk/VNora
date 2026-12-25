@@ -478,6 +478,7 @@ class _CharacterDescriptionSectionState
     extends ConsumerState<_CharacterDescriptionSection> {
   CancelToken? _cancelToken;
   String? _translated;
+  String? _sourceLabel;
   bool _translating = false;
   bool _showTranslated = false;
   String? _error;
@@ -489,6 +490,7 @@ class _CharacterDescriptionSectionState
       _cancelToken?.cancel();
       _cancelToken = null;
       _translated = null;
+      _sourceLabel = null;
       _translating = false;
       _showTranslated = false;
       _error = null;
@@ -512,15 +514,17 @@ class _CharacterDescriptionSectionState
       _error = null;
     });
     try {
-      final result = await ref.read(translationServiceProvider).translate(
-            desc,
-            sourceLang: 'en',
-            targetLang: 'zh',
-            cancelToken: cancelToken,
-          );
+      final result =
+          await ref.read(translationServiceProvider).translateWithMeta(
+                desc,
+                sourceLang: 'en',
+                targetLang: 'zh',
+                cancelToken: cancelToken,
+              );
       if (!mounted || cancelToken.isCancelled) return;
       setState(() {
-        _translated = result;
+        _translated = result.text;
+        _sourceLabel = result.sourceLabel;
         _translating = false;
         _showTranslated = true;
       });
@@ -571,7 +575,7 @@ class _CharacterDescriptionSectionState
           Divider(height: 1, color: glass.hairlineDivider),
           const SizedBox(height: 6),
           Text(
-            '— 由 MyMemory API 机器翻译',
+            '— 由 ${_sourceLabel ?? '机器翻译'}',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   fontStyle: FontStyle.italic,
                 ),

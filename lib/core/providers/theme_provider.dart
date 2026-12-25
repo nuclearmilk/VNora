@@ -55,6 +55,50 @@ enum HorizontalSwipeMode {
   mainPages,
 }
 
+/// Preferred machine-translation engine used when community human translations
+/// are unavailable (or for character bios and reviews).
+enum TranslationEngine {
+  /// Try Google Translate first, then fall back to Microsoft Edge and MyMemory.
+  auto(
+    'auto',
+    '自动（Google 优先）',
+    '优先 Google 翻译，超时或限频时自动切换 Microsoft / MyMemory',
+  ),
+
+  /// Unofficial Google Translate web/Chrome endpoint (POST).
+  google(
+    'google',
+    'Google 翻译',
+    '单次字数大、保留段落换行，需可访问 Google 网络',
+  ),
+
+  /// Unofficial Microsoft Edge browser translator endpoint.
+  microsoft(
+    'microsoft',
+    'Microsoft 翻译',
+    'Edge 内置同款免费接口，免 Key、直连友好',
+  ),
+
+  /// Legacy MyMemory anonymous free API (~5,000 chars/day per IP).
+  mymemory(
+    'mymemory',
+    'MyMemory',
+    '传统免费接口（约 5000 字符/天限制）',
+  );
+
+  const TranslationEngine(this.key, this.label, this.description);
+  final String key;
+  final String label;
+  final String description;
+
+  static TranslationEngine fromKey(String? key) {
+    for (final v in values) {
+      if (v.key == key) return v;
+    }
+    return TranslationEngine.auto;
+  }
+}
+
 /// Predefined list tab descriptors shared between Settings and UserListPage.
 class ListTabDef {
   const ListTabDef(this.key, this.label, this.labelId, this.icon);
@@ -142,6 +186,7 @@ class ThemeSettings {
     this.coverSizeScale = 1.0,
     this.tabletMode = false,
     this.vnCardColumns = 1,
+    this.translationEngine = TranslationEngine.auto,
   });
 
   final Color seedColor;
@@ -238,6 +283,10 @@ class ThemeSettings {
   /// Effective column count for VN card lists (`1` whenever [tabletMode] is off).
   int get effectiveVnCardColumns => tabletMode ? vnCardColumns : 1;
 
+  /// Preferred machine-translation engine when community human translations are
+  /// unavailable.
+  final TranslationEngine translationEngine;
+
   /// Effective descending direction for [field] (defaults to `true`).
   bool isListSortReverse(String field) => listSortReverseMap[field] ?? true;
 
@@ -284,6 +333,7 @@ class ThemeSettings {
     double? coverSizeScale,
     bool? tabletMode,
     int? vnCardColumns,
+    TranslationEngine? translationEngine,
   }) {
     return ThemeSettings(
       seedColor: seedColor ?? this.seedColor,
@@ -319,6 +369,7 @@ class ThemeSettings {
       coverSizeScale: coverSizeScale ?? this.coverSizeScale,
       tabletMode: tabletMode ?? this.tabletMode,
       vnCardColumns: vnCardColumns ?? this.vnCardColumns,
+      translationEngine: translationEngine ?? this.translationEngine,
     );
   }
 }
@@ -358,6 +409,7 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
   static const _keyCoverSizeScale = 'cover_size_scale';
   static const _keyTabletMode = 'tablet_mode';
   static const _keyVnCardColumns = 'vn_card_columns';
+  static const _keyTranslationEngine = 'translation_engine';
 
   static ThemeSettings _readInitial(SharedPreferences prefs) {
     final seed = prefs.getInt(_keySeed);
@@ -389,6 +441,7 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     final coverSizeScale = prefs.getDouble(_keyCoverSizeScale);
     final tabletMode = prefs.getBool(_keyTabletMode);
     final vnCardColumns = prefs.getInt(_keyVnCardColumns);
+    final translationEngineStr = prefs.getString(_keyTranslationEngine);
 
     return ThemeSettings(
       seedColor: seed == null
@@ -435,9 +488,10 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
       showDetailReviewsTab: showDetailReviewsTab ?? false,
       showListReleaseDateAfterIcons: showListReleaseDateAfterIcons ?? true,
       enableCustomCoverSize: enableCustomCoverSize ?? false,
-      coverSizeScale: (coverSizeScale ?? 1.0).clamp(0.6, 1.8),
+      coverSizeScale: (coverSizeScale ?? 1.0).clamp(0.6, 2.5),
       tabletMode: tabletMode ?? false,
       vnCardColumns: _normalizeVnCardColumns(vnCardColumns),
+      translationEngine: TranslationEngine.fromKey(translationEngineStr),
     );
   }
 
@@ -758,7 +812,7 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
   }
 
   Future<void> setCoverSizeScale(double value, {bool persist = true}) async {
-    final clamped = value.clamp(0.6, 1.8);
+    final clamped = value.clamp(0.6, 2.5);
     state = state.copyWith(coverSizeScale: clamped);
     if (persist) {
       await _prefs.setDouble(_keyCoverSizeScale, clamped);
@@ -774,6 +828,11 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     final normalized = _normalizeVnCardColumns(columns);
     state = state.copyWith(vnCardColumns: normalized);
     await _prefs.setInt(_keyVnCardColumns, normalized);
+  }
+
+  Future<void> setTranslationEngine(TranslationEngine engine) async {
+    state = state.copyWith(translationEngine: engine);
+    await _prefs.setString(_keyTranslationEngine, engine.key);
   }
 
   String _ext(String path) {

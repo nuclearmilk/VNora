@@ -278,7 +278,7 @@ class _HistoryTile extends ConsumerWidget {
     final coverW = 52.0 * coverScale;
     final coverH = 74.0 * coverScale;
     final coverRadius = (12.0 * coverScale).clamp(8.0, 20.0);
-    final cacheW = (coverW * 3).round().clamp(100, 560);
+    final cacheW = (coverW * 3).round().clamp(100, 720);
     return Dismissible(
       key: ValueKey('history_${vn.id}'),
       direction: DismissDirection.endToStart,

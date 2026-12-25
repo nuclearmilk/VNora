@@ -26,7 +26,7 @@ class _VnReviewsTabState extends ConsumerState<VnReviewsTab>
     with AutomaticKeepAliveClientMixin {
   ReviewLengthFilter _filter = ReviewLengthFilter.all;
   final Set<String> _revealedSpoilers = {};
-  final Map<String, String> _translatedExcerpts = {};
+  final Map<String, MachineTranslationResult> _translatedExcerpts = {};
   final Set<String> _showingTranslatedIds = {};
   final Set<String> _translatingIds = {};
   final CancelToken _cancelToken = CancelToken();
@@ -56,7 +56,7 @@ class _VnReviewsTabState extends ConsumerState<VnReviewsTab>
     setState(() => _translatingIds.add(key));
     try {
       final translated =
-          await ref.read(translationServiceProvider).translate(
+          await ref.read(translationServiceProvider).translateWithMeta(
                 review.excerpt,
                 sourceLang: 'en',
                 targetLang: 'zh',
@@ -373,7 +373,7 @@ class _VnReviewsTabState extends ConsumerState<VnReviewsTab>
             )
           else ...[
             Text(
-              translated ?? review.excerpt,
+              translated?.text ?? review.excerpt,
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     fontSize: 13.5,
                     height: 1.55,
@@ -382,7 +382,7 @@ class _VnReviewsTabState extends ConsumerState<VnReviewsTab>
             if (translated != null) ...[
               const SizedBox(height: 4),
               Text(
-                '由 MyMemory 机器翻译',
+                '由 ${translated.sourceLabel}',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       fontSize: 10.5,
                       color: scheme.onSurfaceVariant,
@@ -487,7 +487,7 @@ class _FullReviewSheet extends ConsumerStatefulWidget {
 }
 
 class _FullReviewSheetState extends ConsumerState<_FullReviewSheet> {
-  String? _translated;
+  MachineTranslationResult? _translated;
   bool _showTranslated = false;
   bool _translating = false;
   CancelToken? _cancelToken;
@@ -512,7 +512,7 @@ class _FullReviewSheetState extends ConsumerState<_FullReviewSheet> {
     _cancelToken = token;
     setState(() => _translating = true);
     try {
-      final result = await widget.translationService.translate(
+      final result = await widget.translationService.translateWithMeta(
         body,
         sourceLang: 'en',
         targetLang: 'zh',
@@ -614,7 +614,8 @@ class _FullReviewSheetState extends ConsumerState<_FullReviewSheet> {
                   errorRetry: () => ref
                       .invalidate(vnFullReviewProvider(widget.item.reviewId)),
                   data: (full) {
-                    final text = (_showTranslated ? _translated : null) ??
+                    final translated = _showTranslated ? _translated : null;
+                    final text = translated?.text ??
                         full?.body ??
                         widget.item.excerpt;
                     return ListView(
@@ -640,6 +641,18 @@ class _FullReviewSheetState extends ConsumerState<_FullReviewSheet> {
                                     height: 1.65,
                                   ),
                         ),
+                        if (translated != null) ...[
+                          const SizedBox(height: 12),
+                          Divider(height: 1, color: glass.hairlineDivider),
+                          const SizedBox(height: 8),
+                          Text(
+                            '— 由 ${translated.sourceLabel}',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(fontStyle: FontStyle.italic),
+                          ),
+                        ],
                       ],
                     );
                   },
