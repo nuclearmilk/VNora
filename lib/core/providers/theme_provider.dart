@@ -61,6 +61,7 @@ enum TranslationEngine {
   /// Try Google Translate first, then fall back to Microsoft Edge and MyMemory.
   auto(
     'auto',
+    '自动',
     '自动（Google 优先）',
     '优先 Google 翻译，超时或限频时自动切换 Microsoft / MyMemory',
   ),
@@ -68,6 +69,7 @@ enum TranslationEngine {
   /// Unofficial Google Translate web/Chrome endpoint (POST).
   google(
     'google',
+    'Google',
     'Google 翻译',
     '单次字数大、保留段落换行，需可访问 Google 网络',
   ),
@@ -75,6 +77,7 @@ enum TranslationEngine {
   /// Unofficial Microsoft Edge browser translator endpoint.
   microsoft(
     'microsoft',
+    'Microsoft',
     'Microsoft 翻译',
     'Edge 内置同款免费接口，免 Key、直连友好',
   ),
@@ -83,11 +86,18 @@ enum TranslationEngine {
   mymemory(
     'mymemory',
     'MyMemory',
+    'MyMemory',
     '传统免费接口（约 5000 字符/天限制）',
   );
 
-  const TranslationEngine(this.key, this.label, this.description);
+  const TranslationEngine(
+    this.key,
+    this.shortLabel,
+    this.label,
+    this.description,
+  );
   final String key;
+  final String shortLabel;
   final String label;
   final String description;
 

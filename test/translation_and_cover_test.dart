@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -12,7 +13,9 @@ import 'package:vnora/core/providers/cache_utils.dart';
 import 'package:vnora/core/providers/prefs_provider.dart';
 import 'package:vnora/core/providers/theme_provider.dart';
 import 'package:vnora/core/services/translation_service.dart';
+import 'package:vnora/core/services/update_checker.dart';
 import 'package:vnora/core/theme/app_theme.dart';
+import 'package:vnora/features/settings/settings_page.dart';
 import 'package:vnora/widgets/vn_card.dart';
 
 class _ScriptedHttpAdapter implements HttpClientAdapter {
@@ -412,6 +415,78 @@ void main() {
       );
       expect(container.constraints?.maxWidth, closeTo(155.0, 0.1));
       expect(container.constraints?.maxHeight, closeTo(220.0, 0.1));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'SettingsPage shows compact translation engine tile and bottom sheet picker on narrow phone',
+        (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            sharedPreferencesProvider.overrideWithValue(prefs),
+            appVersionProvider.overrideWith((_) async => '2.3.0'),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.dark(seedColor: const Color(0xFFFF85B3)),
+            home: const SettingsPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Scroll down to the Language / Machine Translation Engine section.
+      final engineTile = find.widgetWithText(ListTile, '机翻引擎');
+      await tester.scrollUntilVisible(
+        engineTile,
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+
+      expect(engineTile, findsOneWidget);
+      expect(find.byType(DropdownButton<TranslationEngine>), findsNothing);
+      expect(
+        find.descendant(of: engineTile, matching: find.text('自动')),
+        findsOneWidget,
+      );
+
+      // Trailing indicator must remain compact so the title/subtitle have room.
+      final trailingRow = find.descendant(
+        of: engineTile,
+        matching: find.byType(Row),
+      );
+      expect(tester.getSize(trailingRow).width, lessThan(90));
+
+      // Tap tile to open the bottom sheet picker and switch to Microsoft.
+      await tester.tap(engineTile);
+      await tester.pumpAndSettle();
+
+      expect(find.text('选择机翻引擎'), findsOneWidget);
+      for (final engine in TranslationEngine.values) {
+        expect(find.text(engine.label), findsOneWidget);
+      }
+
+      await tester.tap(find.text('Microsoft 翻译'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('选择机翻引擎'), findsNothing);
+      expect(
+        find.descendant(of: engineTile, matching: find.text('Microsoft')),
+        findsOneWidget,
+      );
+      expect(prefs.getString('translation_engine'), 'microsoft');
       expect(tester.takeException(), isNull);
     });
   });

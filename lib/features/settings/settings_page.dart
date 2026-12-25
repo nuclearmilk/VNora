@@ -714,24 +714,30 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ListTile(
                 leading: const Icon(Icons.translate_rounded),
                 title: const Text('机翻引擎'),
-                subtitle: Text(theme.translationEngine.description),
-                trailing: DropdownButton<TranslationEngine>(
-                  value: theme.translationEngine,
-                  underline: const SizedBox(),
-                  items: [
-                    for (final engine in TranslationEngine.values)
-                      DropdownMenuItem(
-                        value: engine,
-                        child: Text(engine.label),
-                      ),
+                subtitle: Text(
+                  theme.translationEngine.description,
+                  style: const TextStyle(fontSize: 11),
+                ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      theme.translationEngine.shortLabel,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                    ),
+                    const SizedBox(width: 2),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 20,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
                   ],
-                  onChanged: (engine) {
-                    if (engine != null) {
-                      ref
-                          .read(themeNotifierProvider.notifier)
-                          .setTranslationEngine(engine);
-                    }
-                  },
+                ),
+                onTap: () => _pickTranslationEngine(
+                  context,
+                  theme.translationEngine,
                 ),
               ),
             ],
@@ -875,6 +881,120 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ),
         ],
       ),
+      ),
+    );
+  }
+
+  Future<void> _pickTranslationEngine(
+    BuildContext context,
+    TranslationEngine current,
+  ) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetCtx) {
+        final scheme = Theme.of(sheetCtx).colorScheme;
+        return SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 14),
+                    decoration: BoxDecoration(
+                      color: scheme.onSurfaceVariant.withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
+                  child: Text(
+                    '选择机翻引擎',
+                    style: Theme.of(sheetCtx).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                  ),
+                ),
+                for (final engine in TranslationEngine.values) ...[
+                  _translationEngineOption(
+                    context: sheetCtx,
+                    engine: engine,
+                    selected: engine == current,
+                    onTap: () {
+                      ref
+                          .read(themeNotifierProvider.notifier)
+                          .setTranslationEngine(engine);
+                      Navigator.pop(sheetCtx);
+                    },
+                  ),
+                  if (engine != TranslationEngine.values.last)
+                    const SizedBox(height: 6),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _translationEngineOption({
+    required BuildContext context,
+    required TranslationEngine engine,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final icon = switch (engine) {
+      TranslationEngine.auto => Icons.auto_awesome_rounded,
+      TranslationEngine.google => Icons.g_translate_rounded,
+      TranslationEngine.microsoft => Icons.public_rounded,
+      TranslationEngine.mymemory => Icons.hub_outlined,
+    };
+    return Material(
+      color: selected
+          ? scheme.primary.withValues(alpha: 0.12)
+          : Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: selected
+            ? BorderSide(color: scheme.primary.withValues(alpha: 0.35))
+            : BorderSide.none,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        dense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+        leading: Icon(
+          icon,
+          color: selected ? scheme.primary : scheme.onSurfaceVariant,
+        ),
+        title: Text(
+          engine.label,
+          style: TextStyle(
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+            color: selected ? scheme.primary : scheme.onSurface,
+          ),
+        ),
+        subtitle: Text(
+          engine.description,
+          style: TextStyle(
+            fontSize: 11,
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+        trailing: selected
+            ? Icon(Icons.check_rounded, color: scheme.primary, size: 20)
+            : null,
+        onTap: onTap,
       ),
     );
   }
