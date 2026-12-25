@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -12,6 +13,7 @@ import 'package:vnora/core/api/endpoints/vn_endpoint.dart';
 import 'package:vnora/core/api/vndb_client.dart';
 import 'package:vnora/core/providers/endpoints_provider.dart';
 import 'package:vnora/core/providers/prefs_provider.dart';
+import 'package:vnora/core/services/image_search_history_service.dart';
 import 'package:vnora/core/services/image_search_service.dart';
 import 'package:vnora/core/theme/app_theme.dart';
 import 'package:vnora/features/search/image_search_page.dart';
@@ -382,7 +384,7 @@ void main() {
       expect(find.textContaining('未识别到匹配作品'), findsOneWidget);
     });
 
-    testWidgets('SearchPage renders image search entry and handles initialQuery',
+    testWidgets('SearchPage places image search in AppBar only and handles initialQuery',
         (tester) async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
@@ -411,9 +413,166 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
-      expect(find.byIcon(Icons.image_search_rounded), findsWidgets);
+      // Exactly one image search entry lives in the top-right AppBar.
+      expect(find.byIcon(Icons.image_search_rounded), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byIcon(Icons.image_search_rounded),
+        ),
+        findsOneWidget,
+      );
       expect(queries, isNotEmpty);
       expect(queries.first['filters'].toString(), contains('Steins;Gate'));
+    });
+
+    test('ImageSearchHistoryNotifier persists image file, reloads, and cleans up',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final tempDir = await Directory.systemTemp.createTemp('vnora_img_hist_');
+      addTearDown(() async {
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+
+      final notifier = ImageSearchHistoryNotifier(
+        prefs,
+        directoryResolver: () async => tempDir,
+      );
+
+      final entry = await notifier.record(
+        imageBytes: _samplePngBytes,
+        filename: 'shot.png',
+        result: const ImageSearchResult(
+          works: [
+            RecognizedWork(
+              name: "Clover Day's",
+              characters: ['鷹倉杏璃'],
+              hitCount: 1,
+              confident: true,
+            ),
+          ],
+          aiGenerated: false,
+          traceId: 't-hist',
+        ),
+        matchedWorks: const [
+          (
+            work: RecognizedWork(
+              name: "Clover Day's",
+              characters: ['鷹倉杏璃'],
+              hitCount: 1,
+              confident: true,
+            ),
+            vns: [],
+          ),
+        ],
+      );
+
+      expect(notifier.state, hasLength(1));
+      expect(File(entry.imagePath).existsSync(), isTrue);
+
+      // Reload from SharedPreferences in a fresh notifier.
+      final reloaded = ImageSearchHistoryNotifier(
+        prefs,
+        directoryResolver: () async => tempDir,
+      );
+      expect(reloaded.state, hasLength(1));
+      expect(reloaded.state.first.works.first.name, "Clover Day's");
+      final restoredBytes =
+          await ImageSearchHistoryNotifier.readImageBytes(reloaded.state.first);
+      expect(restoredBytes, _samplePngBytes);
+
+      // Removing entry deletes the saved image file.
+      await reloaded.remove(entry.id);
+      expect(reloaded.state, isEmpty);
+      expect(File(entry.imagePath).existsSync(), isFalse);
+    });
+
+    testWidgets('saves recognition to history and restores it from history sheet',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final historyNotifier = ImageSearchHistoryNotifier(
+        prefs,
+        // Throw synchronously so record() uses the metadata-only fallback
+        // without blocking FakeAsync on real dart:io file handles.
+        directoryResolver: () => Future.error(StateError('memory-only')),
+      );
+
+      final stubVndb = _StubVndbClient((path, body) async {
+        return {
+          'more': false,
+          'results': [
+            {
+              'id': 'v13325',
+              'title': "Clover Day's",
+              'alttitle': "Clover Day's",
+              'released': '2014-03-28',
+              'rating': 76.5,
+            },
+          ],
+        };
+      });
+
+      final stubSearch = _StubImageSearchService((_, __) async {
+        return const ImageSearchResult(
+          works: [
+            RecognizedWork(
+              name: "Clover Day's",
+              characters: ['鷹倉杏璃'],
+              hitCount: 1,
+              confident: true,
+            ),
+          ],
+          aiGenerated: false,
+          traceId: 't-hist',
+        );
+      });
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            sharedPreferencesProvider.overrideWithValue(prefs),
+            imageSearchHistoryProvider.overrideWith((_) => historyNotifier),
+            imageSearchServiceProvider.overrideWithValue(stubSearch),
+            vnEndpointProvider.overrideWithValue(VnEndpoint(stubVndb)),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: ImageSearchPage(
+              imagePickerOverride: () async => PickedSearchImage(
+                bytes: _samplePngBytes,
+                filename: 'hist.png',
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('选择图片'));
+      await tester.pumpAndSettle();
+
+      // Recognition was automatically persisted.
+      expect(historyNotifier.state, hasLength(1));
+
+      // Clear current view, then reopen from top-right History icon.
+      await tester.tap(find.text('清除'));
+      await tester.pumpAndSettle();
+      expect(find.text('选择图片'), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.history_rounded));
+      await tester.pumpAndSettle();
+      expect(find.text('识图历史'), findsOneWidget);
+      expect(find.text("Clover Day's"), findsOneWidget);
+
+      await tester.tap(find.text("Clover Day's"));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('历史记录'), findsOneWidget);
+      expect(find.text('角色：鷹倉杏璃'), findsOneWidget);
+      expect(find.text("Clover Day's"), findsWidgets);
     });
   });
 }

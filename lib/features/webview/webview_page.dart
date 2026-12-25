@@ -1,15 +1,19 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/constants/app_constants.dart';
+import '../../core/l10n/app_localizations.dart';
+import '../../core/services/cross_search_webview_injector.dart';
 
 /// A reusable WebView page used for every non-API feature (forums, edits,
-/// profile, FAQ, etc.).
+/// profile, FAQ, etc.) as well as cross-site search targets that require
+/// client-side search injection.
 ///
 /// Cookies are persisted to [FlutterSecureStorage] and restored before loading
 /// the initial URL so a single login in the WebView keeps the user signed in
@@ -19,10 +23,12 @@ class WebViewPage extends ConsumerStatefulWidget {
     super.key,
     required this.url,
     this.title,
+    this.crossSearchConfig,
   });
 
   final String url;
   final String? title;
+  final CrossSearchWebViewConfig? crossSearchConfig;
 
   @override
   ConsumerState<WebViewPage> createState() => _WebViewPageState();
@@ -35,6 +41,8 @@ class _WebViewPageState extends ConsumerState<WebViewPage> {
   bool _cookiesReady = false;
   bool _canGoBack = false;
   bool _canGoForward = false;
+  bool _crossSearchInjected = false;
+  bool _crossSearchFallbackCopied = false;
   final ValueNotifier<double> _progress = ValueNotifier<double>(0);
 
   static const _storage = FlutterSecureStorage();
@@ -64,6 +72,44 @@ class _WebViewPageState extends ConsumerState<WebViewPage> {
   static bool _isVndbHost(Uri? uri) {
     final host = uri?.host.toLowerCase() ?? '';
     return host == 'vndb.org' || host.endsWith('.vndb.org');
+  }
+
+  bool _shouldStayInWebView(Uri? uri) {
+    final crossConfig = widget.crossSearchConfig;
+    if (crossConfig != null) {
+      return crossConfig.allowsHost(uri);
+    }
+    return _isVndbHost(uri);
+  }
+
+  Future<void> _runCrossSearchInjection(
+    InAppWebViewController controller,
+  ) async {
+    final config = widget.crossSearchConfig;
+    if (config == null || _crossSearchInjected) return;
+    final outcome = await CrossSearchWebViewInjector.inject(controller, config);
+    if (!mounted) return;
+    switch (outcome) {
+      case CrossSearchInjectionOutcome.submitted:
+      case CrossSearchInjectionOutcome.alreadyDone:
+        _crossSearchInjected = true;
+        break;
+      case CrossSearchInjectionOutcome.cloudflareChallenge:
+        // Do not mark done: let the post-challenge page reload trigger again.
+        break;
+      case CrossSearchInjectionOutcome.timedOut:
+      case CrossSearchInjectionOutcome.failed:
+        if (!_crossSearchFallbackCopied && config.keyword.isNotEmpty) {
+          _crossSearchFallbackCopied = true;
+          await Clipboard.setData(ClipboardData(text: config.keyword));
+          if (!mounted) return;
+          final l10n = ref.read(l10nProvider);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.tr('crossSearchCopiedFallback'))),
+          );
+        }
+        break;
+    }
   }
 
   Future<void> _restoreCookies() async {
@@ -145,7 +191,8 @@ class _WebViewPageState extends ConsumerState<WebViewPage> {
             onPressed: _controller != null ? () => _controller?.reload() : null,
           ),
           IconButton(
-            icon: const Icon(Icons.share),
+            icon: const Icon(Icons.open_in_browser_rounded),
+            tooltip: '在浏览器中打开',
             onPressed: _shareCurrent,
           ),
         ],
@@ -175,9 +222,8 @@ class _WebViewPageState extends ConsumerState<WebViewPage> {
                 if (mounted) setState(() {});
               },
               shouldOverrideUrlLoading: (controller, action) async {
-                // Open external (non-vndb) links in the system browser.
                 final url = action.request.url;
-                if (url != null && !_isVndbHost(url)) {
+                if (url != null && !_shouldStayInWebView(url)) {
                   await launchUrl(url, mode: LaunchMode.externalApplication);
                   return NavigationActionPolicy.CANCEL;
                 }
@@ -190,6 +236,11 @@ class _WebViewPageState extends ConsumerState<WebViewPage> {
               onLoadStop: (controller, url) async {
                 if (_isVndbHost(url)) {
                   unawaited(_persistCookies());
+                }
+                if (widget.crossSearchConfig != null &&
+                    !_crossSearchInjected &&
+                    widget.crossSearchConfig!.allowsHost(url)) {
+                  unawaited(_runCrossSearchInjection(controller));
                 }
                 final t = await controller.getTitle();
                 final back = await controller.canGoBack();

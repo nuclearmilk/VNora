@@ -638,7 +638,48 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final columns = prefs.$3;
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.tr('search'))),
+      appBar: AppBar(
+        title: Text(l10n.tr('search')),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(999),
+              onTap: () => context.push('/image-search'),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                decoration: BoxDecoration(
+                  color: glass.pillBg,
+                  borderRadius: BorderRadius.circular(999),
+                  border: glass.glassBorder.a > 0.001
+                      ? Border.all(color: glass.glassBorder, width: 1)
+                      : null,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.image_search_rounded,
+                      size: 16,
+                      color: scheme.primary,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      l10n.tr('imageSearch'),
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
       body: Column(
         children: [
           ValueListenableBuilder<bool>(
@@ -754,13 +795,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                               },
                             );
                           },
-                        ),
-                        IconButton(
-                          icon: Icon(Icons.image_search_rounded,
-                              size: 20, color: scheme.primary),
-                          tooltip: l10n.tr('imageSearch'),
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => context.push('/image-search'),
                         ),
                         IconButton(
                           icon: Icon(Icons.search_rounded,
@@ -1222,7 +1256,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   Widget _buildList(int columns) {
     if (_items.isEmpty && !_loading && _error == null) {
-      final l10n = ref.read(l10nProvider);
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1239,12 +1272,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               Text('已有高级筛选条件',
                   style: Theme.of(context).textTheme.bodySmall),
             ],
-            const SizedBox(height: 16),
-            FilledButton.tonalIcon(
-              onPressed: () => context.push('/image-search'),
-              icon: const Icon(Icons.image_search_rounded, size: 18),
-              label: Text(l10n.tr('imageSearch')),
-            ),
           ],
         ),
       );

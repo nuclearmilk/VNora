@@ -672,6 +672,76 @@ class L10n {
       'en': 'Recognition failed, please try again later',
       'ja': '認識に失敗しました。しばらくしてからお試しください'
     },
+    'imageSearchHistory': {
+      'zh': '识图历史',
+      'en': 'Search History',
+      'ja': '検索履歴'
+    },
+    'imageSearchHistoryEmpty': {
+      'zh': '暂无识图历史记录',
+      'en': 'No image search history yet',
+      'ja': '画像検索の履歴はまだありません'
+    },
+    'imageSearchHistoryClear': {
+      'zh': '清空',
+      'en': 'Clear All',
+      'ja': 'すべて削除'
+    },
+    'imageSearchHistoryViewing': {
+      'zh': '历史记录 · %{time}',
+      'en': 'History · %{time}',
+      'ja': '履歴 · %{time}'
+    },
+    'imageSearchReRecognize': {
+      'zh': '重新识别',
+      'en': 'Recognize Again',
+      'ja': '再認識'
+    },
+    'copyVnLink': {
+      'zh': '复制 VN 链接',
+      'en': 'Copy VN Link',
+      'ja': 'VN リンクをコピー'
+    },
+    'crossSearch': {
+      'zh': '跨站搜索',
+      'en': 'Cross-Site Search',
+      'ja': '他サイトで検索'
+    },
+    'crossSearchExternalMenu': {
+      'zh': '跳转外部网站（跨站搜索）',
+      'en': 'Search External Sites',
+      'ja': '外部サイトで検索'
+    },
+    'crossSearchByTitle': {
+      'zh': '按标题搜',
+      'en': 'By Title',
+      'ja': 'タイトル'
+    },
+    'crossSearchById': {
+      'zh': '按 VN 编号搜',
+      'en': 'By VN ID',
+      'ja': 'VN ID'
+    },
+    'crossSearchCandidates': {
+      'zh': '候选标题',
+      'en': 'Candidate Titles',
+      'ja': '候補タイトル'
+    },
+    'crossSearchDefault': {
+      'zh': '默认',
+      'en': 'Default',
+      'ja': '既定'
+    },
+    'crossSearchHint': {
+      'zh': '点击站点直接搜索；长按支持在系统浏览器打开',
+      'en': 'Tap a site to search; long-press to open in system browser',
+      'ja': 'タップで検索、長押しで外部ブラウザで開く'
+    },
+    'crossSearchCopiedFallback': {
+      'zh': '未能自动触发搜索，已将关键词复制到剪贴板',
+      'en': 'Auto-search timed out; keyword copied to clipboard',
+      'ja': '自動検索できませんでした。キーワードをコピーしました'
+    },
   };
 
   /// Translates [key], substituting `%{name}` placeholders from [params].
