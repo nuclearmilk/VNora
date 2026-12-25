@@ -30,6 +30,7 @@ class CrossSearchSite {
     required this.name,
     required this.openMode,
     required this.urlBuilder,
+    this.encodeAsPathSegment = false,
   });
 
   final String id;
@@ -37,14 +38,20 @@ class CrossSearchSite {
   final CrossSearchOpenMode openMode;
   final String Function(String encodedKeyword) urlBuilder;
 
+  /// When true, encodes the keyword with [Uri.encodeComponent] (for URL path
+  /// segments such as Bangumi); otherwise uses [Uri.encodeQueryComponent].
+  final bool encodeAsPathSegment;
+
   /// Whether default opening relies on in-app WebView JS injection.
   bool get requiresInjection =>
       openMode != CrossSearchOpenMode.externalBrowser;
 
-  /// Builds the target URL for [keyword], encoding it with
-  /// [Uri.encodeQueryComponent].
+  /// Builds the target URL for [keyword].
   String buildUrl(String keyword) {
-    final encoded = Uri.encodeQueryComponent(keyword.trim());
+    final trimmed = keyword.trim();
+    final encoded = encodeAsPathSegment
+        ? Uri.encodeComponent(trimmed)
+        : Uri.encodeQueryComponent(trimmed);
     return urlBuilder(encoded);
   }
 }
@@ -122,6 +129,13 @@ class CrossSearch {
       name: 'Moyu',
       openMode: CrossSearchOpenMode.externalBrowser,
       urlBuilder: (q) => 'https://www.moyu.moe/search?q=$q',
+    ),
+    CrossSearchSite(
+      id: 'bangumi',
+      name: 'Bangumi',
+      openMode: CrossSearchOpenMode.externalBrowser,
+      encodeAsPathSegment: true,
+      urlBuilder: (q) => 'https://bangumi.tv/subject_search/$q?cat=4',
     ),
   ]);
 

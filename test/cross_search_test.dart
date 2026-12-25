@@ -12,8 +12,8 @@ import 'package:vnora/features/vn_detail/cross_search_sheet.dart';
 
 void main() {
   group('CrossSearch pure logic', () {
-    test('exposes exactly 8 sites in the fixed order with expected modes', () {
-      expect(CrossSearch.sites, hasLength(8));
+    test('exposes exactly 9 sites in the fixed order with expected modes', () {
+      expect(CrossSearch.sites, hasLength(9));
       expect(
         CrossSearch.sites.map((s) => s.name).toList(),
         [
@@ -25,6 +25,7 @@ void main() {
           'TouchGal',
           '2DFan',
           'Moyu',
+          'Bangumi',
         ],
       );
       expect(CrossSearch.sites[0].requiresInjection, isFalse);
@@ -35,6 +36,7 @@ void main() {
       expect(CrossSearch.sites[5].requiresInjection, isTrue);
       expect(CrossSearch.sites[6].requiresInjection, isFalse);
       expect(CrossSearch.sites[7].requiresInjection, isFalse);
+      expect(CrossSearch.sites[8].requiresInjection, isFalse);
     });
 
     test('default keyword picks Japanese title with kana > alttitle > title',
@@ -113,29 +115,31 @@ void main() {
       expect(candidates.any((c) => c.text == 'Genmei Title'), isTrue);
     });
 
-    test('encodes query keywords with Uri.encodeQueryComponent', () {
+    test('encodes query keywords with encodeQueryComponent and Bangumi path with encodeComponent',
+        () {
       const kw = 'サクラノ詩 & A+B?';
-      final encoded = Uri.encodeQueryComponent(kw);
+      final encodedQuery = Uri.encodeQueryComponent(kw);
+      final encodedPath = Uri.encodeComponent(kw);
 
       expect(
         CrossSearch.sites[0].buildUrl(kw),
-        'https://www.kungal.com/search?keywords=$encoded',
+        'https://www.kungal.com/search?keywords=$encodedQuery',
       );
       expect(
         CrossSearch.sites[1].buildUrl(kw),
-        'https://www.shinnku.com/search?q=$encoded',
+        'https://www.shinnku.com/search?q=$encodedQuery',
       );
       expect(
         CrossSearch.sites[2].buildUrl(kw),
-        'https://www.letmoe.com/search?q=$encoded',
+        'https://www.letmoe.com/search?q=$encodedQuery',
       );
       expect(
         CrossSearch.sites[3].buildUrl(kw),
-        'https://inarigal.com/?search=$encoded',
+        'https://inarigal.com/?search=$encodedQuery',
       );
       expect(
         CrossSearch.sites[4].buildUrl(kw),
-        'https://www.searchgal.top/?s=$encoded',
+        'https://www.searchgal.top/?s=$encodedQuery',
       );
       expect(
         CrossSearch.sites[5].buildUrl(kw),
@@ -143,11 +147,20 @@ void main() {
       );
       expect(
         CrossSearch.sites[6].buildUrl(kw),
-        'https://2dfan.com/subjects/search?keyword=$encoded',
+        'https://2dfan.com/subjects/search?keyword=$encodedQuery',
       );
       expect(
         CrossSearch.sites[7].buildUrl(kw),
-        'https://www.moyu.moe/search?q=$encoded',
+        'https://www.moyu.moe/search?q=$encodedQuery',
+      );
+      expect(
+        CrossSearch.sites[8].buildUrl(kw),
+        'https://bangumi.tv/subject_search/$encodedPath?cat=4',
+      );
+      // Verify spaces in Bangumi path are encoded as %20, not +.
+      expect(
+        CrossSearch.sites[8].buildUrl('Da Capo 2'),
+        'https://bangumi.tv/subject_search/Da%20Capo%202?cat=4',
       );
     });
 
