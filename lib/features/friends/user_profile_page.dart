@@ -21,6 +21,7 @@ import '../../widgets/glass_surface.dart';
 import '../../widgets/section_header.dart';
 import '../../widgets/vn_card_grid.dart';
 import '../../widgets/vndb_icons.dart';
+import '../../widgets/silent_pull_to_refresh.dart';
 import 'friends_page.dart';
 
 /// Rich profile view for any VNDB user (`/user/:id`):
@@ -512,7 +513,7 @@ class _UserCollectionTabState extends ConsumerState<_UserCollectionTab>
         const SizedBox(height: 4),
         // Paginated list
         Expanded(
-          child: RefreshIndicator(
+          child: SilentPullToRefresh(
             onRefresh: () => _fetch(reset: true),
             child: _buildListBody(columns, bottomInset, visibleLabels),
           ),

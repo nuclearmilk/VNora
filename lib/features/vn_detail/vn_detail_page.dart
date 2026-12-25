@@ -191,12 +191,6 @@ class _VnDetailViewState extends ConsumerState<_VnDetailView>
               onPressed: () => _shareVn(context, vn),
               tooltip: '分享',
             ),
-            IconButton(
-              icon: Icon(Icons.search_rounded,
-                  size: 22, color: scheme.onSurface),
-              onPressed: () => context.push('/search'),
-              tooltip: '搜索',
-            ),
             const SizedBox(width: 6),
           ],
         ),

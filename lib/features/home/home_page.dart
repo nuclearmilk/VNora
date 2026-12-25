@@ -24,25 +24,28 @@ import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/release_card.dart';
 import '../../widgets/section_header.dart';
+import '../../widgets/silent_pull_to_refresh.dart';
 import 'home_provider.dart';
 
-/// Shares real-time horizontal page offset from [HomeBranchPageContainer] to
-/// [_FloatingFrostedNavBar] so the sliding capsule tracks swipes live.
+/// Shares real-time horizontal page offset and explicit nav-bar tab taps
+/// between [HomeShell] and [HomeBranchPageContainer].
 class _HomePageProgressScope extends InheritedWidget {
   const _HomePageProgressScope({
     required this.pageNotifier,
+    required this.tabRequestNotifier,
     required super.child,
   });
 
   final ValueNotifier<double> pageNotifier;
+  final ValueNotifier<({int index, int seq})?> tabRequestNotifier;
 
-  static ValueNotifier<double>? maybeOf(BuildContext context) => context
-      .dependOnInheritedWidgetOfExactType<_HomePageProgressScope>()
-      ?.pageNotifier;
+  static _HomePageProgressScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_HomePageProgressScope>();
 
   @override
   bool updateShouldNotify(_HomePageProgressScope oldWidget) =>
-      pageNotifier != oldWidget.pageNotifier;
+      pageNotifier != oldWidget.pageNotifier ||
+      tabRequestNotifier != oldWidget.tabRequestNotifier;
 }
 
 /// The bottom-navigation shell hosting the four main tabs with a floating
@@ -58,6 +61,9 @@ class HomeShell extends ConsumerStatefulWidget {
 
 class _HomeShellState extends ConsumerState<HomeShell> {
   late final ValueNotifier<double> _pageProgress;
+  final ValueNotifier<({int index, int seq})?> _tabRequest =
+      ValueNotifier<({int index, int seq})?>(null);
+  int _tapSeq = 0;
 
   @override
   void initState() {
@@ -69,6 +75,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   @override
   void dispose() {
     _pageProgress.dispose();
+    _tabRequest.dispose();
     super.dispose();
   }
 
@@ -77,6 +84,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     final l10n = ref.watch(l10nProvider);
     return _HomePageProgressScope(
       pageNotifier: _pageProgress,
+      tabRequestNotifier: _tabRequest,
       child: Scaffold(
         extendBody: true,
         body: widget.navigationShell,
@@ -88,6 +96,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               index,
               initialLocation: index == widget.navigationShell.currentIndex,
             );
+            _tabRequest.value = (index: index, seq: ++_tapSeq);
           },
           destinations: [
             _NavItem(
@@ -139,7 +148,11 @@ class _HomeBranchPageContainerState
     extends ConsumerState<HomeBranchPageContainer> {
   late final PageController _pageController;
   int? _programmaticTarget;
+  int _animationGeneration = 0;
+  bool _isUserDragging = false;
+  int? _pendingSwipeBranchIndex;
   ValueNotifier<double>? _pageNotifier;
+  ValueNotifier<({int index, int seq})?>? _tabRequestNotifier;
 
   @override
   void initState() {
@@ -152,7 +165,14 @@ class _HomeBranchPageContainerState
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _pageNotifier = _HomePageProgressScope.maybeOf(context);
+    final scope = _HomePageProgressScope.maybeOf(context);
+    _pageNotifier = scope?.pageNotifier;
+    final nextReq = scope?.tabRequestNotifier;
+    if (_tabRequestNotifier != nextReq) {
+      _tabRequestNotifier?.removeListener(_handleTabRequest);
+      _tabRequestNotifier = nextReq;
+      _tabRequestNotifier?.addListener(_handleTabRequest);
+    }
   }
 
   void _handleScroll() {
@@ -163,30 +183,60 @@ class _HomeBranchPageContainerState
     }
   }
 
+  void _handleTabRequest() {
+    final req = _tabRequestNotifier?.value;
+    if (req == null) return;
+    _animateToBranch(req.index, force: true);
+  }
+
+  void _animateToBranch(
+    int target, {
+    bool fromDidUpdate = false,
+    bool force = false,
+  }) {
+    if (!_pageController.hasClients) return;
+    if (!force && _isUserDragging && target == _pendingSwipeBranchIndex) {
+      return;
+    }
+    if (_programmaticTarget == target) return;
+    final rawPage = _pageController.page ?? target.toDouble();
+    if ((rawPage - target).abs() <= 0.001 && _programmaticTarget == null) {
+      return;
+    }
+
+    _isUserDragging = false;
+    _pendingSwipeBranchIndex = null;
+    final gen = ++_animationGeneration;
+    if (fromDidUpdate) {
+      _programmaticTarget = target;
+    } else {
+      setState(() => _programmaticTarget = target);
+    }
+    _pageController
+        .animateToPage(
+          target,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+        )
+        .whenComplete(() {
+      if (mounted && _animationGeneration == gen) {
+        setState(() => _programmaticTarget = null);
+      }
+    });
+  }
+
   @override
   void didUpdateWidget(HomeBranchPageContainer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final next = widget.navigationShell.currentIndex;
-    final currentPage =
-        _pageController.hasClients ? (_pageController.page?.round() ?? next) : next;
-    if (next != currentPage && next != _programmaticTarget) {
-      _programmaticTarget = next;
-      _pageController
-          .animateToPage(
-            next,
-            duration: const Duration(milliseconds: 240),
-            curve: Curves.easeOutCubic,
-          )
-          .whenComplete(() {
-        if (mounted && _programmaticTarget == next) {
-          _programmaticTarget = null;
-        }
-      });
-    }
+    _animateToBranch(
+      widget.navigationShell.currentIndex,
+      fromDidUpdate: true,
+    );
   }
 
   @override
   void dispose() {
+    _tabRequestNotifier?.removeListener(_handleTabRequest);
     _pageController.dispose();
     super.dispose();
   }
@@ -196,31 +246,55 @@ class _HomeBranchPageContainerState
     final swipeMode = ref.watch(
       themeNotifierProvider.select((s) => s.horizontalSwipeMode),
     );
-    return PageView(
-      controller: _pageController,
-      physics: swipeMode == HorizontalSwipeMode.mainPages
-          ? const AlwaysScrollableScrollPhysics()
-          : const NeverScrollableScrollPhysics(),
-      onPageChanged: (index) {
-        if (_programmaticTarget != null && index != _programmaticTarget) {
-          return;
+    return NotificationListener<ScrollNotification>(
+      onNotification: (notification) {
+        if (notification.depth != 0) return false;
+        if (notification is ScrollStartNotification &&
+            notification.dragDetails != null) {
+          _isUserDragging = true;
+          if (_programmaticTarget != null) {
+            _animationGeneration++;
+            setState(() => _programmaticTarget = null);
+          }
+        } else if (notification is ScrollEndNotification) {
+          _isUserDragging = false;
+          _pendingSwipeBranchIndex = null;
+          if (_programmaticTarget == null && _pageController.hasClients) {
+            final settled = _pageController.page?.round();
+            if (settled != null &&
+                settled != widget.navigationShell.currentIndex) {
+              widget.navigationShell.goBranch(settled);
+            }
+          }
         }
-        _programmaticTarget = null;
-        if (index != widget.navigationShell.currentIndex) {
-          widget.navigationShell.goBranch(index);
-        }
+        return false;
       },
-      children: [
-        for (var i = 0; i < widget.children.length; i++)
-          _BranchKeepAlive(
-            key: ValueKey('branch_keepalive_$i'),
-            child: TickerMode(
-              enabled: i == widget.navigationShell.currentIndex ||
-                  i == _programmaticTarget,
-              child: widget.children[i],
+      child: PageView(
+        controller: _pageController,
+        physics: swipeMode == HorizontalSwipeMode.mainPages
+            ? const AlwaysScrollableScrollPhysics()
+            : const NeverScrollableScrollPhysics(),
+        onPageChanged: (index) {
+          if (_programmaticTarget != null) {
+            return;
+          }
+          if (index != widget.navigationShell.currentIndex) {
+            _pendingSwipeBranchIndex = index;
+            widget.navigationShell.goBranch(index);
+          }
+        },
+        children: [
+          for (var i = 0; i < widget.children.length; i++)
+            _BranchKeepAlive(
+              key: ValueKey('branch_keepalive_$i'),
+              child: TickerMode(
+                enabled: i == widget.navigationShell.currentIndex ||
+                    i == _programmaticTarget,
+                child: widget.children[i],
+              ),
             ),
-          ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -588,7 +662,7 @@ class _HomePageState extends ConsumerState<HomePage> {
           const SizedBox(width: 4),
         ],
       ),
-      body: RefreshIndicator(
+      body: SilentPullToRefresh(
         onRefresh: () async {
           await Future.wait<dynamic>([
             ref.read(homeStatsProvider.notifier).refresh(),
@@ -1376,19 +1450,19 @@ class _UserMenuSection extends ConsumerWidget {
               leading: const Icon(Icons.bookmark_outline_rounded, size: 20),
               title: const Text('我的 VN 列表', style: TextStyle(fontSize: 14)),
               trailing: const Icon(Icons.chevron_right_rounded, size: 20),
-              onTap: () => context.push('/list'),
+              onTap: () => context.push('/my-list'),
             ),
             ListTile(
               leading: const Icon(Icons.star_outline_rounded, size: 20),
               title: const Text('我的投票', style: TextStyle(fontSize: 14)),
               trailing: const Icon(Icons.chevron_right_rounded, size: 20),
-              onTap: () => context.push('/list?tab=votes'),
+              onTap: () => context.push('/my-list?tab=votes'),
             ),
             ListTile(
               leading: const Icon(Icons.card_giftcard_outlined, size: 20),
               title: const Text('我的愿望单', style: TextStyle(fontSize: 14)),
               trailing: const Icon(Icons.chevron_right_rounded, size: 20),
-              onTap: () => context.push('/list?tab=wishlist'),
+              onTap: () => context.push('/my-list?tab=wishlist'),
             ),
             ListTile(
               leading: const Icon(Icons.people_outline_rounded, size: 20),

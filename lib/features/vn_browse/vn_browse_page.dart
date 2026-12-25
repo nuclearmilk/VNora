@@ -13,6 +13,7 @@ import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/vn_card.dart';
 import '../../widgets/vn_card_grid.dart';
+import '../../widgets/silent_pull_to_refresh.dart';
 
 class _VnBrowseSortOption {
   const _VnBrowseSortOption({
@@ -201,7 +202,7 @@ class _VnBrowsePageState extends ConsumerState<VnBrowsePage> {
           IconButton(
             icon: Icon(Icons.search_rounded, size: 22, color: scheme.onSurface),
             tooltip: '搜索',
-            onPressed: () => context.push('/search'),
+            onPressed: () => context.push('/quick-search'),
           ),
           const SizedBox(width: 6),
         ],
@@ -271,7 +272,7 @@ class _VnBrowsePageState extends ConsumerState<VnBrowsePage> {
             ),
           ),
           Expanded(
-            child: RefreshIndicator(
+            child: SilentPullToRefresh(
               onRefresh: () => _fetch(reset: true),
               child: _buildBody(columns),
             ),

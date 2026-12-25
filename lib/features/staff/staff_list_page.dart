@@ -8,6 +8,7 @@ import '../../core/api/vndb_client.dart';
 import '../../core/models/staff.dart';
 import '../../core/providers/endpoints_provider.dart';
 import '../../widgets/async_value_widget.dart';
+import '../../widgets/silent_pull_to_refresh.dart';
 
 /// A searchable, paginated list of all staff with advanced filtering.
 class StaffListPage extends ConsumerStatefulWidget {
@@ -365,7 +366,7 @@ class _StaffListPageState extends ConsumerState<StaffListPage> {
       return const Center(child: Text('未找到 Staff'));
     }
     final showFooter = _hasMore || _error != null;
-    return RefreshIndicator(
+    return SilentPullToRefresh(
       onRefresh: () => _fetch(reset: true),
       child: ListView.builder(
         controller: _scrollController,

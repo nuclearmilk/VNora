@@ -44,11 +44,13 @@ class SearchPage extends ConsumerStatefulWidget {
     this.initialTarget,
     this.initialDeveloperId,
     this.initialDeveloperName,
+    this.standalone = false,
   });
 
   final SearchTarget? initialTarget;
   final String? initialDeveloperId;
   final String? initialDeveloperName;
+  final bool standalone;
 
   @override
   ConsumerState<SearchPage> createState() => _SearchPageState();
@@ -1223,11 +1225,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       );
     }
     final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final bottomPad = bottomInset + (widget.standalone ? 24 : 104);
     if (_target == SearchTarget.vn) {
       return VnCardGridList(
         controller: _scrollController,
         scrollCacheExtent: const ScrollCacheExtent.pixels(600),
-        padding: EdgeInsets.only(top: 4, bottom: bottomInset + 104),
+        padding: EdgeInsets.only(top: 4, bottom: bottomPad),
         itemCount: _items.length,
         columns: columns,
         hasMore: _hasMore,
@@ -1247,7 +1250,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     return ListView.builder(
       controller: _scrollController,
       scrollCacheExtent: const ScrollCacheExtent.pixels(600),
-      padding: EdgeInsets.only(top: 4, bottom: bottomInset + 104),
+      padding: EdgeInsets.only(top: 4, bottom: bottomPad),
       itemCount: _items.length + (showFooter ? 1 : 0),
       itemBuilder: (context, i) {
         if (i >= _items.length) {

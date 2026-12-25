@@ -13,6 +13,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/theme/title_resolver.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/vndb_icons.dart';
+import '../../widgets/silent_pull_to_refresh.dart';
 
 /// Opens a dialog to set or clear a local nickname (alias) for a followed friend.
 Future<void> showFriendAliasDialog(
@@ -232,7 +233,7 @@ class _FriendsRosterTabState extends ConsumerState<_FriendsRosterTab>
       return const _FriendsEmptyState();
     }
     final bottomInset = MediaQuery.paddingOf(context).bottom;
-    return RefreshIndicator(
+    return SilentPullToRefresh(
       onRefresh: widget.onRefresh,
       child: ListView.builder(
         key: const PageStorageKey('friends_roster_list'),
@@ -363,7 +364,7 @@ class _FriendsFeedTabState extends ConsumerState<_FriendsFeedTab>
         ],
         const SizedBox(height: 6),
         Expanded(
-          child: RefreshIndicator(
+          child: SilentPullToRefresh(
             onRefresh: widget.onRefresh,
             child: feed.isEmpty
                 ? ListView(

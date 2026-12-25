@@ -7,6 +7,7 @@ import '../../core/i18n/vndb_zh.dart';
 import '../../core/models/trait.dart';
 import '../../core/providers/endpoints_provider.dart';
 import '../../widgets/async_value_widget.dart';
+import '../../widgets/silent_pull_to_refresh.dart';
 import 'trait_detail_page.dart';
 
 /// A searchable, paginated list of all traits.
@@ -135,7 +136,7 @@ class _TraitListPageState extends ConsumerState<TraitListPage> {
                   )
                 : _fetched && _items.isEmpty && !_loading
                     ? const Center(child: Text('未找到特质'))
-                    : RefreshIndicator(
+                    : SilentPullToRefresh(
                         onRefresh: () => _fetch(reset: true),
                         child: ListView.builder(
                           controller: _scrollController,

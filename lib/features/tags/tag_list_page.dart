@@ -8,6 +8,7 @@ import '../../core/models/tag.dart';
 import '../../core/providers/endpoints_provider.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
+import '../../widgets/silent_pull_to_refresh.dart';
 import 'tag_detail_page.dart';
 
 /// A searchable, paginated list of all tags with category filtering and
@@ -195,7 +196,7 @@ class _TagListPageState extends ConsumerState<TagListPage> {
                   )
                 : _fetched && _items.isEmpty && !_loading
                     ? const Center(child: Text('未找到标签'))
-                    : RefreshIndicator(
+                    : SilentPullToRefresh(
                         onRefresh: () => _fetch(reset: true),
                         child: ListView.builder(
                           controller: _scrollController,

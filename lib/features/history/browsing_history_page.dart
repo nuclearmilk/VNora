@@ -14,6 +14,7 @@ import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/vn_card_grid.dart';
 import '../../widgets/vndb_icons.dart';
+import '../../widgets/silent_pull_to_refresh.dart';
 
 /// Displays the user's recently-viewed VNs, most-recent first.
 class BrowsingHistoryPage extends ConsumerWidget {
@@ -228,7 +229,7 @@ class _HistoryListState extends ConsumerState<_HistoryList> {
       for (final e in widget.history) e.vnId: e.viewedAt,
     };
     final bottomInset = MediaQuery.paddingOf(context).bottom;
-    return RefreshIndicator(
+    return SilentPullToRefresh(
       onRefresh: () => _syncFromHistory(forceRefresh: true),
       child: VnCardGridList(
         padding: EdgeInsets.only(top: 4, bottom: bottomInset + 24),
