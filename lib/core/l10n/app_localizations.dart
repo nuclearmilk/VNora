@@ -532,6 +532,146 @@ class L10n {
       'en': 'Show translation',
       'ja': '翻訳を表示'
     },
+    'imageSearch': {
+      'zh': '以图搜作品',
+      'en': 'Image Search',
+      'ja': '画像検索'
+    },
+    'imageSearchSubtitle': {
+      'zh': '上传截图或插画，识别角色与所属作品并匹配 VNDB',
+      'en': 'Upload a screenshot or illustration to identify the VN on VNDB',
+      'ja': 'スクリーンショットやイラストから作品とキャラクターを識別'
+    },
+    'imageSearchPick': {
+      'zh': '选择图片',
+      'en': 'Select Image',
+      'ja': '画像を選択'
+    },
+    'imageSearchPickHint': {
+      'zh': '支持截图、插画、封面（自动压缩至最长边 1280px）',
+      'en': 'Screenshots, illustrations, or covers (auto-resized to 1280px)',
+      'ja': 'スクリーンショット・イラスト・表紙対応（最大1280pxに自動圧縮）'
+    },
+    'imageSearchChange': {
+      'zh': '换一张',
+      'en': 'Change',
+      'ja': '変更'
+    },
+    'imageSearchClear': {
+      'zh': '清除',
+      'en': 'Clear',
+      'ja': 'クリア'
+    },
+    'imageSearchRecognizing': {
+      'zh': '正在识别图片…',
+      'en': 'Recognizing image…',
+      'ja': '画像を認識中…'
+    },
+    'imageSearchMatchingVndb': {
+      'zh': '正在匹配 VNDB 作品…',
+      'en': 'Matching on VNDB…',
+      'ja': 'VNDB で作品を照合中…'
+    },
+    'imageSearchWorksFound': {
+      'zh': '识别到 %{count} 部可能作品',
+      'en': 'Found %{count} possible works',
+      'ja': '%{count} 件の作品候補を検出'
+    },
+    'imageSearchCharacters': {
+      'zh': '角色：%{names}',
+      'en': 'Characters: %{names}',
+      'ja': 'キャラクター：%{names}'
+    },
+    'imageSearchAiGenerated': {
+      'zh': '可能是 AI 生成图',
+      'en': 'Likely AI-generated',
+      'ja': 'AI生成画像の可能性'
+    },
+    'imageSearchNotConfident': {
+      'zh': '置信度较低',
+      'en': 'Low confidence',
+      'ja': '信頼度低'
+    },
+    'imageSearchVndbMatches': {
+      'zh': 'VNDB 匹配结果',
+      'en': 'VNDB Matches',
+      'ja': 'VNDB 一致候補'
+    },
+    'imageSearchSearchInVndb': {
+      'zh': '在 VNDB 中搜索「%{name}」',
+      'en': 'Search "%{name}" on VNDB',
+      'ja': 'VNDB で「%{name}」を検索'
+    },
+    'imageSearchNoResult': {
+      'zh': '未识别到匹配作品，换一张更清晰的截图或角色立绘试试',
+      'en': 'No matching works found. Try a clearer screenshot or character art.',
+      'ja': '一致する作品が見つかりませんでした。別の画像をお試しください。'
+    },
+    'imageSearchCredits': {
+      'zh': '图片识别由 AnimeTrace 提供（默认模型）· 频繁请求可能触发限流',
+      'en': 'Powered by AnimeTrace (default model) · Frequent requests may be rate-limited',
+      'ja': '画像認識は AnimeTrace（デフォルトモデル）を使用 · 連続送信は制限される場合があります'
+    },
+    'imageSearchErrorNotImage': {
+      'zh': '所选文件不是有效的图片',
+      'en': 'Selected file is not a valid image',
+      'ja': '有効な画像ファイルではありません'
+    },
+    'imageSearchErrorTooLarge': {
+      'zh': '图片体积过大，请换一张小一点的图片',
+      'en': 'Image is too large, please choose a smaller one',
+      'ja': '画像サイズが大きすぎます。別の画像をお試しください'
+    },
+    'imageSearchErrorBusy': {
+      'zh': '识别服务繁忙，请稍后再试',
+      'en': 'Recognition service is busy, please try again later',
+      'ja': '認識サーバーが混雑しています。しばらくしてからお試しください'
+    },
+    'imageSearchErrorMaintenance': {
+      'zh': '识别服务维护中，请稍后再试',
+      'en': 'Recognition service is under maintenance',
+      'ja': '認識サービスはメンテナンス中です'
+    },
+    'imageSearchErrorFormat': {
+      'zh': '图片格式不支持，请尝试 JPG / PNG / WebP',
+      'en': 'Unsupported image format, try JPG / PNG / WebP',
+      'ja': '非対応の画像形式です（JPG / PNG / WebP をお試しください）'
+    },
+    'imageSearchErrorTooMany': {
+      'zh': '图中人物数量过多，建议裁剪单个角色后再试',
+      'en': 'Too many characters in image; try cropping a single character',
+      'ja': '画像内のキャラクターが多すぎます。トリミングしてお試しください'
+    },
+    'imageSearchErrorLimit': {
+      'zh': '已达到识别使用上限，请稍后再试',
+      'en': 'Usage limit reached, please try again later',
+      'ja': '利用上限に達しました。しばらくしてからお試しください'
+    },
+    'imageSearchErrorRateLimit': {
+      'zh': '请求过于频繁（触发限流），请间隔十几秒后再试',
+      'en': 'Too many requests (rate-limited). Please wait a moment and retry.',
+      'ja': 'リクエストが多すぎます。少し待ってから再度お試しください'
+    },
+    'imageSearchErrorCrowded': {
+      'zh': '当前使用人数过多，请稍后重试',
+      'en': 'Service is currently crowded, please retry shortly',
+      'ja': 'アクセスが集中しています。しばらくしてからお試しください'
+    },
+    'imageSearchErrorTimeout': {
+      'zh': '识别请求超时，请检查网络后重试',
+      'en': 'Recognition request timed out, please check your network',
+      'ja': '認識リクエストがタイムアウトしました'
+    },
+    'imageSearchErrorNetwork': {
+      'zh': '网络连接失败，请检查网络或代理设置后重试',
+      'en': 'Network connection failed, please check your network or proxy',
+      'ja': 'ネットワーク接続に失敗しました'
+    },
+    'imageSearchErrorGeneric': {
+      'zh': '识别失败，请稍后再试',
+      'en': 'Recognition failed, please try again later',
+      'ja': '認識に失敗しました。しばらくしてからお試しください'
+    },
   };
 
   /// Translates [key], substituting `%{name}` placeholders from [params].

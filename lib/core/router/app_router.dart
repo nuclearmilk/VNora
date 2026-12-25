@@ -23,6 +23,7 @@ import '../../features/producers/producer_list_page.dart';
 import '../../features/quotes/quotes_page.dart';
 import '../../features/releases/release_detail_page.dart';
 import '../../features/releases/release_list_page.dart';
+import '../../features/search/image_search_page.dart';
 import '../../features/search/search_page.dart';
 import '../../features/settings/settings_page.dart';
 import '../../features/staff/staff_detail_page.dart';
@@ -122,10 +123,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                 builder: (context, state) {
                   final devId = state.uri.queryParameters['developerId'];
                   final devName = state.uri.queryParameters['developerName'];
+                  final q = state.uri.queryParameters['q'];
                   return SearchPage(
                     initialTarget: SearchTarget.vn,
                     initialDeveloperId: devId,
                     initialDeveloperName: devName,
+                    initialQuery: q,
                   );
                 },
               ),
@@ -166,13 +169,19 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) {
           final devId = state.uri.queryParameters['developerId'];
           final devName = state.uri.queryParameters['developerName'];
+          final q = state.uri.queryParameters['q'];
           return SearchPage(
             initialTarget: SearchTarget.vn,
             initialDeveloperId: devId,
             initialDeveloperName: devName,
+            initialQuery: q,
             standalone: true,
           );
         },
+      ),
+      GoRoute(
+        path: '/image-search',
+        builder: (context, state) => const ImageSearchPage(),
       ),
       GoRoute(
         path: '/vns',
