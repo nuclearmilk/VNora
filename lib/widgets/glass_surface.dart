@@ -149,7 +149,7 @@ class GlassGroupCard extends StatelessWidget {
   }
 }
 
-/// A stadium-shaped search pill framed by a saturated 2.5px rotating Gemini
+/// A stadium-shaped search pill framed by a fine 1.2px rotating Gemini
 /// rainbow gradient border and matching diffused outer glow, whose interior
 /// follows the active [GlassMaterial] (`frosted` with blur vs `tinted` without
 /// blur) using [AppGlassTheme.glassHigh] (matching the floating bottom bar).
@@ -174,14 +174,15 @@ class GeminiGlowPill extends StatefulWidget {
   /// whether any descendant input (such as a [TextField]) holds focus.
   final bool? focused;
 
-  /// Saturated conic/sweep rainbow palette with identical start & end stops
-  /// for a seamless 360° loop.
+  /// Softened conic/sweep rainbow palette (each stop mixed 35% toward white
+  /// so the rim stays a fine pastel line over wallpaper instead of a heavy
+  /// saturated band) with identical start & end stops for a seamless loop.
   static const List<Color> rainbowColors = <Color>[
-    Color(0xFF4285F4), // Blue
-    Color(0xFF9B72CB), // Purple
-    Color(0xFFD96570), // Rose
-    Color(0xFFF2A65A), // Orange
-    Color(0xFF4285F4), // Blue (seamless close)
+    Color(0xFF84B0F8), // Blue, softened
+    Color(0xFFBEA3DD), // Purple, softened
+    Color(0xFFE69BA2), // Rose, softened
+    Color(0xFFF7C594), // Orange, softened
+    Color(0xFF84B0F8), // Blue (seamless close)
   ];
 
   static const List<double> rainbowStops = <double>[
@@ -192,18 +193,20 @@ class GeminiGlowPill extends StatefulWidget {
     1.0,
   ];
 
-  static const double borderWidth = 2.5;
+  static const double borderWidth = 1.2;
   static const double glowSpread = 4.0;
-  static const double glowBlurSigma = 10.5;
+  static const double glowBlurSigma = 12.0;
   static const double frostedBlurSigma = 16.0;
-  static const double lightGlowOpacity = 0.55;
-  static const double darkGlowOpacity = 0.70;
+  static const double lightGlowOpacity = 0.40;
+  static const double darkGlowOpacity = 0.45;
   static const double focusedGlowBoost = 0.15;
 
-  /// Resolves the pill interior fill color using [AppGlassTheme.glassHigh]
-  /// (matching the floating bottom navigation bar and [GlassIconButton]) so
-  /// both frosted and tinted glass remain visible even when card opacity is 0%.
-  static Color resolveFillColor(AppGlassTheme glass) => glass.glassHigh;
+  /// Resolves the pill interior fill color from [AppGlassTheme.glassHigh] at
+  /// reduced alpha, so the wallpaper shows through and the pill reads as
+  /// tinted glass rather than a solid slab, while staying visible at 0% card
+  /// opacity.
+  static Color resolveFillColor(AppGlassTheme glass) =>
+      glass.glassHigh.withValues(alpha: glass.glassHigh.a * 0.55);
 
   /// Whether the pill interior should apply a [BackdropFilter] blur (active in
   /// frosted glass mode, disabled in tinted glass mode — matching the floating

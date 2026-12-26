@@ -77,18 +77,18 @@ void main() {
       expect(
         GeminiGlowPill.rainbowColors,
         const <Color>[
-          Color(0xFF4285F4),
-          Color(0xFF9B72CB),
-          Color(0xFFD96570),
-          Color(0xFFF2A65A),
-          Color(0xFF4285F4),
+          Color(0xFF84B0F8),
+          Color(0xFFBEA3DD),
+          Color(0xFFE69BA2),
+          Color(0xFFF7C594),
+          Color(0xFF84B0F8),
         ],
       );
       expect(GeminiGlowPill.rainbowColors.first,
           GeminiGlowPill.rainbowColors.last);
       expect(GeminiGlowPill.rainbowStops, const [0.0, 0.25, 0.50, 0.75, 1.0]);
 
-      expect(GeminiGlowPill.borderWidth, 2.5);
+      expect(GeminiGlowPill.borderWidth, 1.2);
       expect(GeminiGlowPill.glowSpread, 4.0);
       expect(GeminiGlowPill.glowBlurSigma, inInclusiveRange(10.0, 12.0));
 
@@ -99,14 +99,14 @@ void main() {
         glassOpacity: 0.54,
         material: GlassMaterial.frosted,
       ).extension<AppGlassTheme>()!;
-      expect(GeminiGlowPill.resolveFillColor(frosted54), frosted54.glassHigh);
+      expect(GeminiGlowPill.resolveFillColor(frosted54), frosted54.glassHigh.withValues(alpha: frosted54.glassHigh.a * 0.55));
       expect(GeminiGlowPill.shouldBlurInterior(frosted54), isTrue);
 
       final frostedZero = AppTheme.dark(
         glassOpacity: 0.0,
         material: GlassMaterial.frosted,
       ).extension<AppGlassTheme>()!;
-      expect(GeminiGlowPill.resolveFillColor(frostedZero), frostedZero.glassHigh);
+      expect(GeminiGlowPill.resolveFillColor(frostedZero), frostedZero.glassHigh.withValues(alpha: frostedZero.glassHigh.a * 0.55));
       expect(frostedZero.glassHigh.a, greaterThanOrEqualTo(0.18));
       expect(GeminiGlowPill.shouldBlurInterior(frostedZero), isTrue);
 
@@ -115,7 +115,7 @@ void main() {
         glassOpacity: 0.28,
         material: GlassMaterial.tinted,
       ).extension<AppGlassTheme>()!;
-      expect(GeminiGlowPill.resolveFillColor(tinted28), tinted28.glassHigh);
+      expect(GeminiGlowPill.resolveFillColor(tinted28), tinted28.glassHigh.withValues(alpha: tinted28.glassHigh.a * 0.55));
       expect(GeminiGlowPill.shouldBlurInterior(tinted28), isFalse);
 
       final tintedZero = AppTheme.forBackground(
@@ -124,26 +124,26 @@ void main() {
         glassOpacity: 0.0,
         material: GlassMaterial.tinted,
       ).extension<AppGlassTheme>()!;
-      expect(GeminiGlowPill.resolveFillColor(tintedZero), tintedZero.glassHigh);
+      expect(GeminiGlowPill.resolveFillColor(tintedZero), tintedZero.glassHigh.withValues(alpha: tintedZero.glassHigh.a * 0.55));
       expect(tintedZero.glassHigh.a, greaterThanOrEqualTo(0.18));
       expect(GeminiGlowPill.shouldBlurInterior(tintedZero), isFalse);
 
-      // Glow opacities: 0.55 light, 0.70 dark, +0.15 when focused.
+      // Glow opacities: 0.40 light, 0.45 dark, +0.15 when focused.
       expect(
         GeminiGlowPill.resolveGlowOpacity(isLight: true, isFocused: false),
-        closeTo(0.55, 1e-6),
+        closeTo(0.40, 1e-6),
       );
       expect(
         GeminiGlowPill.resolveGlowOpacity(isLight: true, isFocused: true),
-        closeTo(0.70, 1e-6),
+        closeTo(0.55, 1e-6),
       );
       expect(
         GeminiGlowPill.resolveGlowOpacity(isLight: false, isFocused: false),
-        closeTo(0.70, 1e-6),
+        closeTo(0.45, 1e-6),
       );
       expect(
         GeminiGlowPill.resolveGlowOpacity(isLight: false, isFocused: true),
-        closeTo(0.85, 1e-6),
+        closeTo(0.60, 1e-6),
       );
     });
 
@@ -203,21 +203,21 @@ void main() {
 
       dynamic painterBefore =
           tester.widget<CustomPaint>(pillCustomPaint).painter;
-      expect(painterBefore.glowOpacity, closeTo(0.55, 1e-6));
+      expect(painterBefore.glowOpacity, closeTo(0.40, 1e-6));
 
       // Focus the TextField -> glow opacity increases by +0.15.
       focusNode.requestFocus();
       await tester.pump();
       dynamic painterFocused =
           tester.widget<CustomPaint>(pillCustomPaint).painter;
-      expect(painterFocused.glowOpacity, closeTo(0.70, 1e-6));
+      expect(painterFocused.glowOpacity, closeTo(0.55, 1e-6));
 
-      // Unfocus -> returns to 0.55.
+      // Unfocus -> returns to 0.40.
       focusNode.unfocus();
       await tester.pump();
       dynamic painterUnfocused =
           tester.widget<CustomPaint>(pillCustomPaint).painter;
-      expect(painterUnfocused.glowOpacity, closeTo(0.55, 1e-6));
+      expect(painterUnfocused.glowOpacity, closeTo(0.40, 1e-6));
 
       // 2. Tinted glass at 0% card opacity -> NO BackdropFilter, still fills
       // with tinted glassHigh (18% floor, matching the floating bottom nav bar).
@@ -239,8 +239,8 @@ void main() {
             .first,
       );
       final tintedColor = (tintedInterior.decoration as BoxDecoration).color!;
-      expect(tintedColor, tintedZeroTheme.extension<AppGlassTheme>()!.glassHigh);
-      expect(tintedColor.a, greaterThanOrEqualTo(0.18));
+      expect(tintedColor, GeminiGlowPill.resolveFillColor(tintedZeroTheme.extension<AppGlassTheme>()!));
+      expect(tintedColor.a, greaterThan(0.0));
 
       // 3. Frosted glass at 0% card opacity -> STILL uses BackdropFilter and
       // frosted glassHigh (18% floor) so frosted blur stays visible.
@@ -268,11 +268,12 @@ void main() {
       );
       expect(
         (frostedZeroInterior.decoration as BoxDecoration).color,
-        frostedZeroTheme.extension<AppGlassTheme>()!.glassHigh,
+        GeminiGlowPill.resolveFillColor(
+            frostedZeroTheme.extension<AppGlassTheme>()!),
       );
       dynamic painterWallpaper =
           tester.widget<CustomPaint>(pillCustomPaint).painter;
-      expect(painterWallpaper.glowOpacity, closeTo(0.70, 1e-6));
+      expect(painterWallpaper.glowOpacity, closeTo(0.45, 1e-6));
     });
 
     testWidgets(
