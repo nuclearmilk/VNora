@@ -103,30 +103,55 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
 
     Widget? wallpaperLayer;
     if (hasBg) {
-      final image = bg.id == 'custom' && bg.customPath != null
-          ? Image.file(
-              File(bg.customPath!),
-              fit: BoxFit.cover,
-              filterQuality: FilterQuality.medium,
-              gaplessPlayback: true,
-              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-            )
-          : Image.asset(
-              bg.asset,
-              fit: BoxFit.cover,
-              filterQuality: FilterQuality.medium,
-              gaplessPlayback: true,
+      final ImageProvider imageProvider =
+          bg.id == 'custom' && bg.customPath != null
+              ? FileImage(File(bg.customPath!))
+              : AssetImage(bg.asset);
+      // Custom backgrounds are classified as dark (light text), so the
+      // canvas base behind a not-yet-decoded wallpaper is near-black
+      // (#060A12) and the scrim adds another black layer: on cold start
+      // that reads as launch screen -> black flash -> wallpaper.
+      // Keep initialization one solid color that follows the system
+      // brightness (white in system light mode, black in system dark
+      // mode), matching the Android launch screen, until the first
+      // wallpaper frame is decoded; only then fade the wallpaper and
+      // its scrim in together. No mid-startup color flip either way.
+      final systemDark =
+          MediaQuery.platformBrightnessOf(context) == Brightness.dark;
+      final placeholderColor = bg.id == 'custom'
+          ? (systemDark ? Colors.black : Colors.white)
+          : glass.canvasBase;
+      final scrimColor = bg.isDark
+          ? Colors.black.withValues(alpha: 0.36)
+          : Colors.white.withValues(alpha: 0.34);
+      wallpaperLayer = RepaintBoundary(
+        child: Image(
+          image: imageProvider,
+          fit: BoxFit.cover,
+          filterQuality: FilterQuality.medium,
+          gaplessPlayback: true,
+          errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+          frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+            if (frame == null) {
+              return ColoredBox(color: placeholderColor);
+            }
+            return TweenAnimationBuilder<double>(
+              tween: Tween(begin: wasSynchronouslyLoaded ? 1.0 : 0.0, end: 1.0),
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOut,
+              builder: (context, opacity, _) => Opacity(
+                opacity: opacity,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    child,
+                    ColoredBox(color: scrimColor),
+                  ],
+                ),
+              ),
             );
-      wallpaperLayer = Stack(
-        fit: StackFit.expand,
-        children: [
-          RepaintBoundary(child: image),
-          ColoredBox(
-            color: bg.isDark
-                ? Colors.black.withValues(alpha: 0.36)
-                : Colors.white.withValues(alpha: 0.34),
-          ),
-        ],
+          },
+        ),
       );
     }
 
