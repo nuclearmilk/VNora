@@ -20,6 +20,8 @@ typedef _ThemeCacheKey = ({
   String backgroundId,
   bool isDark,
   double glassOpacity,
+  GlassMaterial glassMaterial,
+  bool hideCardBorder,
 });
 
 /// The root widget of the application.
@@ -92,6 +94,8 @@ class _VndbAppState extends ConsumerState<VndbApp> {
     required String backgroundId,
     required String? customBackgroundPath,
     required double glassOpacity,
+    required GlassMaterial glassMaterial,
+    required bool hideCardBorder,
     required Brightness brightness,
   }) {
     final hasBg = backgroundId != 'none';
@@ -105,6 +109,8 @@ class _VndbAppState extends ConsumerState<VndbApp> {
       backgroundId: backgroundId,
       isDark: effectiveDark,
       glassOpacity: glassOpacity,
+      glassMaterial: glassMaterial,
+      hideCardBorder: hideCardBorder,
     );
     return _themeCache.putIfAbsent(key, () {
       if (_themeCache.length > 16) _themeCache.clear();
@@ -113,16 +119,22 @@ class _VndbAppState extends ConsumerState<VndbApp> {
           bg,
           seedColor: seedColor,
           glassOpacity: glassOpacity,
+          material: glassMaterial,
+          hideCardBorder: hideCardBorder,
         );
       }
       return effectiveDark
           ? AppTheme.dark(
               seedColor: seedColor,
               glassOpacity: glassOpacity,
+              material: glassMaterial,
+              hideCardBorder: hideCardBorder,
             )
           : AppTheme.light(
               seedColor: seedColor,
               glassOpacity: glassOpacity,
+              material: glassMaterial,
+              hideCardBorder: hideCardBorder,
             );
     });
   }
@@ -142,6 +154,8 @@ class _VndbAppState extends ConsumerState<VndbApp> {
           customBackgroundPath: s.customBackgroundPath,
           mode: s.mode,
           glassOpacity: s.glassOpacity,
+          glassMaterial: s.glassMaterial,
+          hideCardBorder: s.hideCardBorder,
         ),
       ),
     );
@@ -163,6 +177,8 @@ class _VndbAppState extends ConsumerState<VndbApp> {
             backgroundId: themeSlice.backgroundId,
             customBackgroundPath: themeSlice.customBackgroundPath,
             glassOpacity: themeSlice.glassOpacity,
+            glassMaterial: themeSlice.glassMaterial,
+            hideCardBorder: themeSlice.hideCardBorder,
             brightness: Brightness.dark,
           );
     final lightTheme = effectiveMode == ThemeMode.dark
@@ -172,6 +188,8 @@ class _VndbAppState extends ConsumerState<VndbApp> {
             backgroundId: themeSlice.backgroundId,
             customBackgroundPath: themeSlice.customBackgroundPath,
             glassOpacity: themeSlice.glassOpacity,
+            glassMaterial: themeSlice.glassMaterial,
+            hideCardBorder: themeSlice.hideCardBorder,
             brightness: Brightness.light,
           );
     final resolvedBrightness = switch (effectiveMode) {

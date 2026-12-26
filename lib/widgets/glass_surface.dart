@@ -72,7 +72,9 @@ class GlassCard extends StatelessWidget {
       );
     }
 
-    if (isFullyTransparent || !enableBlur) {
+    if (glass.material == GlassMaterial.tinted ||
+        isFullyTransparent ||
+        !enableBlur) {
       return Padding(
         padding: margin ?? EdgeInsets.zero,
         child: content,
@@ -225,23 +227,27 @@ class _GeminiGlowPillState extends State<GeminiGlowPill>
     final scheme = Theme.of(context).colorScheme;
     final radius = BorderRadius.circular(999);
 
-    Widget pillBody = RepaintBoundary(
-      child: ClipRRect(
+    final pillContainer = Container(
+      height: widget.height,
+      padding: widget.padding,
+      decoration: BoxDecoration(
+        color: glass.glassHigh,
         borderRadius: radius,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-          child: Container(
-            height: widget.height,
-            padding: widget.padding,
-            decoration: BoxDecoration(
-              color: glass.glassHigh,
-              borderRadius: radius,
-            ),
-            child: widget.child,
-          ),
-        ),
       ),
+      child: widget.child,
     );
+
+    Widget pillBody = glass.material == GlassMaterial.tinted
+        ? pillContainer
+        : RepaintBoundary(
+            child: ClipRRect(
+              borderRadius: radius,
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                child: pillContainer,
+              ),
+            ),
+          );
 
     if (widget.onTap != null) {
       pillBody = Material(
@@ -449,25 +455,28 @@ class GlassIconButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final glass = AppGlassTheme.of(context);
-    final btn = ClipOval(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-        child: Material(
-          color: glass.glassHigh,
-          shape: CircleBorder(
-            side: BorderSide(color: glass.glassBorder, width: 1),
-          ),
-          child: InkWell(
-            customBorder: const CircleBorder(),
-            onTap: onTap,
-            child: SizedBox(
-              width: size,
-              height: size,
-              child: Center(child: icon),
-            ),
-          ),
+    final btnSurface = Material(
+      color: glass.glassHigh,
+      shape: CircleBorder(
+        side: BorderSide(color: glass.controlBorder, width: 1),
+      ),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        child: SizedBox(
+          width: size,
+          height: size,
+          child: Center(child: icon),
         ),
       ),
+    );
+    final btn = ClipOval(
+      child: glass.material == GlassMaterial.tinted
+          ? btnSurface
+          : BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+              child: btnSurface,
+            ),
     );
 
     final wrapped = badge == null
@@ -513,7 +522,7 @@ class GlassChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final glass = AppGlassTheme.of(context);
-    final hasBorder = !selected && glass.glassBorder.a > 0.001;
+    final hasBorder = !selected && glass.controlBorder.a > 0.001;
     final fg = selected ? scheme.onPrimary : scheme.onSurface;
     final bg = selected ? scheme.primary : glass.glassSurface;
 
@@ -526,7 +535,7 @@ class GlassChip extends StatelessWidget {
       color: bg,
       borderRadius: BorderRadius.circular(999),
       border: hasBorder
-          ? Border.all(color: glass.glassBorder, width: 1)
+          ? Border.all(color: glass.controlBorder, width: 1)
           : null,
     );
     final innerRow = Row(
@@ -714,7 +723,7 @@ class _SlidingPillTabStripState extends State<SlidingPillTabStrip> {
     if (widget.items.isEmpty) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
     final glass = AppGlassTheme.of(context);
-    final hasBorder = glass.glassBorder.a > 0.001;
+    final hasBorder = glass.controlBorder.a > 0.001;
     final fallbackIndex = widget.selectedIndex.clamp(0, widget.items.length - 1);
     final anim = widget.positionAnimation;
 
@@ -845,7 +854,7 @@ class _SlidingPillTabStripState extends State<SlidingPillTabStrip> {
             borderRadius: BorderRadius.circular(999),
             border: isMostlyActive || !hasBorder
                 ? null
-                : Border.all(color: glass.glassBorder, width: 1),
+                : Border.all(color: glass.controlBorder, width: 1),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,

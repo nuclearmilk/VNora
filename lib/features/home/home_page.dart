@@ -367,59 +367,69 @@ class _FloatingFrostedNavBar extends StatelessWidget {
           ),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(999),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-              child: Container(
-                height: 58,
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(
-                  color: glass.glassHigh,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: glass.glassBorder, width: 1),
-                ),
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final count = destinations.length;
-                    final slotWidth = constraints.maxWidth / count;
+            child: Builder(
+              builder: (context) {
+                final navBarContainer = Container(
+                  height: 58,
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: glass.glassHigh,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: glass.controlBorder, width: 1),
+                  ),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final count = destinations.length;
+                      final slotWidth = constraints.maxWidth / count;
 
-                    return Stack(
-                      children: [
-                        ValueListenableBuilder<double>(
-                          valueListenable: pageProgress,
-                          builder: (context, rawPage, child) {
-                            final clampedPage = rawPage.clamp(0.0, count - 1.0);
-                            return Positioned(
-                              left: clampedPage * slotWidth,
-                              top: 0,
-                              bottom: 0,
-                              width: slotWidth,
-                              child: child!,
-                            );
-                          },
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: scheme.primary,
-                              borderRadius: BorderRadius.circular(999),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: scheme.primary.withValues(alpha: 0.30),
-                                  blurRadius: 10,
-                                  offset: const Offset(0, 2),
-                                ),
-                              ],
+                      return Stack(
+                        children: [
+                          ValueListenableBuilder<double>(
+                            valueListenable: pageProgress,
+                            builder: (context, rawPage, child) {
+                              final clampedPage =
+                                  rawPage.clamp(0.0, count - 1.0);
+                              return Positioned(
+                                left: clampedPage * slotWidth,
+                                top: 0,
+                                bottom: 0,
+                                width: slotWidth,
+                                child: child!,
+                              );
+                            },
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: scheme.primary,
+                                borderRadius: BorderRadius.circular(999),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color:
+                                        scheme.primary.withValues(alpha: 0.30),
+                                    blurRadius: 10,
+                                    offset: const Offset(0, 2),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                        ),
-                        _NavBarButtonsRow(
-                          pageProgress: pageProgress,
-                          destinations: destinations,
-                          onSelected: onSelected,
-                        ),
-                      ],
-                    );
-                  },
-                ),
-              ),
+                          _NavBarButtonsRow(
+                            pageProgress: pageProgress,
+                            destinations: destinations,
+                            onSelected: onSelected,
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                );
+                if (glass.material == GlassMaterial.tinted) {
+                  return navBarContainer;
+                }
+                return BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                  child: navBarContainer,
+                );
+              },
             ),
           ),
         ),
@@ -729,68 +739,140 @@ class _HomePageState extends ConsumerState<HomePage> {
   }
 }
 
-/// Database menu section rendered inside a single frosted glass card.
+/// Formats an integer with ASCII thousands separators (e.g. `69344` -> `69,344`).
+String formatStatCount(int count) {
+  final negative = count < 0;
+  final digits = count.abs().toString();
+  if (digits.length <= 3) return negative ? '-$digits' : digits;
+  final buf = StringBuffer();
+  final firstGroup = digits.length % 3;
+  if (firstGroup > 0) {
+    buf.write(digits.substring(0, firstGroup));
+  }
+  for (var i = firstGroup; i < digits.length; i += 3) {
+    if (buf.isNotEmpty) buf.write(',');
+    buf.write(digits.substring(i, i + 3));
+  }
+  return negative ? '-${buf.toString()}' : buf.toString();
+}
 
-class _MenuGrid extends StatelessWidget {
+/// Database menu section rendered as 2 primary feature cards followed by a
+/// 7-row grouped list card, sharing live counts from [homeStatsProvider].
+class _MenuGrid extends ConsumerWidget {
   const _MenuGrid();
 
-  static const _entries = <({String label, IconData icon, Color tint, String route})>[
-    (label: '视觉小说', icon: Icons.menu_book_rounded, tint: Color(0xFF0EA5E9), route: '/vns'),
-    (label: '标签词典', icon: Icons.label_rounded, tint: Color(0xFF8B5CF6), route: '/tags'),
-    (label: '发行版本', icon: Icons.album_rounded, tint: Color(0xFF10B981), route: '/releases'),
-    (label: '制作商', icon: Icons.business_rounded, tint: Color(0xFFF59E0B), route: '/producers'),
-    (label: '制作人员', icon: Icons.palette_rounded, tint: Color(0xFFEC4899), route: '/staff'),
-    (label: '角色图鉴', icon: Icons.face_rounded, tint: Color(0xFF06B6D4), route: '/characters'),
-    (label: '角色特征', icon: Icons.auto_awesome_rounded, tint: Color(0xFF6366F1), route: '/traits'),
-    (label: '名言语录', icon: Icons.format_quote_rounded, tint: Color(0xFFF97316), route: '/quotes'),
-    (label: '用户查询', icon: Icons.group_rounded, tint: Color(0xFF14B8A6), route: '/users'),
-  ];
-
   @override
-  Widget build(BuildContext context) {
-    final glass = AppGlassTheme.of(context);
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+    final stats = ref.watch(homeStatsProvider).valueOrNull;
 
-    Widget buildCell(
-      ({String label, IconData icon, Color tint, String route}) e,
-    ) {
+    Widget buildFeatureCard({
+      required String title,
+      required IconData icon,
+      required String route,
+      String? subtitle,
+    }) {
       return Expanded(
-        child: InkWell(
-          borderRadius: BorderRadius.circular(18),
-          onTap: () => context.push(e.route),
+        child: GlassCard(
+          padding: const EdgeInsets.all(14),
+          onTap: () => context.push(route),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: scheme.primary.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: scheme.primary.withValues(alpha: 0.28),
+                    width: 1,
+                  ),
+                ),
+                child: Icon(icon, color: scheme.primary, size: 18),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              if (subtitle != null) ...[
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        fontSize: 11,
+                      ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+
+    Widget buildListRow({
+      required String label,
+      required IconData icon,
+      required String route,
+      int? count,
+    }) {
+      return InkWell(
+        onTap: () => context.push(route),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(
               children: [
                 Container(
-                  width: 44,
-                  height: 44,
+                  width: 30,
+                  height: 30,
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(15),
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [
-                        e.tint.withValues(alpha: glass.isLight ? 0.22 : 0.34),
-                        e.tint.withValues(alpha: glass.isLight ? 0.08 : 0.14),
-                      ],
-                    ),
+                    color: scheme.primary.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(10),
                     border: Border.all(
-                      color: e.tint.withValues(alpha: 0.32),
+                      color: scheme.primary.withValues(alpha: 0.28),
                       width: 1,
                     ),
                   ),
-                  child: Icon(e.icon, color: e.tint, size: 22),
+                  child: Icon(icon, color: scheme.primary, size: 17),
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  e.label,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                ),
+                if (count != null) ...[
+                  const SizedBox(width: 8),
+                  Text(
+                    formatStatCount(count),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          fontSize: 11,
+                        ),
+                  ),
+                ],
+                const SizedBox(width: 4),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 20,
+                  color: scheme.onSurfaceVariant,
                 ),
               ],
             ),
@@ -807,27 +889,78 @@ class _MenuGrid extends StatelessWidget {
           icon: Icons.explore_outlined,
           padding: EdgeInsets.fromLTRB(16, 12, 16, 8),
         ),
-        // Single-layer frosted card with static 3x3 row/column grid (zero shrinkWrap overhead).
-        GlassCard(
-          margin: const EdgeInsets.symmetric(horizontal: 12),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (var row = 0; row < 3; row++) ...[
-                if (row > 0) const SizedBox(height: 4),
-                Row(
-                  children: [
-                    buildCell(_entries[row * 3]),
-                    const SizedBox(width: 4),
-                    buildCell(_entries[row * 3 + 1]),
-                    const SizedBox(width: 4),
-                    buildCell(_entries[row * 3 + 2]),
-                  ],
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                buildFeatureCard(
+                  title: '视觉小说',
+                  icon: Icons.menu_book_rounded,
+                  route: '/vns',
+                  subtitle: stats != null
+                      ? '${formatStatCount(stats.vn)} 部作品'
+                      : null,
+                ),
+                const SizedBox(width: 10),
+                buildFeatureCard(
+                  title: '角色图鉴',
+                  icon: Icons.face_rounded,
+                  route: '/characters',
+                  subtitle: stats != null
+                      ? '${formatStatCount(stats.chars)} 位角色'
+                      : null,
                 ),
               ],
-            ],
+            ),
           ),
+        ),
+        const SizedBox(height: 10),
+        GlassGroupCard(
+          margin: const EdgeInsets.symmetric(horizontal: 12),
+          children: [
+            buildListRow(
+              label: '标签词典',
+              icon: Icons.label_rounded,
+              route: '/tags',
+              count: stats?.tags,
+            ),
+            buildListRow(
+              label: '发行版本',
+              icon: Icons.album_rounded,
+              route: '/releases',
+              count: stats?.releases,
+            ),
+            buildListRow(
+              label: '制作商',
+              icon: Icons.business_rounded,
+              route: '/producers',
+              count: stats?.producers,
+            ),
+            buildListRow(
+              label: '制作人员',
+              icon: Icons.palette_rounded,
+              route: '/staff',
+              count: stats?.staff,
+            ),
+            buildListRow(
+              label: '角色特征',
+              icon: Icons.auto_awesome_rounded,
+              route: '/traits',
+              count: stats?.traits,
+            ),
+            buildListRow(
+              label: '名言语录',
+              icon: Icons.format_quote_rounded,
+              route: '/quotes',
+            ),
+            buildListRow(
+              label: '用户查询',
+              icon: Icons.group_rounded,
+              route: '/users',
+            ),
+          ],
         ),
       ],
     );
@@ -906,23 +1039,10 @@ class _StatsCard extends ConsumerWidget {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      '${stats.vn} 部作品',
+                      '${formatStatCount(stats.vn)} 部作品',
                       style: Theme.of(context).textTheme.titleLarge?.copyWith(
                             fontWeight: FontWeight.w800,
                           ),
-                    ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 12,
-                      runSpacing: 4,
-                      children: [
-                        _statInline(context, '版本', stats.releases),
-                        _statInline(context, '角色', stats.chars),
-                        _statInline(context, '制作商', stats.producers),
-                        _statInline(context, 'Staff', stats.staff),
-                        _statInline(context, '标签', stats.tags),
-                        _statInline(context, '特征', stats.traits),
-                      ],
                     ),
                   ],
                 ),
@@ -952,15 +1072,6 @@ class _StatsCard extends ConsumerWidget {
           ),
         ),
       ),
-    );
-  }
-
-  Widget _statInline(BuildContext context, String label, int count) {
-    return Text(
-      '$label $count',
-      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            fontWeight: FontWeight.w500,
-          ),
     );
   }
 }

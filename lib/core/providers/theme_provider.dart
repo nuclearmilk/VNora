@@ -55,6 +55,9 @@ enum HorizontalSwipeMode {
   mainPages,
 }
 
+/// Visual surface material for section cards and floating bars.
+enum GlassMaterial { frosted, tinted } // 毛玻璃 / 染色玻璃
+
 /// Preferred machine-translation engine used when community human translations
 /// are unavailable (or for character bios and reviews).
 enum TranslationEngine {
@@ -141,7 +144,7 @@ class ListTabDef {
 
 /// Reorderable sections on [HomePage].
 enum HomeModule {
-  menuGrid('menuGrid', '探索数据库（九宫格）', Icons.explore_outlined),
+  menuGrid('menuGrid', '探索数据库', Icons.explore_outlined),
   recentChanges('recentChanges', '最近更改', Icons.history_rounded),
   recommendations('recommendations', '猜你喜欢', Icons.auto_awesome_rounded),
   todayBirthdays('todayBirthdays', '今日生日', Icons.cake_rounded),
@@ -178,6 +181,8 @@ class ThemeSettings {
     this.useCustomSeedColor = false,
     this.auroraFlow = true,
     this.glassOpacity = 0.54,
+    this.glassMaterial = GlassMaterial.frosted,
+    this.hideCardBorder = false,
     this.customAvatarPath,
     this.showAvatar = true,
     this.homeModuleOrder = HomeModule.values,
@@ -226,6 +231,12 @@ class ThemeSettings {
 
   /// Opacity (0.0 - 0.90) of frosted glass section cards.
   final double glassOpacity;
+
+  /// Surface material for glass cards and floating bars.
+  final GlassMaterial glassMaterial;
+
+  /// Whether section card outer borders are hidden regardless of opacity.
+  final bool hideCardBorder;
 
   /// Absolute path to a user-picked local avatar image on disk.
   final String? customAvatarPath;
@@ -324,6 +335,8 @@ class ThemeSettings {
     bool? useCustomSeedColor,
     bool? auroraFlow,
     double? glassOpacity,
+    GlassMaterial? glassMaterial,
+    bool? hideCardBorder,
     String? customAvatarPath,
     bool clearCustomAvatarPath = false,
     bool? showAvatar,
@@ -357,6 +370,8 @@ class ThemeSettings {
       useCustomSeedColor: useCustomSeedColor ?? this.useCustomSeedColor,
       auroraFlow: auroraFlow ?? this.auroraFlow,
       glassOpacity: glassOpacity ?? this.glassOpacity,
+      glassMaterial: glassMaterial ?? this.glassMaterial,
+      hideCardBorder: hideCardBorder ?? this.hideCardBorder,
       customAvatarPath: clearCustomAvatarPath
           ? null
           : (customAvatarPath ?? this.customAvatarPath),
@@ -400,6 +415,8 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
   static const _keyUseCustomSeed = 'theme_use_custom_seed';
   static const _keyAuroraFlow = 'theme_aurora_flow';
   static const _keyGlassOpacity = 'theme_glass_opacity';
+  static const _keyGlassMaterial = 'theme_glass_material';
+  static const _keyHideCardBorder = 'theme_hide_card_border';
   static const _keyCustomAvatar = 'theme_custom_avatar_path';
   static const _keyShowAvatar = 'theme_show_avatar';
   static const _keyHomeModuleOrder = 'home_module_order';
@@ -432,6 +449,8 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     final useCustomSeed = prefs.getBool(_keyUseCustomSeed);
     final auroraFlow = prefs.getBool(_keyAuroraFlow);
     final glassOpacity = prefs.getDouble(_keyGlassOpacity);
+    final glassMaterialStr = prefs.getString(_keyGlassMaterial);
+    final hideCardBorder = prefs.getBool(_keyHideCardBorder);
     final customAvatar = prefs.getString(_keyCustomAvatar);
     final showAvatar = prefs.getBool(_keyShowAvatar);
     final rawOrder = prefs.getStringList(_keyHomeModuleOrder);
@@ -479,6 +498,11 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
       useCustomSeedColor: useCustomSeed ?? false,
       auroraFlow: auroraFlow ?? true,
       glassOpacity: (glassOpacity ?? 0.54).clamp(0.0, 0.90),
+      glassMaterial: switch (glassMaterialStr) {
+        'tinted' => GlassMaterial.tinted,
+        _ => GlassMaterial.frosted,
+      },
+      hideCardBorder: hideCardBorder ?? false,
       customAvatarPath: customAvatar,
       showAvatar: showAvatar ?? true,
       homeModuleOrder: _parseModuleOrder(rawOrder),
@@ -574,8 +598,13 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
 
   /// Clears the manual seed color override and follows the background theme.
   Future<void> clearSeedColorOverride() async {
-    state = state.copyWith(useCustomSeedColor: false);
+    final bgSeed = state.background.seedColor;
+    state = state.copyWith(
+      useCustomSeedColor: false,
+      seedColor: bgSeed,
+    );
     await _prefs.setBool(_keyUseCustomSeed, false);
+    await _prefs.setInt(_keySeed, bgSeed.toARGB32());
   }
 
   Future<void> setMode(ThemeMode mode) async {
@@ -737,6 +766,16 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     if (persist) {
       await _prefs.setDouble(_keyGlassOpacity, clamped);
     }
+  }
+
+  Future<void> setGlassMaterial(GlassMaterial material) async {
+    state = state.copyWith(glassMaterial: material);
+    await _prefs.setString(_keyGlassMaterial, material.name);
+  }
+
+  Future<void> setHideCardBorder(bool value) async {
+    state = state.copyWith(hideCardBorder: value);
+    await _prefs.setBool(_keyHideCardBorder, value);
   }
 
   Future<void> setHorizontalSwipeMode(HorizontalSwipeMode mode) async {

@@ -3,19 +3,26 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../providers/theme_provider.dart';
 import 'app_backgrounds.dart';
 
-/// Custom theme extension providing frosted-glass & expressive Material 3
-/// surface tokens for both Daylight Monet (light) and Luminous Aurora (dark).
+export '../providers/theme_provider.dart' show GlassMaterial;
+
+/// Custom theme extension providing frosted-glass / tinted-glass & expressive
+/// Material 3 surface tokens for both Daylight Monet (light) and Luminous
+/// Aurora (dark).
 @immutable
 class AppGlassTheme extends ThemeExtension<AppGlassTheme> {
   const AppGlassTheme({
     required this.isLight,
     required this.hasBackground,
+    required this.material,
+    required this.hideCardBorder,
     required this.canvasBase,
     required this.glassSurface,
     required this.glassHigh,
     required this.glassBorder,
+    required this.controlBorder,
     required this.specularHighlight,
     required this.hairlineDivider,
     required this.pillBg,
@@ -25,10 +32,22 @@ class AppGlassTheme extends ThemeExtension<AppGlassTheme> {
 
   final bool isLight;
   final bool hasBackground;
+  final GlassMaterial material;
+  final bool hideCardBorder;
   final Color canvasBase;
   final Color glassSurface;
   final Color glassHigh;
+
+  /// Outer border color for section cards ([GlassCard], [GlassGroupCard],
+  /// [CardThemeData]). Controlled by [hideCardBorder] and keeps a visible
+  /// floor at 0% opacity when [hideCardBorder] is `false`.
   final Color glassBorder;
+
+  /// Border color for non-card controls (chips, bottom nav, icon buttons,
+  /// inputs, dialogs, buttons). Unaffected by [hideCardBorder] so toggling
+  /// "去掉背景框" only affects section cards.
+  final Color controlBorder;
+
   final Color specularHighlight;
   final Color hairlineDivider;
   final Color pillBg;
@@ -48,30 +67,98 @@ class AppGlassTheme extends ThemeExtension<AppGlassTheme> {
     required Brightness brightness,
     bool hasBackground = false,
     double glassOpacity = 0.54,
+    GlassMaterial material = GlassMaterial.frosted,
+    bool hideCardBorder = false,
   }) {
     final isLight = brightness == Brightness.light;
     final baseAlpha = glassOpacity.clamp(0.0, 0.90);
     final highAlpha = (baseAlpha + 0.16).clamp(0.18, 0.95);
-    // Smoothly fade borders & dividers out to completely transparent at 0%.
     final lineFactor = (baseAlpha / 0.15).clamp(0.0, 1.0);
+    // Keep internal dividers visible (50% floor) even at 0% card opacity.
+    final dividerFactor = 0.5 + 0.5 * lineFactor;
+
+    if (material == GlassMaterial.tinted) {
+      final isLightNoBg = isLight && !hasBackground;
+      final controlBorder = lineFactor <= 0.001
+          ? Colors.transparent
+          : isLightNoBg
+              ? scheme.primary.withValues(alpha: 0.45 * lineFactor)
+              : Colors.white.withValues(alpha: 0.38 * lineFactor);
+      final glassBorder = hideCardBorder
+          ? Colors.transparent
+          : isLightNoBg
+              ? scheme.primary.withValues(alpha: 0.25 + 0.20 * lineFactor)
+              : Colors.white.withValues(alpha: 0.18 + 0.20 * lineFactor);
+
+      final hsl = HSLColor.fromColor(scheme.primary);
+      final Color tintBase;
+      final Color tintHigh;
+      if (!isLight) {
+        // Dark mode or custom wallpaper (light text): deep theme-derived tint.
+        final sat = hsl.saturation.clamp(0.35, 0.65);
+        tintBase = hsl.withSaturation(sat).withLightness(0.16).toColor();
+        tintHigh = hsl.withSaturation(sat).withLightness(0.22).toColor();
+      } else {
+        // Light mode without dark wallpaper (dark text): pastel theme-derived
+        // tint so dark text stays readable from 0% through 90% opacity.
+        final sat = hsl.saturation.clamp(0.30, 0.55);
+        tintBase = hsl.withSaturation(sat).withLightness(0.88).toColor();
+        tintHigh = hsl.withSaturation(sat).withLightness(0.92).toColor();
+      }
+
+      return AppGlassTheme(
+        isLight: isLight,
+        hasBackground: hasBackground,
+        material: material,
+        hideCardBorder: hideCardBorder,
+        canvasBase:
+            isLight ? const Color(0xFFE9EFFA) : const Color(0xFF060A12),
+        glassSurface: baseAlpha <= 0.001
+            ? Colors.transparent
+            : tintBase.withValues(alpha: baseAlpha),
+        glassHigh: tintHigh.withValues(alpha: highAlpha),
+        glassBorder: glassBorder,
+        controlBorder: controlBorder,
+        specularHighlight: lineFactor <= 0.001
+            ? Colors.transparent
+            : Colors.white.withValues(
+                alpha: (isLight ? 0.90 : 0.14) * lineFactor,
+              ),
+        hairlineDivider: isLight
+            ? const Color(0xFF0F172A).withValues(alpha: 0.08 * dividerFactor)
+            : Colors.white.withValues(alpha: 0.10 * dividerFactor),
+        pillBg: scheme.primary.withValues(alpha: isLight ? 0.14 : 0.22),
+        cardRadius: 24,
+        glowIntensity: isLight ? 0.45 : 0.85,
+      );
+    }
+
     if (isLight) {
+      final controlBorder = lineFactor <= 0.001
+          ? Colors.transparent
+          : Colors.white.withValues(alpha: 0.78 * lineFactor);
+      final glassBorder = hideCardBorder
+          ? Colors.transparent
+          : hasBackground
+              ? Colors.white.withValues(alpha: 0.16 + 0.10 * lineFactor)
+              : Colors.white.withValues(alpha: 0.22 + 0.56 * lineFactor);
       return AppGlassTheme(
         isLight: true,
         hasBackground: hasBackground,
+        material: material,
+        hideCardBorder: hideCardBorder,
         canvasBase: const Color(0xFFE9EFFA),
         glassSurface: baseAlpha <= 0.001
             ? Colors.transparent
             : Colors.white.withValues(alpha: baseAlpha),
         glassHigh: Colors.white.withValues(alpha: highAlpha),
-        glassBorder: lineFactor <= 0.001
-            ? Colors.transparent
-            : Colors.white.withValues(alpha: 0.78 * lineFactor),
+        glassBorder: glassBorder,
+        controlBorder: controlBorder,
         specularHighlight: lineFactor <= 0.001
             ? Colors.transparent
             : Colors.white.withValues(alpha: 0.90 * lineFactor),
-        hairlineDivider: lineFactor <= 0.001
-            ? Colors.transparent
-            : const Color(0xFF0F172A).withValues(alpha: 0.08 * lineFactor),
+        hairlineDivider:
+            const Color(0xFF0F172A).withValues(alpha: 0.08 * dividerFactor),
         pillBg: scheme.primary.withValues(alpha: 0.14),
         cardRadius: 24,
         glowIntensity: 0.45,
@@ -86,24 +173,29 @@ class AppGlassTheme extends ThemeExtension<AppGlassTheme> {
       scheme.primary.withValues(alpha: 0.14),
       const Color(0xFF18243B),
     );
+    final controlBorder = lineFactor <= 0.001
+        ? Colors.transparent
+        : Colors.white.withValues(alpha: 0.16 * lineFactor);
+    final glassBorder = hideCardBorder
+        ? Colors.transparent
+        : Colors.white.withValues(alpha: 0.16 + 0.10 * lineFactor);
 
     return AppGlassTheme(
       isLight: false,
       hasBackground: hasBackground,
+      material: material,
+      hideCardBorder: hideCardBorder,
       canvasBase: const Color(0xFF060A12),
       glassSurface: baseAlpha <= 0.001
           ? Colors.transparent
           : tintedBase.withValues(alpha: baseAlpha),
       glassHigh: tintedHigh.withValues(alpha: highAlpha),
-      glassBorder: lineFactor <= 0.001
-          ? Colors.transparent
-          : Colors.white.withValues(alpha: 0.16 * lineFactor),
+      glassBorder: glassBorder,
+      controlBorder: controlBorder,
       specularHighlight: lineFactor <= 0.001
           ? Colors.transparent
           : Colors.white.withValues(alpha: 0.14 * lineFactor),
-      hairlineDivider: lineFactor <= 0.001
-          ? Colors.transparent
-          : Colors.white.withValues(alpha: 0.10 * lineFactor),
+      hairlineDivider: Colors.white.withValues(alpha: 0.10 * dividerFactor),
       pillBg: scheme.primary.withValues(alpha: 0.22),
       cardRadius: 24,
       glowIntensity: 0.85,
@@ -114,10 +206,13 @@ class AppGlassTheme extends ThemeExtension<AppGlassTheme> {
   AppGlassTheme copyWith({
     bool? isLight,
     bool? hasBackground,
+    GlassMaterial? material,
+    bool? hideCardBorder,
     Color? canvasBase,
     Color? glassSurface,
     Color? glassHigh,
     Color? glassBorder,
+    Color? controlBorder,
     Color? specularHighlight,
     Color? hairlineDivider,
     Color? pillBg,
@@ -127,10 +222,13 @@ class AppGlassTheme extends ThemeExtension<AppGlassTheme> {
     return AppGlassTheme(
       isLight: isLight ?? this.isLight,
       hasBackground: hasBackground ?? this.hasBackground,
+      material: material ?? this.material,
+      hideCardBorder: hideCardBorder ?? this.hideCardBorder,
       canvasBase: canvasBase ?? this.canvasBase,
       glassSurface: glassSurface ?? this.glassSurface,
       glassHigh: glassHigh ?? this.glassHigh,
       glassBorder: glassBorder ?? this.glassBorder,
+      controlBorder: controlBorder ?? this.controlBorder,
       specularHighlight: specularHighlight ?? this.specularHighlight,
       hairlineDivider: hairlineDivider ?? this.hairlineDivider,
       pillBg: pillBg ?? this.pillBg,
@@ -145,11 +243,15 @@ class AppGlassTheme extends ThemeExtension<AppGlassTheme> {
     return AppGlassTheme(
       isLight: t < 0.5 ? isLight : other.isLight,
       hasBackground: t < 0.5 ? hasBackground : other.hasBackground,
+      material: t < 0.5 ? material : other.material,
+      hideCardBorder: t < 0.5 ? hideCardBorder : other.hideCardBorder,
       canvasBase: Color.lerp(canvasBase, other.canvasBase, t) ?? canvasBase,
       glassSurface:
           Color.lerp(glassSurface, other.glassSurface, t) ?? glassSurface,
       glassHigh: Color.lerp(glassHigh, other.glassHigh, t) ?? glassHigh,
       glassBorder: Color.lerp(glassBorder, other.glassBorder, t) ?? glassBorder,
+      controlBorder:
+          Color.lerp(controlBorder, other.controlBorder, t) ?? controlBorder,
       specularHighlight:
           Color.lerp(specularHighlight, other.specularHighlight, t) ??
               specularHighlight,
@@ -205,7 +307,12 @@ class AppTheme {
   }
 
   /// Builds a dark Luminous Aurora theme from [seedColor].
-  static ThemeData dark({Color? seedColor, double glassOpacity = 0.54}) {
+  static ThemeData dark({
+    Color? seedColor,
+    double glassOpacity = 0.54,
+    GlassMaterial material = GlassMaterial.frosted,
+    bool hideCardBorder = false,
+  }) {
     final seed = seedColor ?? defaultSeed;
     final scheme = _cachedScheme(
       seed,
@@ -216,11 +323,18 @@ class AppTheme {
       scheme,
       brightness: Brightness.dark,
       glassOpacity: glassOpacity,
+      material: material,
+      hideCardBorder: hideCardBorder,
     );
   }
 
   /// Builds a light Daylight Monet theme from [seedColor].
-  static ThemeData light({Color? seedColor, double glassOpacity = 0.54}) {
+  static ThemeData light({
+    Color? seedColor,
+    double glassOpacity = 0.54,
+    GlassMaterial material = GlassMaterial.frosted,
+    bool hideCardBorder = false,
+  }) {
     final seed = seedColor ?? defaultSeed;
     final scheme = _cachedScheme(
       seed,
@@ -231,15 +345,19 @@ class AppTheme {
       scheme,
       brightness: Brightness.light,
       glassOpacity: glassOpacity,
+      material: material,
+      hideCardBorder: hideCardBorder,
     );
   }
 
   /// Builds a theme tuned for a background wallpaper, keeping translucent
-  /// frosted surfaces and high-contrast typography.
+  /// glass surfaces and high-contrast typography.
   static ThemeData forBackground(
     AppBackground bg, {
     Color? seedColor,
     double glassOpacity = 0.54,
+    GlassMaterial material = GlassMaterial.frosted,
+    bool hideCardBorder = false,
   }) {
     final scheme = _cachedScheme(
       seedColor ?? bg.seedColor,
@@ -253,6 +371,8 @@ class AppTheme {
       brightness: bg.brightness,
       hasBackground: true,
       glassOpacity: glassOpacity,
+      material: material,
+      hideCardBorder: hideCardBorder,
     );
   }
 
@@ -278,6 +398,8 @@ class AppTheme {
     required Brightness brightness,
     bool hasBackground = false,
     double glassOpacity = 0.54,
+    GlassMaterial material = GlassMaterial.frosted,
+    bool hideCardBorder = false,
   }) {
     final isDark = brightness == Brightness.dark;
     final glass = AppGlassTheme.fromScheme(
@@ -285,6 +407,8 @@ class AppTheme {
       brightness: brightness,
       hasBackground: hasBackground,
       glassOpacity: glassOpacity,
+      material: material,
+      hideCardBorder: hideCardBorder,
     );
 
     final inputFill = isDark
@@ -336,7 +460,7 @@ class AppTheme {
             : const Color(0xFFF6F8FE).withValues(alpha: 0.96),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(28),
-          side: BorderSide(color: glass.glassBorder, width: 1),
+          side: BorderSide(color: glass.controlBorder, width: 1),
         ),
       ),
       bottomSheetTheme: BottomSheetThemeData(
@@ -370,9 +494,9 @@ class AppTheme {
           );
         }),
         secondaryLabelStyle: TextStyle(color: scheme.onPrimary, fontSize: 12),
-        side: glass.glassBorder.a <= 0.001
+        side: glass.controlBorder.a <= 0.001
             ? BorderSide.none
-            : BorderSide(color: glass.glassBorder, width: 1),
+            : BorderSide(color: glass.controlBorder, width: 1),
         shape: const StadiumBorder(),
       ),
       listTileTheme: ListTileThemeData(
@@ -384,11 +508,11 @@ class AppTheme {
         fillColor: inputFill,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(18),
-          borderSide: BorderSide(color: glass.glassBorder),
+          borderSide: BorderSide(color: glass.controlBorder),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(18),
-          borderSide: BorderSide(color: glass.glassBorder),
+          borderSide: BorderSide(color: glass.controlBorder),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(18),
@@ -404,7 +528,7 @@ class AppTheme {
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           shape: const StadiumBorder(),
-          side: BorderSide(color: glass.glassBorder),
+          side: BorderSide(color: glass.controlBorder),
         ),
       ),
       textButtonTheme: TextButtonThemeData(
