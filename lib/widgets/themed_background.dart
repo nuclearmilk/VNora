@@ -103,10 +103,15 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
 
     Widget? wallpaperLayer;
     if (hasBg) {
-      final ImageProvider imageProvider =
-          bg.id == 'custom' && bg.customPath != null
-              ? FileImage(File(bg.customPath!))
-              : AssetImage(bg.asset);
+      // FileImage and AssetImage have different ImageProvider type
+      // arguments, so a ternary infers Object and fails to compile;
+      // assign through if/else against the common supertype instead.
+      final ImageProvider<Object> imageProvider;
+      if (bg.id == 'custom' && bg.customPath != null) {
+        imageProvider = FileImage(File(bg.customPath!));
+      } else {
+        imageProvider = AssetImage(bg.asset);
+      }
       // Custom backgrounds are classified as dark (light text), so the
       // canvas base behind a not-yet-decoded wallpaper is near-black
       // (#060A12) and the scrim adds another black layer: on cold start
