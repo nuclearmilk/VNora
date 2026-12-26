@@ -379,9 +379,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ListTile(
                 leading: const Icon(Icons.wallpaper_outlined),
                 title: const Text('背景主题'),
-                subtitle: Text(theme.background.displayName),
+                subtitle: Text(
+                  theme.customBackgroundHistory.isEmpty
+                      ? theme.background.displayName
+                      : '${theme.background.displayName}（已保存 ${theme.customBackgroundHistory.length} 张）',
+                ),
                 trailing: const Icon(Icons.chevron_right_rounded),
-                onTap: () => _pickBackground(context, theme.backgroundId),
+                onTap: () => _pickBackground(context),
               ),
               ListTile(
                 leading: const Icon(Icons.reorder_rounded),
@@ -485,6 +489,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 onChanged: (v) => ref
                     .read(themeNotifierProvider.notifier)
                     .setAutoCollapseTopBar(v),
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.search_off_rounded),
+                title: const Text('隐藏列表页搜索框'),
+                subtitle: const Text(
+                  '在「我的列表」页面隐藏顶部搜索与筛选栏',
+                  style: TextStyle(fontSize: 11),
+                ),
+                value: theme.hideListSearchBar,
+                onChanged: (v) => ref
+                    .read(themeNotifierProvider.notifier)
+                    .setHideListSearchBar(v),
               ),
               ListTile(
                 leading: const Icon(Icons.view_week_outlined),
@@ -1093,134 +1109,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
   }
 
-  Future<void> _pickBackground(BuildContext context, String currentId) async {
-    final l10n = ref.read(l10nProvider);
+  Future<void> _pickBackground(BuildContext context) async {
     await showDialog<void>(
       context: context,
-      builder: (ctx) {
-        String selected = currentId;
-        return StatefulBuilder(
-          builder: (ctx, setState) => AlertDialog(
-            title: const Text('选择背景主题'),
-            contentPadding: const EdgeInsets.symmetric(vertical: 8),
-            content: SizedBox(
-              width: 320,
-              child: ListView(
-                shrinkWrap: true,
-                children: [
-                  for (final bg in AppBackgrounds.all)
-                    _backgroundTile(
-                      context: ctx,
-                      bg: bg,
-                      selected: selected,
-                      onTap: () => setState(() => selected = bg.id),
-                    ),
-                  // Custom image option (dynamic, shows preview if active).
-                  _backgroundTile(
-                    context: ctx,
-                    bg: AppBackgrounds.custom(
-                      ref.read(themeNotifierProvider).customBackgroundPath ??
-                          '',
-                    ),
-                    selected: selected,
-                    onTap: () async {
-                      Navigator.pop(ctx);
-                      await _pickCustomImage();
-                    },
-                    isCustom: true,
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: Text(l10n.tr('cancel')),
-              ),
-              FilledButton(
-                onPressed: () {
-                  ref
-                      .read(themeNotifierProvider.notifier)
-                      .setBackground(selected);
-                  Navigator.pop(ctx);
-                },
-                child: Text(l10n.tr('save')),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  /// Builds a single selectable background tile.
-  Widget _backgroundTile({
-    required BuildContext context,
-    required AppBackground bg,
-    required String selected,
-    required VoidCallback onTap,
-    bool isCustom = false,
-  }) {
-    final isSelected = bg.id == selected;
-    Widget? leading;
-    if (isCustom) {
-      final path = ref.read(themeNotifierProvider).customBackgroundPath;
-      final fallback = Container(
-        color: bg.seedColor,
-        child: const Icon(Icons.add_photo_alternate,
-            color: Colors.white, size: 20),
-      );
-      leading = ClipRRect(
-        borderRadius: BorderRadius.circular(6),
-        child: SizedBox(
-          width: 40,
-          height: 40,
-          child: (path != null && path.isNotEmpty)
-              ? Image.file(
-                  File(path),
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => fallback,
-                )
-              : fallback,
-        ),
-      );
-    } else {
-      leading = ClipRRect(
-        borderRadius: BorderRadius.circular(6),
-        child: SizedBox(
-          width: 40,
-          height: 40,
-          child: bg.asset.isEmpty
-              ? Container(
-                  color: bg.seedColor,
-                  child:
-                      const Icon(Icons.texture, color: Colors.white, size: 20),
-                )
-              : Image.asset(
-                  bg.asset,
-                  fit: BoxFit.cover,
-                ),
-        ),
-      );
-    }
-    return ListTile(
-      leading: leading,
-      title: Text(bg.displayName),
-      subtitle: Text(
-        isCustom
-            ? '从相册选择自定义图片'
-            : '${_brightnessLabel(bg.brightness)} · #${bg.seedColor.toARGB32().toRadixString(16).padLeft(8, '0').toUpperCase()}',
-        style: const TextStyle(fontSize: 11),
+      builder: (_) => _BackgroundPickerDialog(
+        onPickCustomImage: _pickCustomImage,
       ),
-      trailing: isSelected
-          ? Icon(Icons.check, color: Theme.of(context).colorScheme.primary)
-          : null,
-      onTap: onTap,
     );
   }
 
   /// Opens the system image picker, copies the picked file into the app's
-  /// documents directory, and activates it as the background theme.
+  /// documents directory under a unique filename, saves it to custom background
+  /// history, and activates it as the background theme.
   Future<void> _pickCustomImage() async {
     final picker = ImagePicker();
     try {
@@ -1232,20 +1132,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           .read(themeNotifierProvider.notifier)
           .setCustomBackground(File(xFile.path));
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('已设置自定义背景')),
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('已添加并应用自定义背景')),
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
           SnackBar(content: Text('选择图片失败: $e')),
         );
       }
     }
   }
-
-  String _brightnessLabel(Brightness b) => b == Brightness.dark ? '黑暗' : '明亮';
 
   static const _sortFieldValues = <String>{
     'vote',
@@ -2378,3 +2276,448 @@ class _ThemeColorPickerDialogState extends State<_ThemeColorPickerDialog> {
     );
   }
 }
+
+/// Formats a human-readable subtitle for a saved custom background [path],
+/// displaying the creation timestamp when encoded in the filename.
+String formatCustomBackgroundSubtitle(String path) {
+  final slash = path.lastIndexOf('/') > path.lastIndexOf('\\')
+      ? path.lastIndexOf('/')
+      : path.lastIndexOf('\\');
+  final fileName = slash >= 0 ? path.substring(slash + 1) : path;
+  final match = RegExp(r'^custom_bg_(\d+)(?:_\d+)?\.[^.]+$').firstMatch(
+    fileName,
+  );
+  if (match != null) {
+    final micros = int.tryParse(match.group(1)!);
+    if (micros != null) {
+      final dt = DateTime.fromMicrosecondsSinceEpoch(micros);
+      String two(int n) => n.toString().padLeft(2, '0');
+      return '${dt.year}-${two(dt.month)}-${two(dt.day)} '
+          '${two(dt.hour)}:${two(dt.minute)}';
+    }
+  }
+  return '已保存的自定义图片';
+}
+
+class _BackgroundPickerDialog extends ConsumerWidget {
+  const _BackgroundPickerDialog({
+    required this.onPickCustomImage,
+  });
+
+  final Future<void> Function() onPickCustomImage;
+
+  String _brightnessLabel(Brightness b) => b == Brightness.dark ? '黑暗' : '明亮';
+
+  Future<void> _confirmDelete(
+    BuildContext context,
+    WidgetRef ref,
+    String path,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除背景记录'),
+        content: const Text(
+          '确定要删除这张自定义背景吗？图片文件也会从应用存储中移除。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await ref
+        .read(themeNotifierProvider.notifier)
+        .removeCustomBackground(path);
+    if (context.mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('已删除背景记录')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final glass = AppGlassTheme.of(context);
+    final settings = ref.watch(themeNotifierProvider);
+    final notifier = ref.read(themeNotifierProvider.notifier);
+    final history = settings.customBackgroundHistory;
+    final maxDialogHeight =
+        (MediaQuery.sizeOf(context).height * 0.65).clamp(260.0, 520.0);
+    final idleBorderColor = glass.controlBorder.a > 0.001
+        ? glass.controlBorder
+        : scheme.outlineVariant.withValues(alpha: 0.5);
+
+    return AlertDialog(
+      title: const Text('选择背景主题'),
+      content: SizedBox(
+        width: 320,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxDialogHeight),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final bg in AppBackgrounds.all) ...[
+                  _buildBuiltInOption(
+                    context: context,
+                    bg: bg,
+                    isSelected: settings.backgroundId == bg.id,
+                    idleBorderColor: idleBorderColor,
+                    onTap: () => notifier.setBackground(bg.id),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                // Add a new custom background image to saved history.
+                Material(
+                  color: scheme.primary.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(14),
+                  child: InkWell(
+                    key: const ValueKey('add_custom_bg_button'),
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: onPickCustomImage,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: scheme.primary.withValues(alpha: 0.35),
+                          width: 1,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              color: scheme.primary.withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Icon(
+                              Icons.add_photo_alternate_rounded,
+                              color: scheme.primary,
+                              size: 22,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '添加自定义图片',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: scheme.primary,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '从相册选择图片并保存到记录',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(
+                            Icons.add_rounded,
+                            size: 20,
+                            color: scheme.primary,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        history.isEmpty
+                            ? '已保存的自定义背景'
+                            : '已保存的自定义背景 (${history.length})',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    if (history.isNotEmpty)
+                      Text(
+                        '点击切换',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontSize: 10.5,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (history.isEmpty)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 14,
+                    ),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: idleBorderColor,
+                        width: 1,
+                      ),
+                    ),
+                    child: Text(
+                      '还没有保存的自定义背景，每次添加图片后都会保留在这里，方便随时切换或单独删除。',
+                      style: theme.textTheme.bodySmall?.copyWith(fontSize: 11.5),
+                    ),
+                  )
+                else
+                  for (var i = 0; i < history.length; i++) ...[
+                    if (i > 0) const SizedBox(height: 8),
+                    _buildSavedCustomItem(
+                      context: context,
+                      ref: ref,
+                      index: i,
+                      path: history[i],
+                      isSelected: settings.backgroundId == 'custom' &&
+                          settings.customBackgroundPath == history[i],
+                      idleBorderColor: idleBorderColor,
+                    ),
+                  ],
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        FilledButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('完成'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBuiltInOption({
+    required BuildContext context,
+    required AppBackground bg,
+    required bool isSelected,
+    required Color idleBorderColor,
+    required VoidCallback onTap,
+  }) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Material(
+      color: isSelected
+          ? scheme.primary.withValues(alpha: 0.12)
+          : Colors.transparent,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        key: ValueKey('builtin_bg_${bg.id}'),
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: isSelected ? scheme.primary : idleBorderColor,
+              width: isSelected ? 1.5 : 1,
+            ),
+          ),
+          child: Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: SizedBox(
+                  width: 44,
+                  height: 44,
+                  child: bg.asset.isEmpty
+                      ? Container(
+                          color: bg.seedColor,
+                          child: const Icon(
+                            Icons.texture,
+                            color: Colors.white,
+                            size: 20,
+                          ),
+                        )
+                      : Image.asset(bg.asset, fit: BoxFit.cover),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      bg.displayName,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${_brightnessLabel(bg.brightness)} · ${formatHexColor(bg.seedColor)}',
+                      style: theme.textTheme.bodySmall?.copyWith(fontSize: 11),
+                    ),
+                  ],
+                ),
+              ),
+              if (isSelected)
+                Icon(
+                  Icons.check_circle_rounded,
+                  size: 20,
+                  color: scheme.primary,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSavedCustomItem({
+    required BuildContext context,
+    required WidgetRef ref,
+    required int index,
+    required String path,
+    required bool isSelected,
+    required Color idleBorderColor,
+  }) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final fallback = Container(
+      color: scheme.surfaceContainerHighest,
+      child: Icon(
+        Icons.broken_image_outlined,
+        color: scheme.onSurfaceVariant,
+        size: 20,
+      ),
+    );
+    return Material(
+      color: isSelected
+          ? scheme.primary.withValues(alpha: 0.12)
+          : Colors.transparent,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        key: ValueKey('saved_custom_bg_$index'),
+        borderRadius: BorderRadius.circular(14),
+        onTap: () => ref
+            .read(themeNotifierProvider.notifier)
+            .selectCustomBackground(path),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(10, 8, 4, 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: isSelected ? scheme.primary : idleBorderColor,
+              width: isSelected ? 1.5 : 1,
+            ),
+          ),
+          child: Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: Image.file(
+                    File(path),
+                    fit: BoxFit.cover,
+                    cacheWidth: 160,
+                    errorBuilder: (_, __, ___) => fallback,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            '自定义背景 ${index + 1}',
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (isSelected) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: scheme.primary,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              '使用中',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w600,
+                                color: scheme.onPrimary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      formatCustomBackgroundSubtitle(path),
+                      style: theme.textTheme.bodySmall?.copyWith(fontSize: 11),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                key: ValueKey('delete_custom_bg_$index'),
+                icon: Icon(
+                  Icons.delete_outline_rounded,
+                  size: 20,
+                  color: scheme.error,
+                ),
+                tooltip: '删除此背景记录',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _confirmDelete(context, ref, path),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+

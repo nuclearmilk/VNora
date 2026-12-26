@@ -369,6 +369,8 @@ void main() {
 
       await tester.pumpWidget(buildHarness(GlassMaterial.frosted));
       await tester.pumpAndSettle();
+      // GlassCard, GlassGroupCard, GeminiGlowPill, and GlassIconButton all blur
+      // in frosted mode at 54% opacity.
       expect(find.byType(BackdropFilter), findsNWidgets(4));
 
       await tester.pumpWidget(buildHarness(GlassMaterial.tinted));
