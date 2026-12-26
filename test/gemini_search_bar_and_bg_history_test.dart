@@ -92,35 +92,40 @@ void main() {
       expect(GeminiGlowPill.glowSpread, 4.0);
       expect(GeminiGlowPill.glowBlurSigma, inInclusiveRange(10.0, 12.0));
 
-      // Interior follows active GlassMaterial & glassOpacity.
+      // Interior follows active GlassMaterial using glassHigh (matching the
+      // floating bottom nav bar) so frosted & tinted effects remain visible
+      // even when section card opacity is 0%.
       final frosted54 = AppTheme.dark(
         glassOpacity: 0.54,
         material: GlassMaterial.frosted,
       ).extension<AppGlassTheme>()!;
-      expect(GeminiGlowPill.resolveFillColor(frosted54), frosted54.glassSurface);
+      expect(GeminiGlowPill.resolveFillColor(frosted54), frosted54.glassHigh);
       expect(GeminiGlowPill.shouldBlurInterior(frosted54), isTrue);
 
       final frostedZero = AppTheme.dark(
         glassOpacity: 0.0,
         material: GlassMaterial.frosted,
       ).extension<AppGlassTheme>()!;
-      expect(GeminiGlowPill.resolveFillColor(frostedZero), Colors.transparent);
-      expect(GeminiGlowPill.shouldBlurInterior(frostedZero), isFalse);
+      expect(GeminiGlowPill.resolveFillColor(frostedZero), frostedZero.glassHigh);
+      expect(frostedZero.glassHigh.a, greaterThanOrEqualTo(0.18));
+      expect(GeminiGlowPill.shouldBlurInterior(frostedZero), isTrue);
 
       final tinted28 = AppTheme.dark(
         seedColor: const Color(0xFFEC4899),
         glassOpacity: 0.28,
         material: GlassMaterial.tinted,
       ).extension<AppGlassTheme>()!;
-      expect(GeminiGlowPill.resolveFillColor(tinted28), tinted28.glassSurface);
+      expect(GeminiGlowPill.resolveFillColor(tinted28), tinted28.glassHigh);
       expect(GeminiGlowPill.shouldBlurInterior(tinted28), isFalse);
 
       final tintedZero = AppTheme.forBackground(
         AppBackgrounds.custom('/tmp/bg.jpg'),
+        seedColor: const Color(0xFFEC4899),
         glassOpacity: 0.0,
         material: GlassMaterial.tinted,
       ).extension<AppGlassTheme>()!;
-      expect(GeminiGlowPill.resolveFillColor(tintedZero), Colors.transparent);
+      expect(GeminiGlowPill.resolveFillColor(tintedZero), tintedZero.glassHigh);
+      expect(tintedZero.glassHigh.a, greaterThanOrEqualTo(0.18));
       expect(GeminiGlowPill.shouldBlurInterior(tintedZero), isFalse);
 
       // Glow opacities: 0.55 light, 0.70 dark, +0.15 when focused.
@@ -143,7 +148,7 @@ void main() {
     });
 
     testWidgets(
-        'follows frosted vs tinted glass material, stays transparent at 0% opacity, and boosts glow on TextField focus',
+        'follows frosted vs tinted glassHigh material even at 0% card opacity and boosts glow on TextField focus',
         (tester) async {
       final focusNode = FocusNode();
       addTearDown(focusNode.dispose);
@@ -181,7 +186,7 @@ void main() {
         ),
       );
 
-      // 1. Light frosted 54% -> uses BackdropFilter and frosted glassSurface.
+      // 1. Light frosted 54% -> uses BackdropFilter and frosted glassHigh.
       final lightFrostedTheme = AppTheme.light(
         glassOpacity: 0.54,
         material: GlassMaterial.frosted,
@@ -214,14 +219,15 @@ void main() {
           tester.widget<CustomPaint>(pillCustomPaint).painter;
       expect(painterUnfocused.glowOpacity, closeTo(0.55, 1e-6));
 
-      // 2. Tinted glass 28% -> NO BackdropFilter, tinted glassSurface fill.
-      final tintedTheme = AppTheme.forBackground(
+      // 2. Tinted glass at 0% card opacity -> NO BackdropFilter, still fills
+      // with tinted glassHigh (18% floor, matching the floating bottom nav bar).
+      final tintedZeroTheme = AppTheme.forBackground(
         AppBackgrounds.custom('/tmp/bg.jpg'),
         seedColor: const Color(0xFFEC4899),
-        glassOpacity: 0.28,
+        glassOpacity: 0.0,
         material: GlassMaterial.tinted,
       );
-      await tester.pumpWidget(buildApp(tintedTheme));
+      await tester.pumpWidget(buildApp(tintedZeroTheme));
       await tester.pumpAndSettle();
       expect(find.byType(BackdropFilter), findsNothing);
       final tintedInterior = tester.widget<Container>(
@@ -232,21 +238,27 @@ void main() {
             )
             .first,
       );
-      expect(
-        (tintedInterior.decoration as BoxDecoration).color,
-        tintedTheme.extension<AppGlassTheme>()!.glassSurface,
-      );
+      final tintedColor = (tintedInterior.decoration as BoxDecoration).color!;
+      expect(tintedColor, tintedZeroTheme.extension<AppGlassTheme>()!.glassHigh);
+      expect(tintedColor.a, greaterThanOrEqualTo(0.18));
 
-      // 3. 0% opacity (frosted or tinted) -> NO BackdropFilter, Colors.transparent.
-      final zeroTheme = AppTheme.forBackground(
+      // 3. Frosted glass at 0% card opacity -> STILL uses BackdropFilter and
+      // frosted glassHigh (18% floor) so frosted blur stays visible.
+      final frostedZeroTheme = AppTheme.forBackground(
         AppBackgrounds.custom('/tmp/bg.jpg'),
         glassOpacity: 0.0,
         material: GlassMaterial.frosted,
       );
-      await tester.pumpWidget(buildApp(zeroTheme));
+      await tester.pumpWidget(buildApp(frostedZeroTheme));
       await tester.pumpAndSettle();
-      expect(find.byType(BackdropFilter), findsNothing);
-      final zeroInterior = tester.widget<Container>(
+      expect(
+        find.descendant(
+          of: find.byType(GeminiGlowPill),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsOneWidget,
+      );
+      final frostedZeroInterior = tester.widget<Container>(
         find
             .descendant(
               of: find.byType(GeminiGlowPill),
@@ -255,8 +267,8 @@ void main() {
             .first,
       );
       expect(
-        (zeroInterior.decoration as BoxDecoration).color,
-        Colors.transparent,
+        (frostedZeroInterior.decoration as BoxDecoration).color,
+        frostedZeroTheme.extension<AppGlassTheme>()!.glassHigh,
       );
       dynamic painterWallpaper =
           tester.widget<CustomPaint>(pillCustomPaint).painter;

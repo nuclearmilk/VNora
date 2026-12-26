@@ -152,7 +152,7 @@ class GlassGroupCard extends StatelessWidget {
 /// A stadium-shaped search pill framed by a saturated 2.5px rotating Gemini
 /// rainbow gradient border and matching diffused outer glow, whose interior
 /// follows the active [GlassMaterial] (`frosted` with blur vs `tinted` without
-/// blur) and `glassOpacity` (`Colors.transparent` at 0%).
+/// blur) using [AppGlassTheme.glassHigh] (matching the floating bottom bar).
 class GeminiGlowPill extends StatefulWidget {
   const GeminiGlowPill({
     super.key,
@@ -195,20 +195,21 @@ class GeminiGlowPill extends StatefulWidget {
   static const double borderWidth = 2.5;
   static const double glowSpread = 4.0;
   static const double glowBlurSigma = 10.5;
-  static const double frostedBlurSigma = 14.0;
+  static const double frostedBlurSigma = 16.0;
   static const double lightGlowOpacity = 0.55;
   static const double darkGlowOpacity = 0.70;
   static const double focusedGlowBoost = 0.15;
 
-  /// Resolves the pill interior fill color directly from the active glass theme
-  /// so the search bar matches `GlassMaterial.frosted` / `GlassMaterial.tinted`
-  /// and `glassOpacity` (`Colors.transparent` when opacity is 0%).
-  static Color resolveFillColor(AppGlassTheme glass) => glass.glassSurface;
+  /// Resolves the pill interior fill color using [AppGlassTheme.glassHigh]
+  /// (matching the floating bottom navigation bar and [GlassIconButton]) so
+  /// both frosted and tinted glass remain visible even when card opacity is 0%.
+  static Color resolveFillColor(AppGlassTheme glass) => glass.glassHigh;
 
-  /// Whether the pill interior should apply a [BackdropFilter] blur (only in
-  /// frosted glass mode when the fill alpha is above 0%).
+  /// Whether the pill interior should apply a [BackdropFilter] blur (active in
+  /// frosted glass mode, disabled in tinted glass mode — matching the floating
+  /// bottom navigation bar).
   static bool shouldBlurInterior(AppGlassTheme glass) =>
-      glass.material == GlassMaterial.frosted && glass.glassSurface.a > 0.001;
+      glass.material == GlassMaterial.frosted;
 
   /// Resolves the glow opacity for the given brightness and focus state.
   static double resolveGlowOpacity({
