@@ -659,11 +659,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              // Paint the search pill before the target selector above it so
+              // the upward rainbow glow stays on the background behind the
+              // category chips while keeping identical top-to-bottom layout.
+              verticalDirection: VerticalDirection.up,
               children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: _buildTargetSelector(),
-                ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
                   child: GeminiGlowPill(
@@ -775,6 +775,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                       ],
                     ),
                   ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: _buildTargetSelector(),
                 ),
               ],
             ),

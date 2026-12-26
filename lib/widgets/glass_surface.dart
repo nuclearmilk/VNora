@@ -149,8 +149,9 @@ class GlassGroupCard extends StatelessWidget {
   }
 }
 
-/// A stadium-shaped pill surrounded by a soft multi-hue sweeping rim glow
-/// inspired by Google's AI-Era Gemini input bar.
+/// A stadium-shaped search pill framed by a saturated 2.5px rotating Gemini
+/// rainbow gradient border, near-opaque fill (no BackdropFilter), and a
+/// matching diffused outer glow directly underneath.
 class GeminiGlowPill extends StatefulWidget {
   const GeminiGlowPill({
     super.key,
@@ -159,6 +160,7 @@ class GeminiGlowPill extends StatefulWidget {
     this.height,
     this.padding = const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
     this.animate = true,
+    this.focused,
   });
 
   final Widget child;
@@ -166,6 +168,56 @@ class GeminiGlowPill extends StatefulWidget {
   final double? height;
   final EdgeInsetsGeometry padding;
   final bool animate;
+
+  /// Optional explicit focus state override. When `null`, automatically tracks
+  /// whether any descendant input (such as a [TextField]) holds focus.
+  final bool? focused;
+
+  /// Saturated conic/sweep rainbow palette with identical start & end stops
+  /// for a seamless 360° loop.
+  static const List<Color> rainbowColors = <Color>[
+    Color(0xFF4285F4), // Blue
+    Color(0xFF9B72CB), // Purple
+    Color(0xFFD96570), // Rose
+    Color(0xFFF2A65A), // Orange
+    Color(0xFF4285F4), // Blue (seamless close)
+  ];
+
+  static const List<double> rainbowStops = <double>[
+    0.0,
+    0.25,
+    0.50,
+    0.75,
+    1.0,
+  ];
+
+  static const Color lightFillColor = Color(0xFFFFFFFF);
+  static const Color darkFillColor = Color(0xFF1D2230);
+  static const double wallpaperFillAlpha = 0.94;
+  static const double borderWidth = 2.5;
+  static const double glowSpread = 4.0;
+  static const double glowBlurSigma = 10.5;
+  static const double lightGlowOpacity = 0.55;
+  static const double darkGlowOpacity = 0.70;
+  static const double focusedGlowBoost = 0.15;
+
+  /// Resolves the near-opaque pill fill color for the given theme flags.
+  static Color resolveFillColor({
+    required bool isLight,
+    required bool hasBackground,
+  }) {
+    final base = isLight ? lightFillColor : darkFillColor;
+    return hasBackground ? base.withValues(alpha: wallpaperFillAlpha) : base;
+  }
+
+  /// Resolves the glow opacity for the given brightness and focus state.
+  static double resolveGlowOpacity({
+    required bool isLight,
+    required bool isFocused,
+  }) {
+    final base = isLight ? lightGlowOpacity : darkGlowOpacity;
+    return (base + (isFocused ? focusedGlowBoost : 0.0)).clamp(0.0, 1.0);
+  }
 
   @override
   State<GeminiGlowPill> createState() => _GeminiGlowPillState();
@@ -175,21 +227,24 @@ class _GeminiGlowPillState extends State<GeminiGlowPill>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
   final ValueNotifier<double> _pacedRotation = ValueNotifier<double>(0.0);
-  static const int _stepsPerCycle = 240; // ~30fps over 8s cycle
+
+  /// 120 discrete steps over a 6-second linear cycle (~20fps), avoiding
+  /// unnecessary 120Hz repaints over downstream BackdropFilter layers.
+  static const int _stepsPerCycle = 120;
   int _lastStep = -1;
+  bool _hasDescendantFocus = false;
 
   @override
   void initState() {
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(seconds: 8),
+      duration: const Duration(seconds: 6),
     )..addListener(_onTick);
-    if (widget.animate) _controller.repeat();
   }
 
   void _onTick() {
-    final step = (_controller.value * _stepsPerCycle).floor();
+    final step = (_controller.value * _stepsPerCycle).floor() % _stepsPerCycle;
     if (step != _lastStep) {
       _lastStep = step;
       _pacedRotation.value = (step / _stepsPerCycle) * math.pi * 2;
@@ -205,9 +260,17 @@ class _GeminiGlowPillState extends State<GeminiGlowPill>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    _syncAnimate(widget.animate && !disableAnim);
+  }
+
+  @override
   void didUpdateWidget(GeminiGlowPill oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _syncAnimate(widget.animate);
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    _syncAnimate(widget.animate && !disableAnim);
   }
 
   @override
@@ -224,57 +287,57 @@ class _GeminiGlowPillState extends State<GeminiGlowPill>
     _syncAnimate(widget.animate && !disableAnim);
 
     final glass = AppGlassTheme.of(context);
-    final scheme = Theme.of(context).colorScheme;
     final radius = BorderRadius.circular(999);
+    final effectiveFocused = widget.focused ?? _hasDescendantFocus;
+    final fillColor = GeminiGlowPill.resolveFillColor(
+      isLight: glass.isLight,
+      hasBackground: glass.hasBackground,
+    );
+    final glowOpacity = GeminiGlowPill.resolveGlowOpacity(
+      isLight: glass.isLight,
+      isFocused: effectiveFocused,
+    );
 
-    final pillContainer = Container(
+    Widget pillContent = Container(
       height: widget.height,
       padding: widget.padding,
-      decoration: BoxDecoration(
-        color: glass.glassHigh,
-        borderRadius: radius,
-      ),
       child: widget.child,
     );
 
-    Widget pillBody = glass.material == GlassMaterial.tinted
-        ? pillContainer
-        : RepaintBoundary(
-            child: ClipRRect(
-              borderRadius: radius,
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                child: pillContainer,
-              ),
-            ),
-          );
-
     if (widget.onTap != null) {
-      pillBody = Material(
-        color: Colors.transparent,
-        borderRadius: radius,
+      pillContent = Material(
+        type: MaterialType.transparency,
         child: InkWell(
           borderRadius: radius,
           onTap: widget.onTap,
-          child: pillBody,
+          child: pillContent,
         ),
       );
     }
 
-    return RepaintBoundary(
-      child: ValueListenableBuilder<double>(
-        valueListenable: _pacedRotation,
-        builder: (context, rotation, child) {
-          return CustomPaint(
-            painter: _GeminiRimPainter(
-              rotation: rotation,
-              primary: scheme.primary,
-              isLight: glass.isLight,
-            ),
-            child: child,
-          );
-        },
-        child: pillBody,
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (focused) {
+        if (_hasDescendantFocus != focused) {
+          setState(() => _hasDescendantFocus = focused);
+        }
+      },
+      child: RepaintBoundary(
+        child: ValueListenableBuilder<double>(
+          valueListenable: _pacedRotation,
+          builder: (context, rotation, child) {
+            return CustomPaint(
+              painter: _GeminiRimPainter(
+                rotation: rotation,
+                fillColor: fillColor,
+                glowOpacity: glowOpacity,
+              ),
+              child: child,
+            );
+          },
+          child: pillContent,
+        ),
       ),
     );
   }
@@ -283,74 +346,71 @@ class _GeminiGlowPillState extends State<GeminiGlowPill>
 class _GeminiRimPainter extends CustomPainter {
   _GeminiRimPainter({
     required this.rotation,
-    required this.primary,
-    required this.isLight,
+    required this.fillColor,
+    required this.glowOpacity,
   });
 
   final double rotation;
-  final Color primary;
-  final bool isLight;
+  final Color fillColor;
+  final double glowOpacity;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
     final rect = Offset.zero & size;
-    final rrect = RRect.fromRectAndRadius(
-      rect,
-      Radius.circular(size.height / 2),
+    final gradientTransform = GradientRotation(rotation);
+
+    // 1. Soft diffused rainbow glow behind the pill (expanded by 4px per side),
+    // using the exact same SweepGradient angle and stops as the border.
+    final glowRect = rect.inflate(GeminiGlowPill.glowSpread);
+    final glowRRect = RRect.fromRectAndRadius(
+      glowRect,
+      Radius.circular(glowRect.height / 2),
     );
-
-    final glowAlpha = isLight ? 0.36 : 0.72;
-    final strokeAlpha = isLight ? 0.72 : 0.95;
-
-    final sweepColors = <Color>[
-      const Color(0xFF3B82F6), // Google Blue
-      const Color(0xFF06B6D4), // Electric Cyan
-      const Color(0xFF34D399), // Luminous Emerald
-      const Color(0xFFF59E0B), // Warm Amber
-      const Color(0xFFEC4899), // Coral Pink
-      primary,
-      Colors.transparent,
-      const Color(0xFF3B82F6),
-    ];
-
-    // 1. Soft outer diffused halo
-    final haloPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = isLight ? 6 : 9
-      ..maskFilter = MaskFilter.blur(BlurStyle.normal, isLight ? 8 : 11)
+    final glowPaint = Paint()
+      ..style = PaintingStyle.fill
+      ..maskFilter = const MaskFilter.blur(
+        BlurStyle.normal,
+        GeminiGlowPill.glowBlurSigma,
+      )
       ..shader = SweepGradient(
-        colors: sweepColors
-            .map((c) => c == Colors.transparent
-                ? c
-                : c.withValues(alpha: glowAlpha))
-            .toList(),
-        stops: const [0.0, 0.16, 0.30, 0.46, 0.62, 0.74, 0.88, 1.0],
-        transform: GradientRotation(rotation),
-      ).createShader(rect);
-    canvas.drawRRect(rrect, haloPaint);
+        colors: GeminiGlowPill.rainbowColors
+            .map((c) => c.withValues(alpha: glowOpacity))
+            .toList(growable: false),
+        stops: GeminiGlowPill.rainbowStops,
+        transform: gradientTransform,
+      ).createShader(glowRect);
+    canvas.drawRRect(glowRRect, glowPaint);
 
-    // 2. Crisp thin luminous gradient border
+    // 2. Near-opaque pill body fill covering the inner glow.
+    const halfStroke = GeminiGlowPill.borderWidth / 2;
+    final pillRect = rect.deflate(halfStroke);
+    final pillRRect = RRect.fromRectAndRadius(
+      pillRect,
+      Radius.circular(pillRect.height / 2),
+    );
+    final fillPaint = Paint()
+      ..style = PaintingStyle.fill
+      ..color = fillColor;
+    canvas.drawRRect(pillRRect, fillPaint);
+
+    // 3. Crisp saturated 2.5px rainbow sweep gradient border.
     final borderPaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.6
+      ..strokeWidth = GeminiGlowPill.borderWidth
       ..shader = SweepGradient(
-        colors: sweepColors
-            .map((c) => c == Colors.transparent
-                ? Colors.white.withValues(alpha: isLight ? 0.6 : 0.15)
-                : c.withValues(alpha: strokeAlpha))
-            .toList(),
-        stops: const [0.0, 0.16, 0.30, 0.46, 0.62, 0.74, 0.88, 1.0],
-        transform: GradientRotation(rotation),
-      ).createShader(rect);
-    canvas.drawRRect(rrect, borderPaint);
+        colors: GeminiGlowPill.rainbowColors,
+        stops: GeminiGlowPill.rainbowStops,
+        transform: gradientTransform,
+      ).createShader(pillRect);
+    canvas.drawRRect(pillRRect, borderPaint);
   }
 
   @override
   bool shouldRepaint(covariant _GeminiRimPainter oldDelegate) {
     return oldDelegate.rotation != rotation ||
-        oldDelegate.primary != primary ||
-        oldDelegate.isLight != isLight;
+        oldDelegate.fillColor != fillColor ||
+        oldDelegate.glowOpacity != glowOpacity;
   }
 }
 
@@ -897,16 +957,24 @@ class CollapsibleHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ClipRect(
-      child: AnimatedAlign(
-        alignment: Alignment.topCenter,
-        duration: duration,
-        curve: Curves.easeOutCubic,
-        heightFactor: collapsed ? 0.0 : 1.0,
-        child: TickerMode(
-          enabled: !collapsed,
-          child: child,
-        ),
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(end: collapsed ? 0.0 : 1.0),
+      duration: duration,
+      curve: Curves.easeOutCubic,
+      builder: (context, factor, innerChild) {
+        Widget aligned = Align(
+          alignment: Alignment.topCenter,
+          heightFactor: factor,
+          child: innerChild,
+        );
+        if (factor < 0.999) {
+          aligned = ClipRect(child: aligned);
+        }
+        return aligned;
+      },
+      child: TickerMode(
+        enabled: !collapsed,
+        child: child,
       ),
     );
   }
