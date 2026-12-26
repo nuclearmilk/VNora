@@ -6,10 +6,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:vnora/core/models/vndb_export_data.dart';
 import 'package:vnora/core/providers/prefs_provider.dart';
 import 'package:vnora/core/providers/theme_provider.dart';
+import 'package:vnora/core/services/local_list_service.dart';
 import 'package:vnora/core/theme/app_backgrounds.dart';
 import 'package:vnora/core/theme/app_theme.dart';
+import 'package:vnora/features/lists/user_list_page.dart';
 import 'package:vnora/features/search/search_page.dart';
 import 'package:vnora/features/settings/settings_page.dart';
 import 'package:vnora/features/users/user_search_page.dart';
@@ -28,6 +31,35 @@ final Uint8List _tinyPng = Uint8List.fromList(const <int>[
   0x42, 0x60, 0x82,
 ]);
 
+class _FakeLocalListNotifier extends LocalListNotifier {
+  _FakeLocalListNotifier(LocalListState initial) : super(autoLoad: false) {
+    state = initial;
+  }
+}
+
+LocalListState _sampleLocalListState() => LocalListState(
+      loaded: true,
+      labels: kDefaultVndbLabels,
+      entries: {
+        'v17': LocalGuestEntry(
+          entry: const VndbExportVn(
+            id: 'v17',
+            title: 'Ever17 -the out of infinity-',
+            vote: 90,
+            labels: [VndbExportLabel(id: 1, label: 'Playing')],
+          ),
+        ),
+        'v2002': LocalGuestEntry(
+          entry: const VndbExportVn(
+            id: 'v2002',
+            title: 'Steins;Gate',
+            vote: 95,
+            labels: [VndbExportLabel(id: 2, label: 'Finished')],
+          ),
+        ),
+      },
+    );
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -39,8 +71,8 @@ void main() {
     );
   });
 
-  group('GeminiGlowPill rainbow search bar visual specification', () {
-    test('rainbow gradient stops, colors, fill, border, and glow match spec',
+  group('GeminiGlowPill rainbow search bar & glass material parity', () {
+    test('rainbow gradient stops, colors, border, glow, and material helpers match spec',
         () {
       expect(
         GeminiGlowPill.rainbowColors,
@@ -60,25 +92,36 @@ void main() {
       expect(GeminiGlowPill.glowSpread, 4.0);
       expect(GeminiGlowPill.glowBlurSigma, inInclusiveRange(10.0, 12.0));
 
-      // Fill colors: pure white in light, #1D2230 in dark, alpha >= 0.92 with wallpaper.
-      expect(
-        GeminiGlowPill.resolveFillColor(isLight: true, hasBackground: false),
-        const Color(0xFFFFFFFF),
-      );
-      expect(
-        GeminiGlowPill.resolveFillColor(isLight: false, hasBackground: false),
-        const Color(0xFF1D2230),
-      );
-      final lightWallpaperFill = GeminiGlowPill.resolveFillColor(
-        isLight: true,
-        hasBackground: true,
-      );
-      final darkWallpaperFill = GeminiGlowPill.resolveFillColor(
-        isLight: false,
-        hasBackground: true,
-      );
-      expect(lightWallpaperFill.a, greaterThanOrEqualTo(0.92));
-      expect(darkWallpaperFill.a, greaterThanOrEqualTo(0.92));
+      // Interior follows active GlassMaterial & glassOpacity.
+      final frosted54 = AppTheme.dark(
+        glassOpacity: 0.54,
+        material: GlassMaterial.frosted,
+      ).extension<AppGlassTheme>()!;
+      expect(GeminiGlowPill.resolveFillColor(frosted54), frosted54.glassSurface);
+      expect(GeminiGlowPill.shouldBlurInterior(frosted54), isTrue);
+
+      final frostedZero = AppTheme.dark(
+        glassOpacity: 0.0,
+        material: GlassMaterial.frosted,
+      ).extension<AppGlassTheme>()!;
+      expect(GeminiGlowPill.resolveFillColor(frostedZero), Colors.transparent);
+      expect(GeminiGlowPill.shouldBlurInterior(frostedZero), isFalse);
+
+      final tinted28 = AppTheme.dark(
+        seedColor: const Color(0xFFEC4899),
+        glassOpacity: 0.28,
+        material: GlassMaterial.tinted,
+      ).extension<AppGlassTheme>()!;
+      expect(GeminiGlowPill.resolveFillColor(tinted28), tinted28.glassSurface);
+      expect(GeminiGlowPill.shouldBlurInterior(tinted28), isFalse);
+
+      final tintedZero = AppTheme.forBackground(
+        AppBackgrounds.custom('/tmp/bg.jpg'),
+        glassOpacity: 0.0,
+        material: GlassMaterial.tinted,
+      ).extension<AppGlassTheme>()!;
+      expect(GeminiGlowPill.resolveFillColor(tintedZero), Colors.transparent);
+      expect(GeminiGlowPill.shouldBlurInterior(tintedZero), isFalse);
 
       // Glow opacities: 0.55 light, 0.70 dark, +0.15 when focused.
       expect(
@@ -100,7 +143,7 @@ void main() {
     });
 
     testWidgets(
-        'renders without BackdropFilter across light, dark, and wallpaper modes and boosts glow on TextField focus',
+        'follows frosted vs tinted glass material, stays transparent at 0% opacity, and boosts glow on TextField focus',
         (tester) async {
       final focusNode = FocusNode();
       addTearDown(focusNode.dispose);
@@ -128,23 +171,33 @@ void main() {
         );
       }
 
-      // Light mode.
-      await tester.pumpWidget(buildApp(AppTheme.light()));
-      expect(find.byType(BackdropFilter), findsNothing);
       final pillCustomPaint = find.descendant(
         of: find.byType(GeminiGlowPill),
         matching: find.byWidgetPredicate(
           (w) =>
               w is CustomPaint &&
               w.painter != null &&
-              w.painter.runtimeType.toString() == '_GeminiRimPainter',
+              w.painter.runtimeType.toString() == '_GeminiOuterGlowPainter',
         ),
+      );
+
+      // 1. Light frosted 54% -> uses BackdropFilter and frosted glassSurface.
+      final lightFrostedTheme = AppTheme.light(
+        glassOpacity: 0.54,
+        material: GlassMaterial.frosted,
+      );
+      await tester.pumpWidget(buildApp(lightFrostedTheme));
+      expect(
+        find.descendant(
+          of: find.byType(GeminiGlowPill),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsOneWidget,
       );
       expect(pillCustomPaint, findsOneWidget);
 
       dynamic painterBefore =
           tester.widget<CustomPaint>(pillCustomPaint).painter;
-      expect(painterBefore.fillColor, const Color(0xFFFFFFFF));
       expect(painterBefore.glowOpacity, closeTo(0.55, 1e-6));
 
       // Focus the TextField -> glow opacity increases by +0.15.
@@ -161,20 +214,52 @@ void main() {
           tester.widget<CustomPaint>(pillCustomPaint).painter;
       expect(painterUnfocused.glowOpacity, closeTo(0.55, 1e-6));
 
-      // Dark mode with wallpaper (near-opaque fill >= 0.92, dark glow 0.70).
-      await tester.pumpWidget(
-        buildApp(
-          AppTheme.forBackground(
-            AppBackgrounds.custom('/tmp/bg.jpg'),
-            material: GlassMaterial.frosted,
-          ),
-        ),
+      // 2. Tinted glass 28% -> NO BackdropFilter, tinted glassSurface fill.
+      final tintedTheme = AppTheme.forBackground(
+        AppBackgrounds.custom('/tmp/bg.jpg'),
+        seedColor: const Color(0xFFEC4899),
+        glassOpacity: 0.28,
+        material: GlassMaterial.tinted,
       );
+      await tester.pumpWidget(buildApp(tintedTheme));
       await tester.pumpAndSettle();
       expect(find.byType(BackdropFilter), findsNothing);
+      final tintedInterior = tester.widget<Container>(
+        find
+            .descendant(
+              of: find.byType(GeminiGlowPill),
+              matching: find.byType(Container),
+            )
+            .first,
+      );
+      expect(
+        (tintedInterior.decoration as BoxDecoration).color,
+        tintedTheme.extension<AppGlassTheme>()!.glassSurface,
+      );
+
+      // 3. 0% opacity (frosted or tinted) -> NO BackdropFilter, Colors.transparent.
+      final zeroTheme = AppTheme.forBackground(
+        AppBackgrounds.custom('/tmp/bg.jpg'),
+        glassOpacity: 0.0,
+        material: GlassMaterial.frosted,
+      );
+      await tester.pumpWidget(buildApp(zeroTheme));
+      await tester.pumpAndSettle();
+      expect(find.byType(BackdropFilter), findsNothing);
+      final zeroInterior = tester.widget<Container>(
+        find
+            .descendant(
+              of: find.byType(GeminiGlowPill),
+              matching: find.byType(Container),
+            )
+            .first,
+      );
+      expect(
+        (zeroInterior.decoration as BoxDecoration).color,
+        Colors.transparent,
+      );
       dynamic painterWallpaper =
           tester.widget<CustomPaint>(pillCustomPaint).painter;
-      expect(painterWallpaper.fillColor.a, greaterThanOrEqualTo(0.92));
       expect(painterWallpaper.glowOpacity, closeTo(0.70, 1e-6));
     });
 
@@ -196,19 +281,32 @@ void main() {
         );
       }
 
-      // Animations enabled: angle advances cleanly over time (1.5s ≈ 90° = pi/2).
-      await tester.pumpWidget(buildAnimated(disableAnimations: false));
       final pillCustomPaint = find.descendant(
         of: find.byType(GeminiGlowPill),
-        matching: find.byType(CustomPaint),
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w is CustomPaint &&
+              w.painter != null &&
+              w.painter.runtimeType.toString() == '_GeminiOuterGlowPainter',
+        ),
       );
+
+      // Animations enabled: angle advances cleanly over time (1.5s ≈ 90° = pi/2).
+      await tester.pumpWidget(buildAnimated(disableAnimations: false));
       dynamic p0 = tester.widget<CustomPaint>(pillCustomPaint).painter;
+      dynamic b0 =
+          tester.widget<CustomPaint>(pillCustomPaint).foregroundPainter;
       final double startAngle = p0.rotation as double;
+      expect(b0.rotation, startAngle);
 
       await tester.pump(const Duration(milliseconds: 1500));
       dynamic p1 = tester.widget<CustomPaint>(pillCustomPaint).painter;
+      dynamic b1 =
+          tester.widget<CustomPaint>(pillCustomPaint).foregroundPainter;
       final double quarterAngle = p1.rotation as double;
       expect(quarterAngle, greaterThan(startAngle + 1.0));
+      // Border and outer glow remain strictly synchronized at the same angle.
+      expect(b1.rotation, quarterAngle);
 
       // Reduced motion enabled: angle stays completely static across time.
       await tester.pumpWidget(buildAnimated(disableAnimations: true));
@@ -277,6 +375,135 @@ void main() {
         ),
         findsOneWidget,
       );
+    });
+  });
+
+  group('UserListPage unified header & hideListSearchBar setting', () {
+    test('ThemeNotifier persists hideListSearchBar (default false)', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+
+      final notifier = ThemeNotifier(prefs);
+      expect(notifier.state.hideListSearchBar, isFalse);
+
+      await notifier.setHideListSearchBar(true);
+      expect(notifier.state.hideListSearchBar, isTrue);
+
+      final reloaded = ThemeNotifier(prefs);
+      expect(reloaded.state.hideListSearchBar, isTrue);
+
+      await reloaded.setHideListSearchBar(false);
+      expect(ThemeNotifier(prefs).state.hideListSearchBar, isFalse);
+    });
+
+    testWidgets(
+        'UserListPage integrates SlidingPillTabStrip and GeminiGlowPill above TabBarView and respects hideListSearchBar',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({'theme_aurora_flow': false});
+      final prefs = await SharedPreferences.getInstance();
+      final localNotifier = _FakeLocalListNotifier(_sampleLocalListState());
+
+      late ProviderContainer container;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            sharedPreferencesProvider.overrideWithValue(prefs),
+            localListServiceProvider.overrideWith((_) => localNotifier),
+          ],
+          child: Consumer(
+            builder: (context, ref, _) {
+              container = ProviderScope.containerOf(context);
+              return MaterialApp(
+                theme: AppTheme.dark(
+                  glassOpacity: 0.0,
+                  material: GlassMaterial.tinted,
+                ),
+                home: const UserListPage(),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Unified header: both tab strip and GeminiGlowPill are rendered, and
+      // GeminiGlowPill is OUTSIDE TabBarView so its outer glow is never clipped.
+      expect(find.byType(SlidingPillTabStrip), findsOneWidget);
+      expect(find.byType(GeminiGlowPill), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(TabBarView),
+          matching: find.byType(GeminiGlowPill),
+        ),
+        findsNothing,
+      );
+
+      // Search box filters the local list cleanly.
+      expect(find.text('Ever17 -the out of infinity-'), findsOneWidget);
+      expect(find.text('Steins;Gate'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'Steins');
+      await tester.pump(const Duration(milliseconds: 550));
+      await tester.pumpAndSettle();
+      expect(find.text('Steins;Gate'), findsOneWidget);
+      expect(find.text('Ever17 -the out of infinity-'), findsNothing);
+
+      // Tapping 筛选 opens the advanced filters panel.
+      await tester.tap(find.text('筛选'));
+      await tester.pumpAndSettle();
+      expect(find.text('高级筛选'), findsOneWidget);
+
+      // Enabling hideListSearchBar hides GeminiGlowPill and closes the filter
+      // panel while keeping SlidingPillTabStrip intact.
+      await container
+          .read(themeNotifierProvider.notifier)
+          .setHideListSearchBar(true);
+      await tester.pumpAndSettle();
+      expect(find.byType(GeminiGlowPill), findsNothing);
+      expect(find.text('高级筛选'), findsNothing);
+      expect(find.byType(SlidingPillTabStrip), findsOneWidget);
+
+      // Disabling hideListSearchBar restores GeminiGlowPill immediately.
+      await container
+          .read(themeNotifierProvider.notifier)
+          .setHideListSearchBar(false);
+      await tester.pumpAndSettle();
+      expect(find.byType(GeminiGlowPill), findsOneWidget);
+    });
+
+    testWidgets(
+        'SettingsPage displays and toggles 隐藏列表页搜索框 switch',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({'theme_aurora_flow': false});
+      final prefs = await SharedPreferences.getInstance();
+
+      late ProviderContainer container;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+          child: Consumer(
+            builder: (context, ref, _) {
+              container = ProviderScope.containerOf(context);
+              return MaterialApp(
+                theme: AppTheme.light(),
+                home: const SettingsPage(),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.text('隐藏列表页搜索框'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('隐藏列表页搜索框'), findsOneWidget);
+      expect(container.read(themeNotifierProvider).hideListSearchBar, isFalse);
+
+      await tester.tap(find.text('隐藏列表页搜索框'));
+      await tester.pumpAndSettle();
+      expect(container.read(themeNotifierProvider).hideListSearchBar, isTrue);
     });
   });
 

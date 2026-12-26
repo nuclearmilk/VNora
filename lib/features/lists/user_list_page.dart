@@ -268,9 +268,11 @@ class _UserListPageState extends ConsumerState<UserListPage> {
   }
 }
 
-/// Owns the [TabController] and an [activeIndex] notifier so offscreen tabs
-/// pause tickers via [TickerMode] and defer background refetches until visible.
-class _UserListTabHost extends StatefulWidget {
+/// Owns the [TabController], unified tab+search header (so [GeminiGlowPill]'s
+/// outer glow is never clipped by [TabBarView]), and an [activeIndex] notifier
+/// so offscreen tabs pause tickers via [TickerMode] and defer background
+/// refetches until visible.
+class _UserListTabHost extends ConsumerStatefulWidget {
   const _UserListTabHost({
     super.key,
     required this.tabs,
@@ -289,13 +291,17 @@ class _UserListTabHost extends StatefulWidget {
   final bool standalone;
 
   @override
-  State<_UserListTabHost> createState() => _UserListTabHostState();
+  ConsumerState<_UserListTabHost> createState() => _UserListTabHostState();
 }
 
-class _UserListTabHostState extends State<_UserListTabHost>
+class _UserListTabHostState extends ConsumerState<_UserListTabHost>
     with SingleTickerProviderStateMixin {
   late final TabController _controller;
   late final ValueNotifier<int> _activeIndex;
+  final TextEditingController _searchController = TextEditingController();
+  final ValueNotifier<String> _searchTerm = ValueNotifier<String>('');
+  final ValueNotifier<bool> _showAdvanced = ValueNotifier<bool>(false);
+  Timer? _debounce;
 
   @override
   void initState() {
@@ -314,39 +320,180 @@ class _UserListTabHostState extends State<_UserListTabHost>
     }
   }
 
+  void _onSearchChanged(String value) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 500), () {
+      final trimmed = value.trim();
+      if (_searchTerm.value != trimmed) {
+        _searchTerm.value = trimmed;
+      }
+    });
+  }
+
+  void _clearSearch() {
+    _debounce?.cancel();
+    _searchController.clear();
+    if (_searchTerm.value.isNotEmpty) {
+      _searchTerm.value = '';
+    }
+  }
+
   @override
   void dispose() {
     _controller.removeListener(_onTabChange);
     _controller.dispose();
     _activeIndex.dispose();
+    _debounce?.cancel();
+    _searchController.dispose();
+    _searchTerm.dispose();
+    _showAdvanced.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final glass = AppGlassTheme.of(context);
+    ref.listen<bool>(
+      themeNotifierProvider.select((s) => s.hideListSearchBar),
+      (_, hidden) {
+        if (hidden && _showAdvanced.value) {
+          _showAdvanced.value = false;
+        }
+      },
+    );
+    final headerPrefs = ref.watch(
+      themeNotifierProvider.select((s) => (s.auroraFlow, s.hideListSearchBar)),
+    );
+    final auroraFlow = headerPrefs.$1;
+    final hideListSearchBar = headerPrefs.$2;
+
     return Column(
       children: [
-        ValueListenableBuilder<bool>(
-          valueListenable: widget.headerCollapsed,
-          builder: (context, collapsed, child) => CollapsibleHeader(
-            collapsed: widget.autoCollapseTopBar && collapsed,
+        AnimatedBuilder(
+          animation: Listenable.merge([widget.headerCollapsed, _showAdvanced]),
+          builder: (context, child) => CollapsibleHeader(
+            collapsed: widget.autoCollapseTopBar &&
+                widget.headerCollapsed.value &&
+                (hideListSearchBar || !_showAdvanced.value),
             child: child!,
           ),
-          child: Padding(
-            padding: const EdgeInsets.only(top: 4, bottom: 4),
-            child: SlidingPillTabStrip(
-              items: [
-                for (final t in widget.tabs) SlidingPillTabItem(label: t.label),
-              ],
-              selectedIndex: _controller.index,
-              positionAnimation: _controller.animation,
-              onSelected: (i) {
-                if (widget.headerCollapsed.value) {
-                  widget.headerCollapsed.value = false;
-                }
-                _controller.animateTo(i);
-              },
-            ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            // Paint the search pill before the tab strip above it so the
+            // upward rainbow glow stays on the background behind the
+            // "全部 / 在玩" pills and is never clipped by TabBarView, while
+            // preserving identical top-to-bottom layout.
+            verticalDirection: VerticalDirection.up,
+            children: [
+              if (!hideListSearchBar)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+                  child: GeminiGlowPill(
+                    animate: auroraFlow,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                    child: Row(
+                      children: [
+                        ValueListenableBuilder<bool>(
+                          valueListenable: _showAdvanced,
+                          builder: (context, showAdvanced, _) => InkWell(
+                            borderRadius: BorderRadius.circular(999),
+                            onTap: () => _showAdvanced.value = !showAdvanced,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: showAdvanced
+                                    ? scheme.primary
+                                    : glass.pillBg,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    showAdvanced
+                                        ? Icons.expand_less_rounded
+                                        : Icons.tune_rounded,
+                                    size: 15,
+                                    color: showAdvanced
+                                        ? scheme.onPrimary
+                                        : scheme.primary,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    '筛选',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: showAdvanced
+                                          ? scheme.onPrimary
+                                          : scheme.primary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: TextField(
+                            controller: _searchController,
+                            style: const TextStyle(fontSize: 14),
+                            decoration: const InputDecoration(
+                              hintText: '搜索列表中的作品…',
+                              border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                              filled: false,
+                              isDense: true,
+                              contentPadding: EdgeInsets.symmetric(vertical: 9),
+                            ),
+                            onChanged: _onSearchChanged,
+                          ),
+                        ),
+                        ValueListenableBuilder<TextEditingValue>(
+                          valueListenable: _searchController,
+                          builder: (context, value, _) {
+                            if (value.text.isEmpty) {
+                              return const SizedBox.shrink();
+                            }
+                            return IconButton(
+                              icon: const Icon(Icons.close_rounded, size: 18),
+                              visualDensity: VisualDensity.compact,
+                              onPressed: _clearSearch,
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              Padding(
+                padding: EdgeInsets.only(
+                  top: 4,
+                  bottom: hideListSearchBar ? 4 : 0,
+                ),
+                child: SlidingPillTabStrip(
+                  items: [
+                    for (final t in widget.tabs)
+                      SlidingPillTabItem(label: t.label),
+                  ],
+                  selectedIndex: _controller.index,
+                  positionAnimation: _controller.animation,
+                  onSelected: (i) {
+                    if (widget.headerCollapsed.value) {
+                      widget.headerCollapsed.value = false;
+                    }
+                    _controller.animateTo(i);
+                  },
+                ),
+              ),
+            ],
           ),
         ),
         Expanded(
@@ -382,8 +529,8 @@ class _UserListTabHostState extends State<_UserListTabHost>
                       labelId: widget.tabs[i].labelId,
                       tabIndex: i,
                       activeTabListenable: _activeIndex,
-                      autoCollapseTopBar: widget.autoCollapseTopBar,
-                      headerCollapsedListenable: widget.headerCollapsed,
+                      searchTermListenable: _searchTerm,
+                      showAdvancedListenable: _showAdvanced,
                       standalone: widget.standalone,
                     ),
                   ),
@@ -414,16 +561,16 @@ class _ListTabView extends ConsumerStatefulWidget {
     this.labelId,
     required this.tabIndex,
     required this.activeTabListenable,
-    required this.autoCollapseTopBar,
-    required this.headerCollapsedListenable,
+    required this.searchTermListenable,
+    required this.showAdvancedListenable,
     required this.standalone,
   });
 
   final int? labelId;
   final int tabIndex;
   final ValueNotifier<int> activeTabListenable;
-  final bool autoCollapseTopBar;
-  final ValueNotifier<bool> headerCollapsedListenable;
+  final ValueNotifier<String> searchTermListenable;
+  final ValueNotifier<bool> showAdvancedListenable;
   final bool standalone;
 
   @override
@@ -441,12 +588,9 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
   bool _needsRefetch = false;
   Object? _error;
   String _searchTerm = '';
-  final _searchController = TextEditingController();
   final _scrollController = ScrollController();
-  Timer? _debounce;
 
   // ---- 高级筛选状态 (与搜索界面保持一致) ----
-  bool _showAdvanced = false;
   String? _language;
   String? _platform;
   String? _releasedFrom;
@@ -526,8 +670,10 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
     final theme = ref.read(themeNotifierProvider);
     _sort = theme.listSortField;
     _reverse = theme.isListSortReverse(_sort);
+    _searchTerm = widget.searchTermListenable.value;
     _scrollController.addListener(_onScroll);
     widget.activeTabListenable.addListener(_onActiveTabChanged);
+    widget.searchTermListenable.addListener(_onSharedSearchTermChanged);
     _fetch(reset: true);
   }
 
@@ -538,6 +684,11 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
       oldWidget.activeTabListenable.removeListener(_onActiveTabChanged);
       widget.activeTabListenable.addListener(_onActiveTabChanged);
     }
+    if (oldWidget.searchTermListenable != widget.searchTermListenable) {
+      oldWidget.searchTermListenable.removeListener(_onSharedSearchTermChanged);
+      widget.searchTermListenable.addListener(_onSharedSearchTermChanged);
+      _onSharedSearchTermChanged();
+    }
   }
 
   void _onActiveTabChanged() {
@@ -547,13 +698,25 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
     }
   }
 
+  void _onSharedSearchTermChanged() {
+    final nextTerm = widget.searchTermListenable.value;
+    if (_searchTerm == nextTerm) return;
+    _searchTerm = nextTerm;
+    if (!mounted) return;
+    if (_isTabActive) {
+      _needsRefetch = false;
+      _fetch(reset: true);
+    } else {
+      _needsRefetch = true;
+    }
+  }
+
   @override
   void dispose() {
     widget.activeTabListenable.removeListener(_onActiveTabChanged);
+    widget.searchTermListenable.removeListener(_onSharedSearchTermChanged);
     _cancelToken?.cancel('disposed');
     _scrollController.dispose();
-    _searchController.dispose();
-    _debounce?.cancel();
     _tagController.dispose();
     _devController.dispose();
     _releasedFromController.dispose();
@@ -569,16 +732,6 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
         _error == null) {
       _loadMore();
     }
-  }
-
-  void _onSearchChanged(String value) {
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 500), () {
-      if (_searchTerm != value.trim()) {
-        _searchTerm = value.trim();
-        _fetch(reset: true);
-      }
-    });
   }
 
   /// 构造高级筛选的 ulist 兼容 filter 树。
@@ -802,114 +955,24 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
       }
     });
 
-    final scheme = Theme.of(context).colorScheme;
-    final glass = AppGlassTheme.of(context);
-    final prefs = ref.watch(
-      themeNotifierProvider
-          .select((s) => (s.auroraFlow, s.effectiveVnCardColumns)),
+    final columns = ref.watch(
+      themeNotifierProvider.select((s) => s.effectiveVnCardColumns),
     );
-    final auroraFlow = prefs.$1;
-    final columns = prefs.$2;
 
-    return Column(
-      children: [
-        ValueListenableBuilder<bool>(
-          valueListenable: widget.headerCollapsedListenable,
-          builder: (context, collapsed, child) => CollapsibleHeader(
-            collapsed: widget.autoCollapseTopBar && collapsed && !_showAdvanced,
-            child: child!,
-          ),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-            child: GeminiGlowPill(
-              animate: auroraFlow,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-              child: Row(
-                children: [
-                  InkWell(
-                    borderRadius: BorderRadius.circular(999),
-                    onTap: () =>
-                        setState(() => _showAdvanced = !_showAdvanced),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: _showAdvanced ? scheme.primary : glass.pillBg,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            _showAdvanced
-                                ? Icons.expand_less_rounded
-                                : Icons.tune_rounded,
-                            size: 15,
-                            color: _showAdvanced
-                                ? scheme.onPrimary
-                                : scheme.primary,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            '筛选',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: _showAdvanced
-                                  ? scheme.onPrimary
-                                  : scheme.primary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: TextField(
-                      controller: _searchController,
-                      style: const TextStyle(fontSize: 14),
-                      decoration: const InputDecoration(
-                        hintText: '搜索列表中的作品…',
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        filled: false,
-                        isDense: true,
-                        contentPadding: EdgeInsets.symmetric(vertical: 9),
-                      ),
-                      onChanged: _onSearchChanged,
-                    ),
-                  ),
-                  ValueListenableBuilder<TextEditingValue>(
-                    valueListenable: _searchController,
-                    builder: (context, value, _) {
-                      if (value.text.isEmpty) return const SizedBox.shrink();
-                      return IconButton(
-                        icon: const Icon(Icons.close_rounded, size: 18),
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () {
-                          _debounce?.cancel();
-                          _searchController.clear();
-                          _searchTerm = '';
-                          _fetch(reset: true);
-                        },
-                      );
-                    },
-                  ),
-                ],
-              ),
-            ),
-          ),
+    return ValueListenableBuilder<bool>(
+      valueListenable: widget.showAdvancedListenable,
+      builder: (context, showAdvanced, listChild) => Column(
+        children: [
+          if (showAdvanced) Flexible(child: _buildAdvancedFilters()),
+          listChild!,
+        ],
+      ),
+      child: Expanded(
+        child: SilentPullToRefresh(
+          onRefresh: _onRefresh,
+          child: _buildBody(columns),
         ),
-        if (_showAdvanced) Flexible(child: _buildAdvancedFilters()),
-        Expanded(
-          child: SilentPullToRefresh(
-            onRefresh: _onRefresh,
-            child: _buildBody(columns),
-          ),
-        ),
-      ],
+      ),
     );
   }
 

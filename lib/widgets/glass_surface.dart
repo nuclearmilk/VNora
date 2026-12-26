@@ -150,8 +150,9 @@ class GlassGroupCard extends StatelessWidget {
 }
 
 /// A stadium-shaped search pill framed by a saturated 2.5px rotating Gemini
-/// rainbow gradient border, near-opaque fill (no BackdropFilter), and a
-/// matching diffused outer glow directly underneath.
+/// rainbow gradient border and matching diffused outer glow, whose interior
+/// follows the active [GlassMaterial] (`frosted` with blur vs `tinted` without
+/// blur) and `glassOpacity` (`Colors.transparent` at 0%).
 class GeminiGlowPill extends StatefulWidget {
   const GeminiGlowPill({
     super.key,
@@ -191,24 +192,23 @@ class GeminiGlowPill extends StatefulWidget {
     1.0,
   ];
 
-  static const Color lightFillColor = Color(0xFFFFFFFF);
-  static const Color darkFillColor = Color(0xFF1D2230);
-  static const double wallpaperFillAlpha = 0.94;
   static const double borderWidth = 2.5;
   static const double glowSpread = 4.0;
   static const double glowBlurSigma = 10.5;
+  static const double frostedBlurSigma = 14.0;
   static const double lightGlowOpacity = 0.55;
   static const double darkGlowOpacity = 0.70;
   static const double focusedGlowBoost = 0.15;
 
-  /// Resolves the near-opaque pill fill color for the given theme flags.
-  static Color resolveFillColor({
-    required bool isLight,
-    required bool hasBackground,
-  }) {
-    final base = isLight ? lightFillColor : darkFillColor;
-    return hasBackground ? base.withValues(alpha: wallpaperFillAlpha) : base;
-  }
+  /// Resolves the pill interior fill color directly from the active glass theme
+  /// so the search bar matches `GlassMaterial.frosted` / `GlassMaterial.tinted`
+  /// and `glassOpacity` (`Colors.transparent` when opacity is 0%).
+  static Color resolveFillColor(AppGlassTheme glass) => glass.glassSurface;
+
+  /// Whether the pill interior should apply a [BackdropFilter] blur (only in
+  /// frosted glass mode when the fill alpha is above 0%).
+  static bool shouldBlurInterior(AppGlassTheme glass) =>
+      glass.material == GlassMaterial.frosted && glass.glassSurface.a > 0.001;
 
   /// Resolves the glow opacity for the given brightness and focus state.
   static double resolveGlowOpacity({
@@ -289,31 +289,49 @@ class _GeminiGlowPillState extends State<GeminiGlowPill>
     final glass = AppGlassTheme.of(context);
     final radius = BorderRadius.circular(999);
     final effectiveFocused = widget.focused ?? _hasDescendantFocus;
-    final fillColor = GeminiGlowPill.resolveFillColor(
-      isLight: glass.isLight,
-      hasBackground: glass.hasBackground,
-    );
+    final fillColor = GeminiGlowPill.resolveFillColor(glass);
+    final shouldBlur = GeminiGlowPill.shouldBlurInterior(glass);
     final glowOpacity = GeminiGlowPill.resolveGlowOpacity(
       isLight: glass.isLight,
       isFocused: effectiveFocused,
     );
 
-    Widget pillContent = Container(
+    Widget pillInterior = Container(
       height: widget.height,
       padding: widget.padding,
+      decoration: BoxDecoration(
+        color: fillColor,
+        borderRadius: radius,
+      ),
       child: widget.child,
     );
 
     if (widget.onTap != null) {
-      pillContent = Material(
+      pillInterior = Material(
         type: MaterialType.transparency,
         child: InkWell(
           borderRadius: radius,
           onTap: widget.onTap,
-          child: pillContent,
+          child: pillInterior,
         ),
       );
     }
+
+    Widget pillBody = shouldBlur
+        ? ClipRRect(
+            borderRadius: radius,
+            child: BackdropFilter(
+              filter: ImageFilter.blur(
+                sigmaX: GeminiGlowPill.frostedBlurSigma,
+                sigmaY: GeminiGlowPill.frostedBlurSigma,
+              ),
+              child: pillInterior,
+            ),
+          )
+        : ClipRRect(
+            borderRadius: radius,
+            child: pillInterior,
+          );
 
     return Focus(
       canRequestFocus: false,
@@ -328,45 +346,59 @@ class _GeminiGlowPillState extends State<GeminiGlowPill>
           valueListenable: _pacedRotation,
           builder: (context, rotation, child) {
             return CustomPaint(
-              painter: _GeminiRimPainter(
+              painter: _GeminiOuterGlowPainter(
                 rotation: rotation,
-                fillColor: fillColor,
                 glowOpacity: glowOpacity,
+              ),
+              foregroundPainter: _GeminiRimBorderPainter(
+                rotation: rotation,
               ),
               child: child,
             );
           },
-          child: pillContent,
+          child: pillBody,
         ),
       ),
     );
   }
 }
 
-class _GeminiRimPainter extends CustomPainter {
-  _GeminiRimPainter({
+class _GeminiOuterGlowPainter extends CustomPainter {
+  _GeminiOuterGlowPainter({
     required this.rotation,
-    required this.fillColor,
     required this.glowOpacity,
   });
 
   final double rotation;
-  final Color fillColor;
   final double glowOpacity;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
     final rect = Offset.zero & size;
-    final gradientTransform = GradientRotation(rotation);
+    const halfStroke = GeminiGlowPill.borderWidth / 2;
+    final pillRect = rect.deflate(halfStroke);
+    final pillRRect = RRect.fromRectAndRadius(
+      pillRect,
+      Radius.circular(pillRect.height / 2),
+    );
 
-    // 1. Soft diffused rainbow glow behind the pill (expanded by 4px per side),
-    // using the exact same SweepGradient angle and stops as the border.
+    // Soft diffused rainbow outer glow expanded 4px per side, clipped strictly
+    // outside pillRRect so it never muddies the frosted/tinted/transparent
+    // search bar interior.
     final glowRect = rect.inflate(GeminiGlowPill.glowSpread);
     final glowRRect = RRect.fromRectAndRadius(
       glowRect,
       Radius.circular(glowRect.height / 2),
     );
+    final outerBounds = rect.inflate(
+      GeminiGlowPill.glowSpread + GeminiGlowPill.glowBlurSigma * 3 + 16,
+    );
+    final outsidePillClip = Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(outerBounds)
+      ..addRRect(pillRRect);
+
     final glowPaint = Paint()
       ..style = PaintingStyle.fill
       ..maskFilter = const MaskFilter.blur(
@@ -378,39 +410,52 @@ class _GeminiRimPainter extends CustomPainter {
             .map((c) => c.withValues(alpha: glowOpacity))
             .toList(growable: false),
         stops: GeminiGlowPill.rainbowStops,
-        transform: gradientTransform,
+        transform: GradientRotation(rotation),
       ).createShader(glowRect);
-    canvas.drawRRect(glowRRect, glowPaint);
 
-    // 2. Near-opaque pill body fill covering the inner glow.
+    canvas.save();
+    canvas.clipPath(outsidePillClip);
+    canvas.drawRRect(glowRRect, glowPaint);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _GeminiOuterGlowPainter oldDelegate) {
+    return oldDelegate.rotation != rotation ||
+        oldDelegate.glowOpacity != glowOpacity;
+  }
+}
+
+class _GeminiRimBorderPainter extends CustomPainter {
+  _GeminiRimBorderPainter({required this.rotation});
+
+  final double rotation;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final rect = Offset.zero & size;
     const halfStroke = GeminiGlowPill.borderWidth / 2;
     final pillRect = rect.deflate(halfStroke);
     final pillRRect = RRect.fromRectAndRadius(
       pillRect,
       Radius.circular(pillRect.height / 2),
     );
-    final fillPaint = Paint()
-      ..style = PaintingStyle.fill
-      ..color = fillColor;
-    canvas.drawRRect(pillRRect, fillPaint);
 
-    // 3. Crisp saturated 2.5px rainbow sweep gradient border.
     final borderPaint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = GeminiGlowPill.borderWidth
       ..shader = SweepGradient(
         colors: GeminiGlowPill.rainbowColors,
         stops: GeminiGlowPill.rainbowStops,
-        transform: gradientTransform,
+        transform: GradientRotation(rotation),
       ).createShader(pillRect);
     canvas.drawRRect(pillRRect, borderPaint);
   }
 
   @override
-  bool shouldRepaint(covariant _GeminiRimPainter oldDelegate) {
-    return oldDelegate.rotation != rotation ||
-        oldDelegate.fillColor != fillColor ||
-        oldDelegate.glowOpacity != glowOpacity;
+  bool shouldRepaint(covariant _GeminiRimBorderPainter oldDelegate) {
+    return oldDelegate.rotation != rotation;
   }
 }
 

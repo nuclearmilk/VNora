@@ -490,6 +490,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     .read(themeNotifierProvider.notifier)
                     .setAutoCollapseTopBar(v),
               ),
+              SwitchListTile(
+                secondary: const Icon(Icons.search_off_rounded),
+                title: const Text('隐藏列表页搜索框'),
+                subtitle: const Text(
+                  '在「我的列表」页面隐藏顶部搜索与筛选栏',
+                  style: TextStyle(fontSize: 11),
+                ),
+                value: theme.hideListSearchBar,
+                onChanged: (v) => ref
+                    .read(themeNotifierProvider.notifier)
+                    .setHideListSearchBar(v),
+              ),
               ListTile(
                 leading: const Icon(Icons.view_week_outlined),
                 title: const Text('列表标签排序'),

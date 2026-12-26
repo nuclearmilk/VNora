@@ -191,6 +191,7 @@ class ThemeSettings {
     this.hiddenHomeModules = const {},
     this.horizontalSwipeMode = HorizontalSwipeMode.innerTabs,
     this.autoCollapseTopBar = false,
+    this.hideListSearchBar = false,
     this.listTabOrder = const ['all', '1', '2', '3', '4', '5', '7', '6'],
     this.listSortField = 'vote',
     this.listSortReverseMap = const {},
@@ -266,6 +267,9 @@ class ThemeSettings {
 
   /// Whether scrolling down auto-collapses the search bar and top pill strip.
   final bool autoCollapseTopBar;
+
+  /// Whether the top search & filter bar on [UserListPage] is hidden.
+  final bool hideListSearchBar;
 
   /// Custom display order keys for tabs on the user list page.
   final List<String> listTabOrder;
@@ -352,6 +356,7 @@ class ThemeSettings {
     Set<HomeModule>? hiddenHomeModules,
     HorizontalSwipeMode? horizontalSwipeMode,
     bool? autoCollapseTopBar,
+    bool? hideListSearchBar,
     List<String>? listTabOrder,
     String? listSortField,
     Map<String, bool>? listSortReverseMap,
@@ -391,6 +396,7 @@ class ThemeSettings {
       hiddenHomeModules: hiddenHomeModules ?? this.hiddenHomeModules,
       horizontalSwipeMode: horizontalSwipeMode ?? this.horizontalSwipeMode,
       autoCollapseTopBar: autoCollapseTopBar ?? this.autoCollapseTopBar,
+      hideListSearchBar: hideListSearchBar ?? this.hideListSearchBar,
       listTabOrder: listTabOrder ?? this.listTabOrder,
       listSortField: listSortField ?? this.listSortField,
       listSortReverseMap: listSortReverseMap ?? this.listSortReverseMap,
@@ -435,6 +441,7 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
   static const _keyHiddenHomeModules = 'hidden_home_modules';
   static const _keyHorizontalSwipeMode = 'horizontal_swipe_mode';
   static const _keyAutoCollapseTopBar = 'auto_collapse_top_bar';
+  static const _keyHideListSearchBar = 'hide_list_search_bar';
   static const _keyListTabOrder = 'list_tab_order';
   static const _keyListSortField = 'list_sort_field';
   static const _keyListSortReverseMap = 'list_sort_reverse_map';
@@ -470,6 +477,7 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     final rawHiddenHome = prefs.getStringList(_keyHiddenHomeModules);
     final swipeModeStr = prefs.getString(_keyHorizontalSwipeMode);
     final autoCollapse = prefs.getBool(_keyAutoCollapseTopBar);
+    final hideListSearchBar = prefs.getBool(_keyHideListSearchBar);
     final rawListTabOrder = prefs.getStringList(_keyListTabOrder);
     final listSortField = prefs.getString(_keyListSortField);
     final listSortMapStr = prefs.getString(_keyListSortReverseMap);
@@ -528,6 +536,7 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
           ? HorizontalSwipeMode.mainPages
           : HorizontalSwipeMode.innerTabs,
       autoCollapseTopBar: autoCollapse ?? false,
+      hideListSearchBar: hideListSearchBar ?? false,
       listTabOrder: _parseListTabOrder(rawListTabOrder),
       listSortField: (listSortField == null || listSortField.isEmpty)
           ? 'vote'
@@ -924,6 +933,11 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
   Future<void> setAutoCollapseTopBar(bool value) async {
     state = state.copyWith(autoCollapseTopBar: value);
     await _prefs.setBool(_keyAutoCollapseTopBar, value);
+  }
+
+  Future<void> setHideListSearchBar(bool value) async {
+    state = state.copyWith(hideListSearchBar: value);
+    await _prefs.setBool(_keyHideListSearchBar, value);
   }
 
   Future<void> setListTabOrder(List<String> order) async {

@@ -369,16 +369,9 @@ void main() {
 
       await tester.pumpWidget(buildHarness(GlassMaterial.frosted));
       await tester.pumpAndSettle();
-      // GlassCard, GlassGroupCard, and GlassIconButton blur in frosted mode;
-      // GeminiGlowPill intentionally uses a near-opaque fill with no BackdropFilter.
-      expect(find.byType(BackdropFilter), findsNWidgets(3));
-      expect(
-        find.descendant(
-          of: find.byType(GeminiGlowPill),
-          matching: find.byType(BackdropFilter),
-        ),
-        findsNothing,
-      );
+      // GlassCard, GlassGroupCard, GeminiGlowPill, and GlassIconButton all blur
+      // in frosted mode at 54% opacity.
+      expect(find.byType(BackdropFilter), findsNWidgets(4));
 
       await tester.pumpWidget(buildHarness(GlassMaterial.tinted));
       await tester.pumpAndSettle();
