@@ -16,6 +16,7 @@ import '../../core/providers/locale_provider.dart';
 import '../../core/providers/theme_provider.dart';
 import '../../core/services/update_checker.dart';
 import '../../core/theme/app_backgrounds.dart';
+import '../../core/theme/app_theme.dart';
 import '../../widgets/avatar_picker_sheet.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/section_header.dart';
@@ -205,11 +206,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ListTile(
                 leading: const Icon(Icons.palette_outlined),
                 title: Text(l10n.tr('seedColor')),
-                subtitle: theme.useCustomSeedColor
-                    ? const Text('自定义莫奈主题色', style: TextStyle(fontSize: 11))
-                    : theme.backgroundId != 'none'
-                        ? const Text('跟随背景主题', style: TextStyle(fontSize: 11))
-                        : null,
+                subtitle: Text(
+                  theme.useCustomSeedColor ? '自定义莫奈主题色' : '跟随背景主题',
+                  style: const TextStyle(fontSize: 11),
+                ),
                 trailing: _ColorIndicator(
                   color: theme.effectiveSeedColor,
                   onTap: () => _pickColor(context, theme.effectiveSeedColor),
@@ -249,6 +249,64 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       ref.read(themeNotifierProvider.notifier).setMode(m);
                     }
                   },
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.layers_outlined,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                '卡片材质',
+                                style: TextStyle(fontSize: 16),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                theme.glassMaterial == GlassMaterial.tinted
+                                    ? '无模糊的染色半透明卡片，建议透明度 28% 左右'
+                                    : '模糊半透明卡片（现有效果）',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(fontSize: 11),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: SegmentedButton<GlassMaterial>(
+                        segments: const [
+                          ButtonSegment(
+                            value: GlassMaterial.frosted,
+                            label: Text('毛玻璃'),
+                          ),
+                          ButtonSegment(
+                            value: GlassMaterial.tinted,
+                            label: Text('染色玻璃'),
+                          ),
+                        ],
+                        selected: {theme.glassMaterial},
+                        onSelectionChanged: (set) => ref
+                            .read(themeNotifierProvider.notifier)
+                            .setGlassMaterial(set.first),
+                      ),
+                    ),
+                  ],
                 ),
               ),
               SwitchListTile(
@@ -305,6 +363,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     ),
                   ],
                 ),
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.border_clear_rounded),
+                title: const Text('去掉背景框'),
+                subtitle: const Text(
+                  '开启后卡片不显示外框；关闭时即使透明度为 0% 也保留外框',
+                  style: TextStyle(fontSize: 11),
+                ),
+                value: theme.hideCardBorder,
+                onChanged: (v) => ref
+                    .read(themeNotifierProvider.notifier)
+                    .setHideCardBorder(v),
               ),
               ListTile(
                 leading: const Icon(Icons.wallpaper_outlined),
@@ -1001,83 +1071,26 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   Future<void> _pickColor(BuildContext context, Color current) async {
     final l10n = ref.read(l10nProvider);
-    final presets = <Color>[
-      const Color(0xFFFF85B3), // Sakura Pink
-      const Color(0xFFFF5C9E), // Sweet Pink
-      const Color(0xFFFF2E7E), // Berry Rose Pink
-      const Color(0xFFF472B6), // Pastel Pink
-      const Color(0xFFEC4899), // Vivid Pink
-      const Color(0xFFFB7185), // Coral Pink
-      const Color(0xFFEF4444), // Crimson Red
-      const Color(0xFFF97316), // Tangerine Orange
-      const Color(0xFFF59E0B), // VNDB Amber
-      const Color(0xFFEAB308), // Sunny Yellow
-      const Color(0xFF84CC16), // Lime Green
-      const Color(0xFF10B981), // Emerald Mint
-      const Color(0xFF2DD4BF), // Aqua Mint
-      const Color(0xFF14B8A6), // Teal
-      const Color(0xFF06B6D4), // Cyan
-      const Color(0xFF38BDF8), // Sky Blue
-      const Color(0xFF3B82F6), // Cobalt Blue
-      const Color(0xFF6366F1), // Indigo
-      const Color(0xFF8B5CF6), // Violet
-      const Color(0xFFA855F7), // Lavender Purple
-    ];
-
-    await showDialog<void>(
+    final settings = ref.read(themeNotifierProvider);
+    final result = await showDialog<_ColorPickerResult>(
       context: context,
-      builder: (ctx) {
-        Color selected = current;
-        return StatefulBuilder(
-          builder: (ctx, setState) => AlertDialog(
-            title: Text(l10n.tr('seedColor')),
-            content: SizedBox(
-              width: 280,
-              child: Wrap(
-                spacing: 12,
-                runSpacing: 12,
-                children: presets
-                    .map((c) => GestureDetector(
-                          onTap: () => setState(() => selected = c),
-                          child: Container(
-                            width: 40,
-                            height: 40,
-                            decoration: BoxDecoration(
-                              color: c,
-                              shape: BoxShape.circle,
-                              border: selected.toARGB32() == c.toARGB32()
-                                  ? Border.all(
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .onSurface,
-                                      width: 3,
-                                    )
-                                  : null,
-                            ),
-                          ),
-                        ))
-                    .toList(),
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: Text(l10n.tr('cancel')),
-              ),
-              FilledButton(
-                onPressed: () {
-                  ref
-                      .read(themeNotifierProvider.notifier)
-                      .setSeedColor(selected);
-                  Navigator.pop(ctx);
-                },
-                child: Text(l10n.tr('save')),
-              ),
-            ],
-          ),
-        );
-      },
+      builder: (_) => _ThemeColorPickerDialog(
+        title: l10n.tr('seedColor'),
+        cancelLabel: l10n.tr('cancel'),
+        saveLabel: l10n.tr('save'),
+        initialColor: current,
+        initialFollowBackground: !settings.useCustomSeedColor,
+        backgroundSeedColor: settings.background.seedColor,
+        hasBackground: settings.backgroundId != 'none',
+        glassOpacity: settings.glassOpacity,
+      ),
     );
+    if (result == null || !mounted) return;
+    if (result.followBackground) {
+      await ref.read(themeNotifierProvider.notifier).clearSeedColorOverride();
+    } else {
+      await ref.read(themeNotifierProvider.notifier).setSeedColor(result.color);
+    }
   }
 
   Future<void> _pickBackground(BuildContext context, String currentId) async {
@@ -1795,6 +1808,573 @@ class _ListTabOrderPageState extends ConsumerState<_ListTabOrderPage> {
           const SnackBar(content: Text('已恢复默认列表标签顺序')),
         );
       },
+    );
+  }
+}
+
+/// Named seed-color preset entry shown in the theme color picker.
+typedef ThemeColorPreset = ({String name, Color color});
+
+/// Grouped theme color presets in display order.
+typedef ThemeColorPresetGroup = ({
+  String title,
+  List<ThemeColorPreset> items,
+});
+
+/// All 35 theme color presets (original 20 preserved verbatim + 15 new presets).
+const List<ThemeColorPresetGroup> themeColorPresetGroups = [
+  (
+    title: '现有色',
+    items: [
+      (name: '樱花粉', color: Color(0xFFFF85B3)),
+      (name: '甜粉', color: Color(0xFFFF5C9E)),
+      (name: '莓果粉', color: Color(0xFFFF2E7E)),
+      (name: '柔粉', color: Color(0xFFF472B6)),
+      (name: '艳粉', color: Color(0xFFEC4899)),
+      (name: '珊瑚粉', color: Color(0xFFFB7185)),
+      (name: '绯红', color: Color(0xFFEF4444)),
+      (name: '柑橘橙', color: Color(0xFFF97316)),
+      (name: 'VNDB琥珀', color: Color(0xFFF59E0B)),
+      (name: '晴黄', color: Color(0xFFEAB308)),
+      (name: '青柠绿', color: Color(0xFF84CC16)),
+      (name: '翡翠薄荷', color: Color(0xFF10B981)),
+      (name: '水色薄荷', color: Color(0xFF2DD4BF)),
+      (name: '青瓷', color: Color(0xFF14B8A6)),
+      (name: '天青', color: Color(0xFF06B6D4)),
+      (name: '天空蓝', color: Color(0xFF38BDF8)),
+      (name: '钴蓝', color: Color(0xFF3B82F6)),
+      (name: '靛蓝', color: Color(0xFF6366F1)),
+      (name: '紫罗兰', color: Color(0xFF8B5CF6)),
+      (name: '薰衣草紫', color: Color(0xFFA855F7)),
+    ],
+  ),
+  (
+    title: '柔和莫兰迪',
+    items: [
+      (name: '雾粉', color: Color(0xFFD8A7B1)),
+      (name: '豆沙', color: Color(0xFFB76E79)),
+      (name: '奶茶', color: Color(0xFFC8A165)),
+      (name: '抹茶', color: Color(0xFF8FA98F)),
+      (name: '雾蓝', color: Color(0xFF8FA8C8)),
+      (name: '灰紫', color: Color(0xFF9B8EC4)),
+      (name: '石板灰', color: Color(0xFF7A8699)),
+    ],
+  ),
+  (
+    title: '深邃',
+    items: [
+      (name: '酒红', color: Color(0xFF8E2A3C)),
+      (name: '藏青', color: Color(0xFF2B4C7E)),
+      (name: '墨绿', color: Color(0xFF2F5D50)),
+      (name: '深紫', color: Color(0xFF5B4B8A)),
+      (name: '炭灰', color: Color(0xFF4A4A52)),
+    ],
+  ),
+  (
+    title: '清透补充',
+    items: [
+      (name: '蜜桃', color: Color(0xFFFFAB91)),
+      (name: '薄荷', color: Color(0xFF7ED3B2)),
+      (name: '奶黄', color: Color(0xFFE8C766)),
+    ],
+  ),
+];
+
+/// Flattened list of all 35 theme color presets in display order.
+final List<ThemeColorPreset> allThemeColorPresets = List.unmodifiable([
+  for (final group in themeColorPresetGroups) ...group.items,
+]);
+
+/// Parses a `#RRGGBB` or `RRGGBB` string (case-insensitive) into an opaque
+/// [Color], or returns `null` if invalid.
+Color? parseHexColor(String input) {
+  final trimmed = input.trim();
+  final match = RegExp(r'^#?([0-9a-fA-F]{6})$').firstMatch(trimmed);
+  if (match == null) return null;
+  final rgb = int.parse(match.group(1)!, radix: 16);
+  return Color(0xFF000000 | rgb);
+}
+
+/// Formats [color] as uppercase `#RRGGBB`.
+String formatHexColor(Color color) {
+  final rgb = color.toARGB32() & 0x00FFFFFF;
+  return '#${rgb.toRadixString(16).padLeft(6, '0').toUpperCase()}';
+}
+
+class _ColorPickerResult {
+  const _ColorPickerResult({
+    required this.followBackground,
+    required this.color,
+  });
+
+  final bool followBackground;
+  final Color color;
+}
+
+class _ThemeColorPickerDialog extends StatefulWidget {
+  const _ThemeColorPickerDialog({
+    required this.title,
+    required this.cancelLabel,
+    required this.saveLabel,
+    required this.initialColor,
+    required this.initialFollowBackground,
+    required this.backgroundSeedColor,
+    required this.hasBackground,
+    required this.glassOpacity,
+  });
+
+  final String title;
+  final String cancelLabel;
+  final String saveLabel;
+  final Color initialColor;
+  final bool initialFollowBackground;
+  final Color backgroundSeedColor;
+  final bool hasBackground;
+  final double glassOpacity;
+
+  @override
+  State<_ThemeColorPickerDialog> createState() =>
+      _ThemeColorPickerDialogState();
+}
+
+class _ThemeColorPickerDialogState extends State<_ThemeColorPickerDialog> {
+  late Color _selected;
+  late bool _followBackground;
+  late final TextEditingController _hexController;
+  String? _hexError;
+
+  @override
+  void initState() {
+    super.initState();
+    _followBackground = widget.initialFollowBackground;
+    _selected = widget.initialColor;
+    _hexController = TextEditingController(
+      text: formatHexColor(
+        _followBackground ? widget.backgroundSeedColor : _selected,
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _hexController.dispose();
+    super.dispose();
+  }
+
+  String? _findPresetName(Color color) {
+    final argb = color.toARGB32();
+    for (final preset in allThemeColorPresets) {
+      if (preset.color.toARGB32() == argb) return preset.name;
+    }
+    return null;
+  }
+
+  void _selectPreset(Color color) {
+    final hex = formatHexColor(color);
+    setState(() {
+      _followBackground = false;
+      _selected = color;
+      _hexError = null;
+      _hexController.value = TextEditingValue(
+        text: hex,
+        selection: TextSelection.collapsed(offset: hex.length),
+      );
+    });
+  }
+
+  void _selectFollowBackground() {
+    final hex = formatHexColor(widget.backgroundSeedColor);
+    setState(() {
+      _followBackground = true;
+      _hexError = null;
+      _hexController.value = TextEditingValue(
+        text: hex,
+        selection: TextSelection.collapsed(offset: hex.length),
+      );
+    });
+  }
+
+  void _onHexChanged(String value) {
+    final parsed = parseHexColor(value);
+    setState(() {
+      _followBackground = false;
+      if (parsed != null) {
+        _selected = parsed;
+        _hexError = null;
+      } else {
+        _hexError = '请输入 6 位 HEX 色值，如 #B76E79';
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final glass = AppGlassTheme.of(context);
+    final brightness = theme.brightness;
+    final previewColor =
+        _followBackground ? widget.backgroundSeedColor : _selected;
+    final previewName = _followBackground
+        ? '跟随背景'
+        : (_findPresetName(_selected) ?? '自定义');
+    final previewHex = formatHexColor(previewColor);
+
+    final previewScheme = ColorScheme.fromSeed(
+      seedColor: previewColor,
+      brightness: brightness,
+      dynamicSchemeVariant: brightness == Brightness.dark
+          ? DynamicSchemeVariant.vibrant
+          : DynamicSchemeVariant.fidelity,
+    );
+    final previewTintedGlass = AppGlassTheme.fromScheme(
+      previewScheme,
+      brightness: brightness,
+      hasBackground: widget.hasBackground,
+      glassOpacity: widget.glassOpacity < 0.15 ? 0.28 : widget.glassOpacity,
+      material: GlassMaterial.tinted,
+      hideCardBorder: false,
+    );
+
+    final canSave = _followBackground || _hexError == null;
+    final maxDialogHeight =
+        (MediaQuery.sizeOf(context).height * 0.65).clamp(240.0, 500.0);
+
+    return AlertDialog(
+      title: Text(widget.title),
+      content: SizedBox(
+        width: 312,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxDialogHeight),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Live preview area: name, HEX, solid button sample, tinted glass card sample.
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: previewTintedGlass.canvasBase,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: scheme.outlineVariant.withValues(alpha: 0.45),
+                      width: 1,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: 24,
+                            height: 24,
+                            decoration: BoxDecoration(
+                              color: previewColor,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: scheme.onSurface.withValues(alpha: 0.25),
+                                width: 1,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              previewName,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                color: previewScheme.onSurface,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          Text(
+                            previewHex,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: previewScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              color: previewScheme.primary,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              '按钮样例',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: previewScheme.onPrimary,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 7,
+                              ),
+                              decoration: BoxDecoration(
+                                color: previewTintedGlass.glassSurface,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: previewTintedGlass.glassBorder,
+                                  width: 1,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.auto_awesome_rounded,
+                                    size: 14,
+                                    color: previewScheme.primary,
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Expanded(
+                                    child: Text(
+                                      '染色玻璃卡片',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: previewScheme.onSurface,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                // Follow background entry.
+                Material(
+                  color: _followBackground
+                      ? scheme.primary.withValues(alpha: 0.14)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(14),
+                  child: InkWell(
+                    key: const ValueKey('follow_background_option'),
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: _selectFollowBackground,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 9,
+                      ),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: _followBackground
+                              ? scheme.primary
+                              : (glass.controlBorder.a > 0.001
+                                  ? glass.controlBorder
+                                  : scheme.outlineVariant
+                                      .withValues(alpha: 0.5)),
+                          width: _followBackground ? 1.5 : 1,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 24,
+                            height: 24,
+                            decoration: BoxDecoration(
+                              color: widget.backgroundSeedColor,
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.wallpaper_rounded,
+                              size: 13,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  '跟随背景',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                Text(
+                                  '使用当前背景主题色 (${formatHexColor(widget.backgroundSeedColor)})',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    fontSize: 10.5,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(
+                            _followBackground
+                                ? Icons.check_circle_rounded
+                                : Icons.radio_button_unchecked_rounded,
+                            size: 19,
+                            color: _followBackground
+                                ? scheme.primary
+                                : scheme.onSurfaceVariant,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                // Custom HEX input field.
+                TextField(
+                  key: const ValueKey('hex_color_input'),
+                  controller: _hexController,
+                  textCapitalization: TextCapitalization.characters,
+                  decoration: InputDecoration(
+                    labelText: '自定义 HEX',
+                    hintText: '#B76E79',
+                    isDense: true,
+                    errorText: _hexError,
+                    prefixIcon: Padding(
+                      padding: const EdgeInsets.all(11),
+                      child: Container(
+                        width: 16,
+                        height: 16,
+                        decoration: BoxDecoration(
+                          color: previewColor,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: scheme.onSurface.withValues(alpha: 0.25),
+                            width: 1,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  onChanged: _onHexChanged,
+                ),
+                const SizedBox(height: 12),
+                // 35 presets in 4 groups, 5 columns each.
+                for (var g = 0; g < themeColorPresetGroups.length; g++) ...[
+                  if (g > 0) const SizedBox(height: 12),
+                  Text(
+                    themeColorPresetGroups[g].title,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  GridView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: themeColorPresetGroups[g].items.length,
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 5,
+                      mainAxisSpacing: 10,
+                      crossAxisSpacing: 10,
+                      childAspectRatio: 1,
+                    ),
+                    itemBuilder: (context, idx) {
+                      final preset = themeColorPresetGroups[g].items[idx];
+                      final isSelected = !_followBackground &&
+                          _selected.toARGB32() == preset.color.toARGB32();
+                      final checkColor = ThemeData.estimateBrightnessForColor(
+                                preset.color,
+                              ) ==
+                              Brightness.dark
+                          ? Colors.white
+                          : Colors.black87;
+                      return Tooltip(
+                        message:
+                            '${preset.name} ${formatHexColor(preset.color)}',
+                        child: Semantics(
+                          button: true,
+                          selected: isSelected,
+                          label: preset.name,
+                          child: GestureDetector(
+                            key: ValueKey('preset_color_${preset.name}'),
+                            onTap: () => _selectPreset(preset.color),
+                            child: Center(
+                              child: Container(
+                                width: 40,
+                                height: 40,
+                                decoration: BoxDecoration(
+                                  color: preset.color,
+                                  shape: BoxShape.circle,
+                                  border: isSelected
+                                      ? Border.all(
+                                          color: scheme.onSurface,
+                                          width: 3,
+                                        )
+                                      : Border.all(
+                                          color: scheme.outlineVariant
+                                              .withValues(alpha: 0.4),
+                                          width: 1,
+                                        ),
+                                ),
+                                child: isSelected
+                                    ? Icon(
+                                        Icons.check_rounded,
+                                        size: 18,
+                                        color: checkColor,
+                                      )
+                                    : null,
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(widget.cancelLabel),
+        ),
+        FilledButton(
+          onPressed: canSave
+              ? () => Navigator.pop(
+                    context,
+                    _ColorPickerResult(
+                      followBackground: _followBackground,
+                      color: _selected,
+                    ),
+                  )
+              : null,
+          child: Text(widget.saveLabel),
+        ),
+      ],
     );
   }
 }

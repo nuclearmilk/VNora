@@ -988,7 +988,7 @@ class _ImageSearchHistorySheet extends ConsumerWidget {
         color: scheme.surface.withValues(alpha: glass.isLight ? 0.96 : 0.94),
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
         border: Border(
-          top: BorderSide(color: glass.glassBorder, width: 1),
+          top: BorderSide(color: glass.controlBorder, width: 1),
         ),
       ),
       child: Column(

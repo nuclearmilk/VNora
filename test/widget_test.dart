@@ -289,8 +289,17 @@ void main() {
         glassOpacity: 0.0,
       ).extension<AppGlassTheme>()!;
       expect(zeroGlass.glassSurface, Colors.transparent);
-      expect(zeroGlass.glassBorder, Colors.transparent);
-      expect(zeroGlass.hairlineDivider, Colors.transparent);
+      expect(zeroGlass.glassBorder.a, greaterThan(0.0));
+      expect(zeroGlass.hairlineDivider.a, greaterThan(0.0));
+
+      final zeroGlassHiddenBorder = AppTheme.light(
+        seedColor: const Color(0xFF3B82F6),
+        glassOpacity: 0.0,
+        hideCardBorder: true,
+      ).extension<AppGlassTheme>()!;
+      expect(zeroGlassHiddenBorder.glassSurface, Colors.transparent);
+      expect(zeroGlassHiddenBorder.glassBorder, Colors.transparent);
+      expect(zeroGlassHiddenBorder.hairlineDivider.a, greaterThan(0.0));
     });
 
     test('ThemeNotifier persists auroraFlow and glassOpacity preferences',

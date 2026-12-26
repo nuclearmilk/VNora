@@ -125,7 +125,7 @@ class _CrossSearchSheetState extends ConsumerState<CrossSearchSheet> {
         color: scheme.surface.withValues(alpha: glass.isLight ? 0.96 : 0.94),
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
         border: Border(
-          top: BorderSide(color: glass.glassBorder, width: 1),
+          top: BorderSide(color: glass.controlBorder, width: 1),
         ),
       ),
       child: SafeArea(
@@ -333,8 +333,8 @@ class _SiteChip extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(14),
-            border: glass.glassBorder.a > 0.001
-                ? Border.all(color: glass.glassBorder, width: 1)
+            border: glass.controlBorder.a > 0.001
+                ? Border.all(color: glass.controlBorder, width: 1)
                 : null,
           ),
           child: Row(
@@ -401,7 +401,7 @@ class _CandidateTitleChip extends StatelessWidget {
             border: Border.all(
               color: selected
                   ? scheme.primary.withValues(alpha: 0.6)
-                  : glass.glassBorder,
+                  : glass.controlBorder,
               width: 1,
             ),
           ),
