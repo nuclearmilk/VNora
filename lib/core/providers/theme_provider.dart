@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -176,6 +177,7 @@ class ThemeSettings {
     this.backgroundId = 'none',
     this.blurNsfw = true,
     this.customBackgroundPath,
+    this.customBackgroundHistory = const [],
     this.titleDisplay = TitleDisplayMode.romanized,
     this.startupPage = StartupPage.home,
     this.useCustomSeedColor = false,
@@ -216,6 +218,10 @@ class ThemeSettings {
   /// Absolute path to a user-picked background image (only meaningful when
   /// [backgroundId] is `custom`).
   final String? customBackgroundPath;
+
+  /// Persisted history of saved custom background image paths (newest first),
+  /// allowing quick switching and individual deletion.
+  final List<String> customBackgroundHistory;
 
   /// Whether VN titles are shown romanized or in the original script.
   final TitleDisplayMode titleDisplay;
@@ -330,6 +336,8 @@ class ThemeSettings {
     String? backgroundId,
     bool? blurNsfw,
     String? customBackgroundPath,
+    bool clearCustomBackgroundPath = false,
+    List<String>? customBackgroundHistory,
     TitleDisplayMode? titleDisplay,
     StartupPage? startupPage,
     bool? useCustomSeedColor,
@@ -363,8 +371,11 @@ class ThemeSettings {
       mode: mode ?? this.mode,
       backgroundId: backgroundId ?? this.backgroundId,
       blurNsfw: blurNsfw ?? this.blurNsfw,
-      customBackgroundPath:
-          customBackgroundPath ?? this.customBackgroundPath,
+      customBackgroundPath: clearCustomBackgroundPath
+          ? null
+          : (customBackgroundPath ?? this.customBackgroundPath),
+      customBackgroundHistory:
+          customBackgroundHistory ?? this.customBackgroundHistory,
       titleDisplay: titleDisplay ?? this.titleDisplay,
       startupPage: startupPage ?? this.startupPage,
       useCustomSeedColor: useCustomSeedColor ?? this.useCustomSeedColor,
@@ -410,6 +421,7 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
   static const _keyBg = 'theme_background';
   static const _keyBlur = 'theme_blur_nsfw';
   static const _keyCustomBg = 'theme_custom_bg_path';
+  static const _keyCustomBgHistory = 'theme_custom_bg_history';
   static const _keyTitleDisplay = 'theme_title_display';
   static const _keyStartupPage = 'startup_page';
   static const _keyUseCustomSeed = 'theme_use_custom_seed';
@@ -444,6 +456,7 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     final bgId = prefs.getString(_keyBg);
     final blur = prefs.getBool(_keyBlur);
     final customBg = prefs.getString(_keyCustomBg);
+    final rawCustomBgHistory = prefs.getStringList(_keyCustomBgHistory);
     final titleStr = prefs.getString(_keyTitleDisplay);
     final startupStr = prefs.getString(_keyStartupPage);
     final useCustomSeed = prefs.getBool(_keyUseCustomSeed);
@@ -484,6 +497,10 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
       backgroundId: (bgId == null || bgId == 'angel') ? 'none' : bgId,
       blurNsfw: blur ?? true,
       customBackgroundPath: customBg,
+      customBackgroundHistory: _parseCustomBackgroundHistory(
+        rawCustomBgHistory,
+        customBg,
+      ),
       titleDisplay: switch (titleStr) {
         'japanese' => TitleDisplayMode.japanese,
         'chinese' => TitleDisplayMode.chinese,
@@ -527,6 +544,26 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
       vnCardColumns: _normalizeVnCardColumns(vnCardColumns),
       translationEngine: TranslationEngine.fromKey(translationEngineStr),
     );
+  }
+
+  static List<String> _parseCustomBackgroundHistory(
+    List<String>? raw,
+    String? activeCustomBg,
+  ) {
+    final result = <String>[];
+    if (raw != null) {
+      for (final path in raw) {
+        if (path.isNotEmpty && !result.contains(path)) {
+          result.add(path);
+        }
+      }
+    }
+    if (activeCustomBg != null &&
+        activeCustomBg.isNotEmpty &&
+        !result.contains(activeCustomBg)) {
+      result.insert(0, activeCustomBg);
+    }
+    return List<String>.unmodifiable(result);
   }
 
   static int _normalizeVnCardColumns(int? value) {
@@ -631,17 +668,118 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     await _prefs.setBool(_keyUseCustomSeed, false);
   }
 
-  /// Copies a user-picked background image into documents storage and enables it.
-  Future<void> setCustomBackground(File sourceFile) async {
-    final dir = await AppBackgrounds.customBackgroundsDir();
-    final destPath = '$dir/custom_bg${_ext(sourceFile.path)}';
+  /// Copies a user-picked background image into documents storage under a
+  /// unique filename, records it in [ThemeSettings.customBackgroundHistory],
+  /// and activates it as the current background.
+  Future<void> setCustomBackground(
+    File sourceFile, {
+    Directory? targetDir,
+  }) async {
+    final dirPath = targetDir?.path ?? await AppBackgrounds.customBackgroundsDir();
+    final dir = Directory(dirPath);
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    final ext = _ext(sourceFile.path);
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    var destPath = '$dirPath/custom_bg_$stamp$ext';
+    var suffix = 1;
+    while (await File(destPath).exists()) {
+      destPath = '$dirPath/custom_bg_${stamp}_$suffix$ext';
+      suffix++;
+    }
     await sourceFile.copy(destPath);
+    final nextHistory = List<String>.unmodifiable([
+      destPath,
+      ...state.customBackgroundHistory.where((p) => p != destPath),
+    ]);
     state = state.copyWith(
       backgroundId: 'custom',
       customBackgroundPath: destPath,
+      customBackgroundHistory: nextHistory,
     );
     await _prefs.setString(_keyBg, 'custom');
     await _prefs.setString(_keyCustomBg, destPath);
+    await _prefs.setStringList(_keyCustomBgHistory, nextHistory);
+  }
+
+  /// Switches the active background to a previously saved custom image [path]
+  /// without disturbing the user's theme color override or history order.
+  Future<void> selectCustomBackground(String path) async {
+    if (path.isEmpty) return;
+    final nextHistory = state.customBackgroundHistory.contains(path)
+        ? state.customBackgroundHistory
+        : List<String>.unmodifiable([path, ...state.customBackgroundHistory]);
+    state = state.copyWith(
+      backgroundId: 'custom',
+      customBackgroundPath: path,
+      customBackgroundHistory: nextHistory,
+    );
+    await _prefs.setString(_keyBg, 'custom');
+    await _prefs.setString(_keyCustomBg, path);
+    await _prefs.setStringList(_keyCustomBgHistory, nextHistory);
+  }
+
+  /// Removes a single saved custom background image record [path] and deletes
+  /// its copied file on disk. If [path] is currently active, switches to the
+  /// next remaining saved image, or falls back to the default background when
+  /// no saved images remain.
+  Future<void> removeCustomBackground(String path) async {
+    if (path.isEmpty) return;
+    final nextHistory = List<String>.unmodifiable(
+      state.customBackgroundHistory.where((p) => p != path),
+    );
+    final wasActiveCustom =
+        state.backgroundId == 'custom' && state.customBackgroundPath == path;
+    final wasStoredCustom = state.customBackgroundPath == path;
+
+    if (wasActiveCustom) {
+      if (nextHistory.isNotEmpty) {
+        final fallback = nextHistory.first;
+        state = state.copyWith(
+          backgroundId: 'custom',
+          customBackgroundPath: fallback,
+          customBackgroundHistory: nextHistory,
+        );
+        await _prefs.setString(_keyBg, 'custom');
+        await _prefs.setString(_keyCustomBg, fallback);
+      } else {
+        state = state.copyWith(
+          backgroundId: 'none',
+          clearCustomBackgroundPath: true,
+          customBackgroundHistory: nextHistory,
+        );
+        await _prefs.setString(_keyBg, 'none');
+        await _prefs.remove(_keyCustomBg);
+      }
+    } else if (wasStoredCustom) {
+      if (nextHistory.isNotEmpty) {
+        final fallback = nextHistory.first;
+        state = state.copyWith(
+          customBackgroundPath: fallback,
+          customBackgroundHistory: nextHistory,
+        );
+        await _prefs.setString(_keyCustomBg, fallback);
+      } else {
+        state = state.copyWith(
+          clearCustomBackgroundPath: true,
+          customBackgroundHistory: nextHistory,
+        );
+        await _prefs.remove(_keyCustomBg);
+      }
+    } else {
+      state = state.copyWith(customBackgroundHistory: nextHistory);
+    }
+
+    await _prefs.setStringList(_keyCustomBgHistory, nextHistory);
+
+    try {
+      await FileImage(File(path)).evict();
+    } catch (_) {}
+    try {
+      final file = File(path);
+      if (await file.exists()) await file.delete();
+    } catch (_) {}
   }
 
   /// Copies a user-picked avatar image into documents storage, removes any
@@ -885,8 +1023,12 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
   }
 
   String _ext(String path) {
+    final slash = math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
     final dot = path.lastIndexOf('.');
-    return dot >= 0 ? path.substring(dot) : '.jpg';
+    if (dot > slash && dot < path.length - 1 && path.length - dot <= 10) {
+      return path.substring(dot);
+    }
+    return '.jpg';
   }
 }
 
