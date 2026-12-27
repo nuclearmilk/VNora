@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/providers/theme_provider.dart';
 import '../core/theme/app_backgrounds.dart';
 import '../core/theme/app_theme.dart';
+import 'background_particles.dart';
 
 /// Paints the application's continuous backdrop behind all routes:
 /// - In plain theme mode: Daylight Monet (`#E9EFFA`) for light mode, or
@@ -116,9 +117,15 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
           customBackgroundPath: s.customBackgroundPath,
           auroraEnabled: s.auroraFlow,
           rainGlassEnabled: s.rainGlassEnabled,
+          sakuraEnabled: s.sakuraEnabled,
+          snowEnabled: s.snowEnabled,
           auroraIntensity: s.auroraIntensity,
           rainIntensity: s.rainIntensity,
           rainFog: s.rainFog,
+          sakuraIntensity: s.sakuraIntensity,
+          sakuraSpeed: s.sakuraSpeed,
+          snowIntensity: s.snowIntensity,
+          snowSpeed: s.snowSpeed,
           mode: s.mode,
         ),
       ),
@@ -208,6 +215,28 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
           )
         else
           Positioned.fill(child: composedBackdrop),
+        if (bgSlice.snowEnabled)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: SnowBackdrop(
+                intensity: bgSlice.snowIntensity,
+                speed: bgSlice.snowSpeed,
+                isDark: isDark,
+                disableAnimations: disableAnimations,
+              ),
+            ),
+          ),
+        if (bgSlice.sakuraEnabled)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: SakuraBackdrop(
+                intensity: bgSlice.sakuraIntensity,
+                speed: bgSlice.sakuraSpeed,
+                isDark: isDark,
+                disableAnimations: disableAnimations,
+              ),
+            ),
+          ),
         widget.child,
       ],
     );

@@ -133,6 +133,49 @@ void main() {
       expect(reloaded.state.multiBackgroundEffects, isFalse);
       expect(reloaded.state.activeBackgroundEffects, hasLength(1));
     });
+
+    test('persists sakura and snow effects, density, speed, and clamping',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final notifier = ThemeNotifier(prefs);
+
+      expect(notifier.state.sakuraEnabled, isFalse);
+      expect(notifier.state.snowEnabled, isFalse);
+      expect(notifier.state.sakuraIntensity, closeTo(0.62, 0.001));
+      expect(notifier.state.sakuraSpeed, closeTo(0.55, 0.001));
+      expect(notifier.state.snowIntensity, closeTo(0.65, 0.001));
+      expect(notifier.state.snowSpeed, closeTo(0.50, 0.001));
+
+      await notifier.setMultiBackgroundEffects(true);
+      await notifier.toggleBackgroundEffect(BackgroundEffect.sakura);
+      await notifier.toggleBackgroundEffect(BackgroundEffect.snow);
+
+      // Clamping checks.
+      await notifier.setSakuraIntensity(0.0);
+      expect(notifier.state.sakuraIntensity, closeTo(0.15, 0.001));
+      await notifier.setSakuraIntensity(2.0);
+      expect(notifier.state.sakuraIntensity, closeTo(1.0, 0.001));
+      await notifier.setSakuraSpeed(0.0);
+      expect(notifier.state.sakuraSpeed, closeTo(0.25, 0.001));
+      await notifier.setSnowIntensity(0.0);
+      expect(notifier.state.snowIntensity, closeTo(0.15, 0.001));
+      await notifier.setSnowSpeed(2.0);
+      expect(notifier.state.snowSpeed, closeTo(1.0, 0.001));
+
+      await notifier.setSakuraIntensity(0.82);
+      await notifier.setSakuraSpeed(0.70);
+      await notifier.setSnowIntensity(0.45);
+      await notifier.setSnowSpeed(0.40);
+
+      final reloaded = ThemeNotifier(prefs);
+      expect(reloaded.state.sakuraEnabled, isTrue);
+      expect(reloaded.state.snowEnabled, isTrue);
+      expect(reloaded.state.sakuraIntensity, closeTo(0.82, 0.001));
+      expect(reloaded.state.sakuraSpeed, closeTo(0.70, 0.001));
+      expect(reloaded.state.snowIntensity, closeTo(0.45, 0.001));
+      expect(reloaded.state.snowSpeed, closeTo(0.40, 0.001));
+    });
   });
 
   group('SettingsPage BackgroundEffect UI', () {
@@ -191,7 +234,33 @@ void main() {
       expect(find.text('雨量强度'), findsOneWidget);
       expect(find.text('玻璃雾气'), findsOneWidget);
 
-      // Turn on 多效果共存 and also enable 弥散流光 via FilterChip.
+      // Switch to 樱花飘落 in single-select mode.
+      await tester.ensureVisible(find.text('樱花飘落'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('樱花飘落'));
+      await tester.pumpAndSettle();
+
+      expect(
+        container.read(themeNotifierProvider).backgroundEffect,
+        BackgroundEffect.sakura,
+      );
+      expect(find.text('花瓣密度'), findsOneWidget);
+      expect(find.text('樱花飘速'), findsOneWidget);
+
+      // Switch to 雪花飘落 in single-select mode.
+      await tester.ensureVisible(find.text('雪花飘落'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('雪花飘落'));
+      await tester.pumpAndSettle();
+
+      expect(
+        container.read(themeNotifierProvider).backgroundEffect,
+        BackgroundEffect.snow,
+      );
+      expect(find.text('雪花密度'), findsOneWidget);
+      expect(find.text('雪花飘速'), findsOneWidget);
+
+      // Turn on 多效果共存 and also enable 弥散流光 & 雨滴玻璃 via FilterChip.
       await tester.ensureVisible(find.text('多效果共存'));
       await tester.pumpAndSettle();
       final multiSwitch = find.descendant(
@@ -208,33 +277,42 @@ void main() {
         container.read(themeNotifierProvider).multiBackgroundEffects,
         isTrue,
       );
-      expect(find.byType(FilterChip), findsNWidgets(2));
+      expect(find.byType(FilterChip), findsNWidgets(4));
 
-      await tester.drag(find.byType(Scrollable).first, const Offset(0, 140));
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, 180));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilterChip, '弥散流光'));
       await tester.pumpAndSettle();
 
       final s = container.read(themeNotifierProvider);
       expect(s.auroraFlow, isTrue);
-      expect(s.rainGlassEnabled, isTrue);
-      expect(find.text('已叠加：弥散流光 · 雨滴玻璃'), findsOneWidget);
+      expect(s.snowEnabled, isTrue);
+      expect(find.text('已叠加：弥散流光 · 雪花飘落'), findsOneWidget);
       expect(find.text('弥散流光强度'), findsOneWidget);
-      expect(find.text('雨量强度'), findsOneWidget);
-      expect(find.text('玻璃雾气'), findsOneWidget);
+      expect(find.text('雪花密度'), findsOneWidget);
+      expect(find.text('雪花飘速'), findsOneWidget);
     });
   });
 
   group('ThemedBackground Rain Glass & multi-effect rendering', () {
     testWidgets(
-        'renders coexisting aurora + rainGlass cleanly and transitions back to none without leaks',
+        'renders coexisting aurora + rainGlass + snow + sakura cleanly and transitions back to none without leaks',
         (tester) async {
       SharedPreferences.setMockInitialValues({
         'theme_multi_background_effects': true,
-        'theme_active_background_effects': ['aurora', 'rainGlass'],
+        'theme_active_background_effects': [
+          'aurora',
+          'rainGlass',
+          'sakura',
+          'snow',
+        ],
         'theme_aurora_intensity': 0.65,
         'theme_rain_intensity': 0.72,
         'theme_rain_fog': 0.55,
+        'theme_sakura_intensity': 0.68,
+        'theme_sakura_speed': 0.60,
+        'theme_snow_intensity': 0.75,
+        'theme_snow_speed': 0.50,
       });
       final prefs = await SharedPreferences.getInstance();
       late ProviderContainer container;
@@ -255,7 +333,7 @@ void main() {
                 ),
                 home: const ThemedBackground(
                   child: Scaffold(
-                    body: Center(child: Text('VNora Multi-Effect Rain Test')),
+                    body: Center(child: Text('VNora Multi-Effect Test')),
                   ),
                 ),
               );
@@ -264,17 +342,17 @@ void main() {
         ),
       );
 
-      // Pump several animation frames with both aurora & rainGlass active.
+      // Pump several animation frames with all 4 effects active.
       await tester.pump(const Duration(milliseconds: 50));
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.text('VNora Multi-Effect Rain Test'), findsOneWidget);
+      expect(find.text('VNora Multi-Effect Test'), findsOneWidget);
 
       // Switch to none and ensure tickers dispose cleanly.
       await container
           .read(themeNotifierProvider.notifier)
           .setBackgroundEffect(BackgroundEffect.none);
       await tester.pumpAndSettle();
-      expect(find.text('VNora Multi-Effect Rain Test'), findsOneWidget);
+      expect(find.text('VNora Multi-Effect Test'), findsOneWidget);
     });
   });
 
