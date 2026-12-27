@@ -65,8 +65,9 @@ enum BackgroundEffect {
   none('none', '关闭', '仅显示静态主题底色或壁纸'),
   aurora('aurora', '弥散流光', '在磨砂玻璃卡片底层呈现动态弥散光晕'),
   rainGlass('rainGlass', '雨滴玻璃', 'GPU 着色器实时模拟雨滴积累、滑落与雾气折射'),
-  sakura('sakura', '樱花飘落', '层叠景深樱瓣随风翻滚飘落，日夜双色柔和通透'),
-  snow('snow', '雪花飘落', '多景深细雪与六角冰晶轻柔坠落，适配明暗背景');
+  sakura('sakura', '樱花飘落', '修长樱瓣带花脉随风翻滚飘落，日夜柔和通透'),
+  snow('snow', '雪花飘落', '多景深细雪与六角冰晶轻柔坠落，适配明暗背景'),
+  feather('feather', '羽毛飘落', '轻盈白羽随空气钟摆滑翔飘落，自带细腻羽丝纹理');
 
   const BackgroundEffect(this.key, this.label, this.description);
   final String key;
@@ -79,6 +80,7 @@ enum BackgroundEffect {
     rainGlass,
     sakura,
     snow,
+    feather,
   ];
 
   bool get isConcrete => this != BackgroundEffect.none;
@@ -230,6 +232,8 @@ class ThemeSettings {
     this.sakuraSpeed = 0.55,
     this.snowIntensity = 0.65,
     this.snowSpeed = 0.50,
+    this.featherIntensity = 0.55,
+    this.featherSpeed = 0.45,
     this.glassOpacity = 0.54,
     this.glassMaterial = GlassMaterial.frosted,
     this.hideCardBorder = false,
@@ -310,6 +314,12 @@ class ThemeSettings {
   /// Falling and breeze speed (0.25 - 1.0) when [BackgroundEffect.snow] is active.
   final double snowSpeed;
 
+  /// Feather density (0.15 - 1.0) when [BackgroundEffect.feather] is active.
+  final double featherIntensity;
+
+  /// Gliding fall speed (0.25 - 1.0) when [BackgroundEffect.feather] is active.
+  final double featherSpeed;
+
   /// Whether a specific concrete [effect] is currently active.
   bool hasBackgroundEffect(BackgroundEffect effect) =>
       effect.isConcrete && activeBackgroundEffects.contains(effect);
@@ -341,6 +351,10 @@ class ThemeSettings {
   /// Whether the falling snowflakes backdrop is currently active.
   bool get snowEnabled =>
       activeBackgroundEffects.contains(BackgroundEffect.snow);
+
+  /// Whether the falling feathers backdrop is currently active.
+  bool get featherEnabled =>
+      activeBackgroundEffects.contains(BackgroundEffect.feather);
 
   /// Opacity (0.0 - 0.90) of frosted glass section cards.
   final double glassOpacity;
@@ -462,6 +476,8 @@ class ThemeSettings {
     double? sakuraSpeed,
     double? snowIntensity,
     double? snowSpeed,
+    double? featherIntensity,
+    double? featherSpeed,
     double? glassOpacity,
     GlassMaterial? glassMaterial,
     bool? hideCardBorder,
@@ -526,6 +542,8 @@ class ThemeSettings {
       sakuraSpeed: sakuraSpeed ?? this.sakuraSpeed,
       snowIntensity: snowIntensity ?? this.snowIntensity,
       snowSpeed: snowSpeed ?? this.snowSpeed,
+      featherIntensity: featherIntensity ?? this.featherIntensity,
+      featherSpeed: featherSpeed ?? this.featherSpeed,
       glassOpacity: glassOpacity ?? this.glassOpacity,
       glassMaterial: glassMaterial ?? this.glassMaterial,
       hideCardBorder: hideCardBorder ?? this.hideCardBorder,
@@ -583,6 +601,8 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
   static const _keySakuraSpeed = 'theme_sakura_speed';
   static const _keySnowIntensity = 'theme_snow_intensity';
   static const _keySnowSpeed = 'theme_snow_speed';
+  static const _keyFeatherIntensity = 'theme_feather_intensity';
+  static const _keyFeatherSpeed = 'theme_feather_speed';
   static const _keyGlassOpacity = 'theme_glass_opacity';
   static const _keyGlassMaterial = 'theme_glass_material';
   static const _keyHideCardBorder = 'theme_hide_card_border';
@@ -630,6 +650,8 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     final sakuraSpeed = prefs.getDouble(_keySakuraSpeed);
     final snowIntensity = prefs.getDouble(_keySnowIntensity);
     final snowSpeed = prefs.getDouble(_keySnowSpeed);
+    final featherIntensity = prefs.getDouble(_keyFeatherIntensity);
+    final featherSpeed = prefs.getDouble(_keyFeatherSpeed);
     final glassOpacity = prefs.getDouble(_keyGlassOpacity);
     final glassMaterialStr = prefs.getString(_keyGlassMaterial);
     final hideCardBorder = prefs.getBool(_keyHideCardBorder);
@@ -715,6 +737,8 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
       sakuraSpeed: (sakuraSpeed ?? 0.55).clamp(0.25, 1.0),
       snowIntensity: (snowIntensity ?? 0.65).clamp(0.15, 1.0),
       snowSpeed: (snowSpeed ?? 0.50).clamp(0.25, 1.0),
+      featherIntensity: (featherIntensity ?? 0.55).clamp(0.15, 1.0),
+      featherSpeed: (featherSpeed ?? 0.45).clamp(0.25, 1.0),
       glassOpacity: (glassOpacity ?? 0.54).clamp(0.0, 0.90),
       glassMaterial: switch (glassMaterialStr) {
         'tinted' => GlassMaterial.tinted,
@@ -1205,6 +1229,22 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     state = state.copyWith(snowSpeed: clamped);
     if (persist) {
       await _prefs.setDouble(_keySnowSpeed, clamped);
+    }
+  }
+
+  Future<void> setFeatherIntensity(double value, {bool persist = true}) async {
+    final clamped = value.clamp(0.15, 1.0);
+    state = state.copyWith(featherIntensity: clamped);
+    if (persist) {
+      await _prefs.setDouble(_keyFeatherIntensity, clamped);
+    }
+  }
+
+  Future<void> setFeatherSpeed(double value, {bool persist = true}) async {
+    final clamped = value.clamp(0.25, 1.0);
+    state = state.copyWith(featherSpeed: clamped);
+    if (persist) {
+      await _prefs.setDouble(_keyFeatherSpeed, clamped);
     }
   }
 

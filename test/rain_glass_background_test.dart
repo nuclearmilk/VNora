@@ -134,7 +134,8 @@ void main() {
       expect(reloaded.state.activeBackgroundEffects, hasLength(1));
     });
 
-    test('persists sakura and snow effects, density, speed, and clamping',
+    test(
+        'persists sakura, snow, and feather effects, density, speed, and clamping',
         () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
@@ -142,14 +143,18 @@ void main() {
 
       expect(notifier.state.sakuraEnabled, isFalse);
       expect(notifier.state.snowEnabled, isFalse);
+      expect(notifier.state.featherEnabled, isFalse);
       expect(notifier.state.sakuraIntensity, closeTo(0.62, 0.001));
       expect(notifier.state.sakuraSpeed, closeTo(0.55, 0.001));
       expect(notifier.state.snowIntensity, closeTo(0.65, 0.001));
       expect(notifier.state.snowSpeed, closeTo(0.50, 0.001));
+      expect(notifier.state.featherIntensity, closeTo(0.55, 0.001));
+      expect(notifier.state.featherSpeed, closeTo(0.45, 0.001));
 
       await notifier.setMultiBackgroundEffects(true);
       await notifier.toggleBackgroundEffect(BackgroundEffect.sakura);
       await notifier.toggleBackgroundEffect(BackgroundEffect.snow);
+      await notifier.toggleBackgroundEffect(BackgroundEffect.feather);
 
       // Clamping checks.
       await notifier.setSakuraIntensity(0.0);
@@ -162,19 +167,28 @@ void main() {
       expect(notifier.state.snowIntensity, closeTo(0.15, 0.001));
       await notifier.setSnowSpeed(2.0);
       expect(notifier.state.snowSpeed, closeTo(1.0, 0.001));
+      await notifier.setFeatherIntensity(0.0);
+      expect(notifier.state.featherIntensity, closeTo(0.15, 0.001));
+      await notifier.setFeatherSpeed(2.0);
+      expect(notifier.state.featherSpeed, closeTo(1.0, 0.001));
 
       await notifier.setSakuraIntensity(0.82);
       await notifier.setSakuraSpeed(0.70);
       await notifier.setSnowIntensity(0.45);
       await notifier.setSnowSpeed(0.40);
+      await notifier.setFeatherIntensity(0.72);
+      await notifier.setFeatherSpeed(0.35);
 
       final reloaded = ThemeNotifier(prefs);
       expect(reloaded.state.sakuraEnabled, isTrue);
       expect(reloaded.state.snowEnabled, isTrue);
+      expect(reloaded.state.featherEnabled, isTrue);
       expect(reloaded.state.sakuraIntensity, closeTo(0.82, 0.001));
       expect(reloaded.state.sakuraSpeed, closeTo(0.70, 0.001));
       expect(reloaded.state.snowIntensity, closeTo(0.45, 0.001));
       expect(reloaded.state.snowSpeed, closeTo(0.40, 0.001));
+      expect(reloaded.state.featherIntensity, closeTo(0.72, 0.001));
+      expect(reloaded.state.featherSpeed, closeTo(0.35, 0.001));
     });
   });
 
@@ -260,7 +274,20 @@ void main() {
       expect(find.text('雪花密度'), findsOneWidget);
       expect(find.text('雪花飘速'), findsOneWidget);
 
-      // Turn on 多效果共存 and also enable 弥散流光 & 雨滴玻璃 via FilterChip.
+      // Switch to 羽毛飘落 in single-select mode.
+      await tester.ensureVisible(find.text('羽毛飘落'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('羽毛飘落'));
+      await tester.pumpAndSettle();
+
+      expect(
+        container.read(themeNotifierProvider).backgroundEffect,
+        BackgroundEffect.feather,
+      );
+      expect(find.text('羽毛密度'), findsOneWidget);
+      expect(find.text('羽毛飘速'), findsOneWidget);
+
+      // Turn on 多效果共存 and also enable 弥散流光 via FilterChip.
       await tester.ensureVisible(find.text('多效果共存'));
       await tester.pumpAndSettle();
       final multiSwitch = find.descendant(
@@ -277,7 +304,7 @@ void main() {
         container.read(themeNotifierProvider).multiBackgroundEffects,
         isTrue,
       );
-      expect(find.byType(FilterChip), findsNWidgets(4));
+      expect(find.byType(FilterChip), findsNWidgets(5));
 
       await tester.drag(find.byType(Scrollable).first, const Offset(0, 180));
       await tester.pumpAndSettle();
@@ -286,17 +313,17 @@ void main() {
 
       final s = container.read(themeNotifierProvider);
       expect(s.auroraFlow, isTrue);
-      expect(s.snowEnabled, isTrue);
-      expect(find.text('已叠加：弥散流光 · 雪花飘落'), findsOneWidget);
+      expect(s.featherEnabled, isTrue);
+      expect(find.text('已叠加：弥散流光 · 羽毛飘落'), findsOneWidget);
       expect(find.text('弥散流光强度'), findsOneWidget);
-      expect(find.text('雪花密度'), findsOneWidget);
-      expect(find.text('雪花飘速'), findsOneWidget);
+      expect(find.text('羽毛密度'), findsOneWidget);
+      expect(find.text('羽毛飘速'), findsOneWidget);
     });
   });
 
   group('ThemedBackground Rain Glass & multi-effect rendering', () {
     testWidgets(
-        'renders coexisting aurora + rainGlass + snow + sakura cleanly and transitions back to none without leaks',
+        'renders coexisting aurora + rainGlass + snow + sakura + feather cleanly and transitions back to none without leaks',
         (tester) async {
       SharedPreferences.setMockInitialValues({
         'theme_multi_background_effects': true,
@@ -305,6 +332,7 @@ void main() {
           'rainGlass',
           'sakura',
           'snow',
+          'feather',
         ],
         'theme_aurora_intensity': 0.65,
         'theme_rain_intensity': 0.72,
@@ -313,6 +341,8 @@ void main() {
         'theme_sakura_speed': 0.60,
         'theme_snow_intensity': 0.75,
         'theme_snow_speed': 0.50,
+        'theme_feather_intensity': 0.60,
+        'theme_feather_speed': 0.45,
       });
       final prefs = await SharedPreferences.getInstance();
       late ProviderContainer container;
@@ -342,7 +372,7 @@ void main() {
         ),
       );
 
-      // Pump several animation frames with all 4 effects active.
+      // Pump several animation frames with all 5 effects active.
       await tester.pump(const Duration(milliseconds: 50));
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('VNora Multi-Effect Test'), findsOneWidget);

@@ -119,6 +119,7 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
           rainGlassEnabled: s.rainGlassEnabled,
           sakuraEnabled: s.sakuraEnabled,
           snowEnabled: s.snowEnabled,
+          featherEnabled: s.featherEnabled,
           auroraIntensity: s.auroraIntensity,
           rainIntensity: s.rainIntensity,
           rainFog: s.rainFog,
@@ -126,6 +127,8 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
           sakuraSpeed: s.sakuraSpeed,
           snowIntensity: s.snowIntensity,
           snowSpeed: s.snowSpeed,
+          featherIntensity: s.featherIntensity,
+          featherSpeed: s.featherSpeed,
           mode: s.mode,
         ),
       ),
@@ -232,6 +235,17 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
               child: SakuraBackdrop(
                 intensity: bgSlice.sakuraIntensity,
                 speed: bgSlice.sakuraSpeed,
+                isDark: isDark,
+                disableAnimations: disableAnimations,
+              ),
+            ),
+          ),
+        if (bgSlice.featherEnabled)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: FeatherBackdrop(
+                intensity: bgSlice.featherIntensity,
+                speed: bgSlice.featherSpeed,
                 isDark: isDark,
                 disableAnimations: disableAnimations,
               ),
