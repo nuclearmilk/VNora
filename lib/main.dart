@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -12,6 +14,58 @@ import 'core/constants/app_constants.dart';
 import 'core/models/user_info.dart';
 import 'core/providers/cache_utils.dart';
 import 'core/providers/prefs_provider.dart';
+import 'core/services/startup_theme_sync.dart';
+
+/// Pre-decodes the active custom wallpaper into [PaintingBinding.instance.imageCache]
+/// before `runApp` so the Android native splash stays solidly white (day mode)
+/// or black (night mode) during decoding and Flutter's very first frame renders
+/// with the wallpaper already ready (`wasSynchronouslyLoaded == true`).
+Future<void> precacheStartupWallpaper(
+  SharedPreferences prefs, {
+  Duration timeout = const Duration(milliseconds: 800),
+}) async {
+  final bgId = prefs.getString('theme_background');
+  if (bgId != 'custom') return;
+  final path = prefs.getString('theme_custom_bg_path');
+  if (path == null || path.isEmpty) return;
+  final file = File(path);
+  if (!file.existsSync()) return;
+
+  final provider = FileImage(file);
+  final stream = provider.resolve(ImageConfiguration.empty);
+  final completer = Completer<void>();
+  late final ImageStreamListener listener;
+  listener = ImageStreamListener(
+    (ImageInfo info, bool synchronousCall) {
+      if (!completer.isCompleted) {
+        completer.complete();
+      }
+      // Keep the stream alive until after Frame 1 so ThemedBackground attaches
+      // synchronously with zero intermediate placeholder frame.
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        info.dispose();
+        stream.removeListener(listener);
+      });
+    },
+    onError: (Object error, StackTrace? stackTrace) {
+      if (!completer.isCompleted) {
+        completer.complete();
+      }
+      stream.removeListener(listener);
+    },
+  );
+  stream.addListener(listener);
+  var timedOut = false;
+  await completer.future.timeout(
+    timeout,
+    onTimeout: () {
+      timedOut = true;
+    },
+  );
+  if (timedOut) {
+    stream.removeListener(listener);
+  }
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -29,7 +83,13 @@ Future<void> main() async {
   ]);
   final prefs = startup[0] as SharedPreferences;
   SwrFileStore.cacheDir = startup[1] as Directory?;
-  final preloadedAuth = await _loadPreloadedAuth(prefs);
+  unawaited(StartupThemeSync.syncFromPrefs(prefs));
+
+  final initResults = await Future.wait<dynamic>([
+    _loadPreloadedAuth(prefs),
+    precacheStartupWallpaper(prefs),
+  ]);
+  final preloadedAuth = initResults[0] as PreloadedAuth;
 
   runApp(
     ProviderScope(

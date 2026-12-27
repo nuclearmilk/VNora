@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../services/startup_theme_sync.dart';
 import '../theme/app_backgrounds.dart';
 import 'prefs_provider.dart';
 
@@ -657,12 +658,9 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     state = state.copyWith(mode: mode);
     await _prefs.setString(
       _keyMode,
-      switch (mode) {
-        ThemeMode.light => 'light',
-        ThemeMode.system => 'system',
-        ThemeMode.dark => 'dark',
-      },
+      StartupThemeSync.modeToKey(mode),
     );
+    await StartupThemeSync.syncMode(mode);
   }
 
   Future<void> setBackground(String backgroundId) async {
