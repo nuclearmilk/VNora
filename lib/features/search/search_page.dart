@@ -669,7 +669,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                   child: GeminiGlowPill(
                     animate: auroraFlow,
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
                     child: Row(
                       children: [
                         if (_targetHasAdvanced())
@@ -679,7 +679,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                                 setState(() => _showAdvanced = !_showAdvanced),
                             child: Container(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 6),
+                                  horizontal: 10, vertical: 5),
                               decoration: BoxDecoration(
                                 color: _showAdvanced
                                     ? scheme.primary
@@ -693,7 +693,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                                     _showAdvanced
                                         ? Icons.expand_less_rounded
                                         : Icons.tune_rounded,
-                                    size: 16,
+                                    size: 15,
                                     color: _showAdvanced
                                         ? scheme.onPrimary
                                         : scheme.primary,
@@ -732,7 +732,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                               filled: false,
                               isDense: true,
                               contentPadding:
-                                  const EdgeInsets.symmetric(vertical: 10),
+                                  const EdgeInsets.symmetric(vertical: 9),
                             ),
                             textInputAction: TextInputAction.search,
                             onSubmitted: (_) => _runSearch(),
@@ -747,7 +747,14 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                             return IconButton(
                               icon: const Icon(Icons.close_rounded, size: 18),
                               tooltip: '清空',
-                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints.tightFor(
+                                width: 34,
+                                height: 34,
+                              ),
+                              style: IconButton.styleFrom(
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
                               onPressed: () {
                                 _cancelToken?.cancel('cleared');
                                 _epoch++;
@@ -769,7 +776,14 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                           icon: Icon(Icons.search_rounded,
                               size: 20, color: scheme.primary),
                           tooltip: '搜索',
-                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                            width: 34,
+                            height: 34,
+                          ),
+                          style: IconButton.styleFrom(
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
                           onPressed: _runSearch,
                         ),
                       ],

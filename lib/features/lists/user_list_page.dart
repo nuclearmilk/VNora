@@ -464,7 +464,14 @@ class _UserListTabHostState extends ConsumerState<_UserListTabHost>
                             }
                             return IconButton(
                               icon: const Icon(Icons.close_rounded, size: 18),
-                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints.tightFor(
+                                width: 34,
+                                height: 34,
+                              ),
+                              style: IconButton.styleFrom(
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
                               onPressed: _clearSearch,
                             );
                           },

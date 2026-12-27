@@ -401,8 +401,6 @@ class _ImageSearchPageState extends ConsumerState<ImageSearchPage> {
     final l10n = ref.watch(l10nProvider);
     final titleMode =
         ref.watch(themeNotifierProvider.select((s) => s.titleDisplay));
-    final historyCount =
-        ref.watch(imageSearchHistoryProvider.select((list) => list.length));
     final scheme = Theme.of(context).colorScheme;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
@@ -413,12 +411,7 @@ class _ImageSearchPageState extends ConsumerState<ImageSearchPage> {
           IconButton(
             tooltip: l10n.tr('imageSearchHistory'),
             onPressed: _openHistorySheet,
-            icon: historyCount > 0
-                ? Badge.count(
-                    count: historyCount,
-                    child: const Icon(Icons.history_rounded),
-                  )
-                : const Icon(Icons.history_rounded),
+            icon: const Icon(Icons.history_rounded),
           ),
           const SizedBox(width: 4),
         ],

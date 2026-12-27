@@ -60,6 +60,41 @@ enum HorizontalSwipeMode {
 /// Visual surface material for section cards and floating bars.
 enum GlassMaterial { frosted, tinted } // 毛玻璃 / 染色玻璃
 
+/// Animated ambient effect rendered over the application's backdrop.
+enum BackgroundEffect {
+  none('none', '关闭', '仅显示静态主题底色或壁纸'),
+  aurora('aurora', '弥散流光', '在磨砂玻璃卡片底层呈现动态弥散光晕'),
+  rainGlass('rainGlass', '雨滴玻璃', 'GPU 着色器实时模拟雨滴积累、滑落与雾气折射');
+
+  const BackgroundEffect(this.key, this.label, this.description);
+  final String key;
+  final String label;
+  final String description;
+
+  /// Concrete selectable effects (excluding [none]), ordered for UI display.
+  static const List<BackgroundEffect> selectableEffects = [
+    aurora,
+    rainGlass,
+  ];
+
+  bool get isConcrete => this != BackgroundEffect.none;
+
+  static BackgroundEffect fromKey(String? key) {
+    for (final v in values) {
+      if (v.key == key) return v;
+    }
+    return BackgroundEffect.aurora;
+  }
+
+  static BackgroundEffect? tryFromKey(String? key) {
+    if (key == null) return null;
+    for (final v in values) {
+      if (v.key == key) return v;
+    }
+    return null;
+  }
+}
+
 /// Preferred machine-translation engine used when community human translations
 /// are unavailable (or for character bios and reviews).
 enum TranslationEngine {
@@ -182,7 +217,11 @@ class ThemeSettings {
     this.titleDisplay = TitleDisplayMode.romanized,
     this.startupPage = StartupPage.home,
     this.useCustomSeedColor = false,
-    this.auroraFlow = true,
+    this.multiBackgroundEffects = false,
+    this.activeBackgroundEffects = const {BackgroundEffect.aurora},
+    this.auroraIntensity = 1.0,
+    this.rainIntensity = 0.62,
+    this.rainFog = 0.48,
     this.glassOpacity = 0.54,
     this.glassMaterial = GlassMaterial.frosted,
     this.hideCardBorder = false,
@@ -233,9 +272,47 @@ class ThemeSettings {
   /// seed color.
   final bool useCustomSeedColor;
 
+  /// When true, multiple [BackgroundEffect] layers can be enabled at once and
+  /// tuned independently; when false, selecting an effect acts as single-choice.
+  final bool multiBackgroundEffects;
+
+  /// Active concrete animated background effects (never contains [BackgroundEffect.none]).
+  /// An empty set represents [BackgroundEffect.none].
+  final Set<BackgroundEffect> activeBackgroundEffects;
+
+  /// Intensity (0.15 - 1.0) of the diffused aurora flow layer.
+  final double auroraIntensity;
+
+  /// Rain intensity (0.15 - 1.0) when [BackgroundEffect.rainGlass] is active.
+  final double rainIntensity;
+
+  /// Glass condensation mist intensity (0.0 - 1.0) when [BackgroundEffect.rainGlass]
+  /// is active.
+  final double rainFog;
+
+  /// Whether a specific concrete [effect] is currently active.
+  bool hasBackgroundEffect(BackgroundEffect effect) =>
+      effect.isConcrete && activeBackgroundEffects.contains(effect);
+
+  /// Primary active [BackgroundEffect] for single-select UI and legacy callers.
+  BackgroundEffect get backgroundEffect {
+    if (activeBackgroundEffects.isEmpty) return BackgroundEffect.none;
+    if (activeBackgroundEffects.length == 1) {
+      return activeBackgroundEffects.first;
+    }
+    for (final effect in BackgroundEffect.selectableEffects.reversed) {
+      if (activeBackgroundEffects.contains(effect)) return effect;
+    }
+    return BackgroundEffect.aurora;
+  }
+
   /// Whether the animated diffused ambient glow & flowing aurora backdrop is
-  /// rendered behind translucent frosted glass surfaces.
-  final bool auroraFlow;
+  /// currently active.
+  bool get auroraFlow => activeBackgroundEffects.contains(BackgroundEffect.aurora);
+
+  /// Whether the GPU rain-glass shader backdrop is currently active.
+  bool get rainGlassEnabled =>
+      activeBackgroundEffects.contains(BackgroundEffect.rainGlass);
 
   /// Opacity (0.0 - 0.90) of frosted glass section cards.
   final double glassOpacity;
@@ -346,7 +423,13 @@ class ThemeSettings {
     TitleDisplayMode? titleDisplay,
     StartupPage? startupPage,
     bool? useCustomSeedColor,
+    bool? multiBackgroundEffects,
+    Set<BackgroundEffect>? activeBackgroundEffects,
+    BackgroundEffect? backgroundEffect,
     bool? auroraFlow,
+    double? auroraIntensity,
+    double? rainIntensity,
+    double? rainFog,
     double? glassOpacity,
     GlassMaterial? glassMaterial,
     bool? hideCardBorder,
@@ -372,6 +455,22 @@ class ThemeSettings {
     int? vnCardColumns,
     TranslationEngine? translationEngine,
   }) {
+    final Set<BackgroundEffect> resolvedEffects;
+    if (activeBackgroundEffects != null) {
+      resolvedEffects = Set<BackgroundEffect>.unmodifiable(
+        activeBackgroundEffects.where((e) => e.isConcrete),
+      );
+    } else if (backgroundEffect != null) {
+      resolvedEffects = backgroundEffect.isConcrete
+          ? Set<BackgroundEffect>.unmodifiable({backgroundEffect})
+          : const <BackgroundEffect>{};
+    } else if (auroraFlow != null) {
+      resolvedEffects = auroraFlow
+          ? const {BackgroundEffect.aurora}
+          : const <BackgroundEffect>{};
+    } else {
+      resolvedEffects = this.activeBackgroundEffects;
+    }
     return ThemeSettings(
       seedColor: seedColor ?? this.seedColor,
       mode: mode ?? this.mode,
@@ -385,7 +484,12 @@ class ThemeSettings {
       titleDisplay: titleDisplay ?? this.titleDisplay,
       startupPage: startupPage ?? this.startupPage,
       useCustomSeedColor: useCustomSeedColor ?? this.useCustomSeedColor,
-      auroraFlow: auroraFlow ?? this.auroraFlow,
+      multiBackgroundEffects:
+          multiBackgroundEffects ?? this.multiBackgroundEffects,
+      activeBackgroundEffects: resolvedEffects,
+      auroraIntensity: auroraIntensity ?? this.auroraIntensity,
+      rainIntensity: rainIntensity ?? this.rainIntensity,
+      rainFog: rainFog ?? this.rainFog,
       glassOpacity: glassOpacity ?? this.glassOpacity,
       glassMaterial: glassMaterial ?? this.glassMaterial,
       hideCardBorder: hideCardBorder ?? this.hideCardBorder,
@@ -433,6 +537,12 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
   static const _keyStartupPage = 'startup_page';
   static const _keyUseCustomSeed = 'theme_use_custom_seed';
   static const _keyAuroraFlow = 'theme_aurora_flow';
+  static const _keyBackgroundEffect = 'theme_background_effect';
+  static const _keyMultiBackgroundEffects = 'theme_multi_background_effects';
+  static const _keyActiveBackgroundEffects = 'theme_active_background_effects';
+  static const _keyAuroraIntensity = 'theme_aurora_intensity';
+  static const _keyRainIntensity = 'theme_rain_intensity';
+  static const _keyRainFog = 'theme_rain_fog';
   static const _keyGlassOpacity = 'theme_glass_opacity';
   static const _keyGlassMaterial = 'theme_glass_material';
   static const _keyHideCardBorder = 'theme_hide_card_border';
@@ -469,6 +579,13 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     final startupStr = prefs.getString(_keyStartupPage);
     final useCustomSeed = prefs.getBool(_keyUseCustomSeed);
     final auroraFlow = prefs.getBool(_keyAuroraFlow);
+    final backgroundEffectStr = prefs.getString(_keyBackgroundEffect);
+    final multiBackgroundEffects =
+        prefs.getBool(_keyMultiBackgroundEffects) ?? false;
+    final rawActiveEffects = prefs.getStringList(_keyActiveBackgroundEffects);
+    final auroraIntensity = prefs.getDouble(_keyAuroraIntensity);
+    final rainIntensity = prefs.getDouble(_keyRainIntensity);
+    final rainFog = prefs.getDouble(_keyRainFog);
     final glassOpacity = prefs.getDouble(_keyGlassOpacity);
     final glassMaterialStr = prefs.getString(_keyGlassMaterial);
     final hideCardBorder = prefs.getBool(_keyHideCardBorder);
@@ -493,6 +610,29 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     final tabletMode = prefs.getBool(_keyTabletMode);
     final vnCardColumns = prefs.getInt(_keyVnCardColumns);
     final translationEngineStr = prefs.getString(_keyTranslationEngine);
+
+    final Set<BackgroundEffect> resolvedEffects;
+    if (rawActiveEffects != null) {
+      final parsed = <BackgroundEffect>{};
+      for (final key in rawActiveEffects) {
+        final e = BackgroundEffect.tryFromKey(key);
+        if (e != null && e.isConcrete) parsed.add(e);
+      }
+      if (!multiBackgroundEffects && parsed.length > 1) {
+        resolvedEffects = {parsed.last};
+      } else {
+        resolvedEffects = Set<BackgroundEffect>.unmodifiable(parsed);
+      }
+    } else if (backgroundEffectStr != null) {
+      final single = BackgroundEffect.fromKey(backgroundEffectStr);
+      resolvedEffects = single.isConcrete
+          ? Set<BackgroundEffect>.unmodifiable({single})
+          : const <BackgroundEffect>{};
+    } else {
+      resolvedEffects = auroraFlow == false
+          ? const <BackgroundEffect>{}
+          : const {BackgroundEffect.aurora};
+    }
 
     return ThemeSettings(
       seedColor: seed == null
@@ -522,7 +662,11 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
         _ => StartupPage.home,
       },
       useCustomSeedColor: useCustomSeed ?? false,
-      auroraFlow: auroraFlow ?? true,
+      multiBackgroundEffects: multiBackgroundEffects,
+      activeBackgroundEffects: resolvedEffects,
+      auroraIntensity: (auroraIntensity ?? 1.0).clamp(0.15, 1.0),
+      rainIntensity: (rainIntensity ?? 0.62).clamp(0.15, 1.0),
+      rainFog: (rainFog ?? 0.48).clamp(0.0, 1.0),
       glassOpacity: (glassOpacity ?? 0.54).clamp(0.0, 0.90),
       glassMaterial: switch (glassMaterialStr) {
         'tinted' => GlassMaterial.tinted,
@@ -901,8 +1045,87 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
   }
 
   Future<void> setAuroraFlow(bool value) async {
-    state = state.copyWith(auroraFlow: value);
-    await _prefs.setBool(_keyAuroraFlow, value);
+    await setBackgroundEffect(
+      value ? BackgroundEffect.aurora : BackgroundEffect.none,
+    );
+  }
+
+  Future<void> _persistActiveEffects(Set<BackgroundEffect> effects) async {
+    final orderedKeys = [
+      for (final e in BackgroundEffect.selectableEffects)
+        if (effects.contains(e)) e.key,
+    ];
+    await _prefs.setStringList(_keyActiveBackgroundEffects, orderedKeys);
+    await _prefs.setString(_keyBackgroundEffect, state.backgroundEffect.key);
+    await _prefs.setBool(_keyAuroraFlow, state.auroraFlow);
+  }
+
+  Future<void> setBackgroundEffect(BackgroundEffect effect) async {
+    final next = effect.isConcrete
+        ? Set<BackgroundEffect>.unmodifiable({effect})
+        : const <BackgroundEffect>{};
+    state = state.copyWith(activeBackgroundEffects: next);
+    await _persistActiveEffects(next);
+  }
+
+  Future<void> setMultiBackgroundEffects(bool enabled) async {
+    if (!enabled && state.activeBackgroundEffects.length > 1) {
+      final primary = state.backgroundEffect;
+      final collapsed = primary.isConcrete
+          ? Set<BackgroundEffect>.unmodifiable({primary})
+          : const <BackgroundEffect>{};
+      state = state.copyWith(
+        multiBackgroundEffects: false,
+        activeBackgroundEffects: collapsed,
+      );
+      await _prefs.setBool(_keyMultiBackgroundEffects, false);
+      await _persistActiveEffects(collapsed);
+      return;
+    }
+    state = state.copyWith(multiBackgroundEffects: enabled);
+    await _prefs.setBool(_keyMultiBackgroundEffects, enabled);
+  }
+
+  Future<void> toggleBackgroundEffect(BackgroundEffect effect) async {
+    if (!effect.isConcrete) {
+      await setBackgroundEffect(BackgroundEffect.none);
+      return;
+    }
+    if (!state.multiBackgroundEffects) {
+      await setBackgroundEffect(effect);
+      return;
+    }
+    final next = Set<BackgroundEffect>.from(state.activeBackgroundEffects);
+    if (!next.add(effect)) {
+      next.remove(effect);
+    }
+    final frozen = Set<BackgroundEffect>.unmodifiable(next);
+    state = state.copyWith(activeBackgroundEffects: frozen);
+    await _persistActiveEffects(frozen);
+  }
+
+  Future<void> setAuroraIntensity(double value, {bool persist = true}) async {
+    final clamped = value.clamp(0.15, 1.0);
+    state = state.copyWith(auroraIntensity: clamped);
+    if (persist) {
+      await _prefs.setDouble(_keyAuroraIntensity, clamped);
+    }
+  }
+
+  Future<void> setRainIntensity(double value, {bool persist = true}) async {
+    final clamped = value.clamp(0.15, 1.0);
+    state = state.copyWith(rainIntensity: clamped);
+    if (persist) {
+      await _prefs.setDouble(_keyRainIntensity, clamped);
+    }
+  }
+
+  Future<void> setRainFog(double value, {bool persist = true}) async {
+    final clamped = value.clamp(0.0, 1.0);
+    state = state.copyWith(rainFog: clamped);
+    if (persist) {
+      await _prefs.setDouble(_keyRainFog, clamped);
+    }
   }
 
   Future<void> setGlassOpacity(double value, {bool persist = true}) async {

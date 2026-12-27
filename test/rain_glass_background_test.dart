@@ -1,0 +1,329 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:vnora/core/models/vndb_export_data.dart';
+import 'package:vnora/core/providers/prefs_provider.dart';
+import 'package:vnora/core/providers/theme_provider.dart';
+import 'package:vnora/core/services/local_list_service.dart';
+import 'package:vnora/core/theme/app_theme.dart';
+import 'package:vnora/features/lists/user_list_page.dart';
+import 'package:vnora/features/search/search_page.dart';
+import 'package:vnora/features/settings/settings_page.dart';
+import 'package:vnora/widgets/glass_surface.dart';
+import 'package:vnora/widgets/themed_background.dart';
+
+class _FakeLocalListNotifier extends LocalListNotifier {
+  _FakeLocalListNotifier() : super(autoLoad: false) {
+    state = LocalListState(
+      loaded: true,
+      labels: kDefaultVndbLabels,
+      entries: {
+        'v17': LocalGuestEntry(
+          entry: const VndbExportVn(
+            id: 'v17',
+            title: 'Ever17 -the out of infinity-',
+            vote: 90,
+            labels: [VndbExportLabel(id: 1, label: 'Playing')],
+          ),
+        ),
+      },
+    );
+  }
+}
+
+void main() {
+  group('BackgroundEffect persistence, migration & multi-effect coexistence', () {
+    test('migrates legacy theme_aurora_flow=false to BackgroundEffect.none',
+        () async {
+      SharedPreferences.setMockInitialValues({'theme_aurora_flow': false});
+      final prefs = await SharedPreferences.getInstance();
+      final notifier = ThemeNotifier(prefs);
+
+      expect(notifier.state.backgroundEffect, BackgroundEffect.none);
+      expect(notifier.state.activeBackgroundEffects, isEmpty);
+      expect(notifier.state.auroraFlow, isFalse);
+      expect(notifier.state.rainGlassEnabled, isFalse);
+    });
+
+    test('persists rainGlass effect, rainIntensity, and rainFog across reloads',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final notifier = ThemeNotifier(prefs);
+
+      expect(notifier.state.backgroundEffect, BackgroundEffect.aurora);
+      expect(notifier.state.auroraIntensity, closeTo(1.0, 0.001));
+      expect(notifier.state.rainIntensity, closeTo(0.62, 0.001));
+      expect(notifier.state.rainFog, closeTo(0.48, 0.001));
+
+      await notifier.setBackgroundEffect(BackgroundEffect.rainGlass);
+      await notifier.setRainIntensity(0.85);
+      await notifier.setRainFog(0.75);
+
+      expect(notifier.state.backgroundEffect, BackgroundEffect.rainGlass);
+      expect(notifier.state.auroraFlow, isFalse);
+      expect(notifier.state.rainGlassEnabled, isTrue);
+      expect(prefs.getString('theme_background_effect'), 'rainGlass');
+      expect(prefs.getBool('theme_aurora_flow'), isFalse);
+
+      // Clamping checks.
+      await notifier.setAuroraIntensity(0.0);
+      expect(notifier.state.auroraIntensity, closeTo(0.15, 0.001));
+      await notifier.setAuroraIntensity(2.0);
+      expect(notifier.state.auroraIntensity, closeTo(1.0, 0.001));
+      await notifier.setRainIntensity(0.0);
+      expect(notifier.state.rainIntensity, closeTo(0.15, 0.001));
+      await notifier.setRainIntensity(1.5);
+      expect(notifier.state.rainIntensity, closeTo(1.0, 0.001));
+      await notifier.setRainFog(-0.3);
+      expect(notifier.state.rainFog, closeTo(0.0, 0.001));
+      await notifier.setRainFog(1.4);
+      expect(notifier.state.rainFog, closeTo(1.0, 0.001));
+
+      await notifier.setRainIntensity(0.80);
+      await notifier.setRainFog(0.60);
+
+      // Reload from SharedPreferences.
+      final reloaded = ThemeNotifier(prefs);
+      expect(reloaded.state.backgroundEffect, BackgroundEffect.rainGlass);
+      expect(reloaded.state.rainIntensity, closeTo(0.80, 0.001));
+      expect(reloaded.state.rainFog, closeTo(0.60, 0.001));
+    });
+
+    test(
+        'supports multi-effect coexistence, independent intensities, persistence, and single-mode collapse',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final notifier = ThemeNotifier(prefs);
+
+      expect(notifier.state.multiBackgroundEffects, isFalse);
+      expect(notifier.state.activeBackgroundEffects, {BackgroundEffect.aurora});
+
+      // Enable multi-effect coexistence and also toggle rainGlass on.
+      await notifier.setMultiBackgroundEffects(true);
+      await notifier.toggleBackgroundEffect(BackgroundEffect.rainGlass);
+      await notifier.setAuroraIntensity(0.45);
+      await notifier.setRainIntensity(0.78);
+      await notifier.setRainFog(0.35);
+
+      expect(notifier.state.multiBackgroundEffects, isTrue);
+      expect(notifier.state.auroraFlow, isTrue);
+      expect(notifier.state.rainGlassEnabled, isTrue);
+      expect(
+        notifier.state.activeBackgroundEffects,
+        {BackgroundEffect.aurora, BackgroundEffect.rainGlass},
+      );
+
+      // Reload verifies multi-effect set + intensities persist intact.
+      final reloaded = ThemeNotifier(prefs);
+      expect(reloaded.state.multiBackgroundEffects, isTrue);
+      expect(
+        reloaded.state.activeBackgroundEffects,
+        {BackgroundEffect.aurora, BackgroundEffect.rainGlass},
+      );
+      expect(reloaded.state.auroraIntensity, closeTo(0.45, 0.001));
+      expect(reloaded.state.rainIntensity, closeTo(0.78, 0.001));
+      expect(reloaded.state.rainFog, closeTo(0.35, 0.001));
+
+      // Disabling multi-effect mode collapses cleanly to one primary effect.
+      await reloaded.setMultiBackgroundEffects(false);
+      expect(reloaded.state.multiBackgroundEffects, isFalse);
+      expect(reloaded.state.activeBackgroundEffects, hasLength(1));
+    });
+  });
+
+  group('SettingsPage BackgroundEffect UI', () {
+    testWidgets(
+        'switches single effects and enables multi-effect coexistence with per-effect sliders',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      late ProviderContainer container;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+          child: Consumer(
+            builder: (context, ref, _) {
+              container = ProviderScope.containerOf(context);
+              final s = ref.watch(themeNotifierProvider);
+              return MaterialApp(
+                theme: AppTheme.light(
+                  seedColor: s.effectiveSeedColor,
+                  glassOpacity: s.glassOpacity,
+                  material: s.glassMaterial,
+                  hideCardBorder: s.hideCardBorder,
+                ),
+                home: const SettingsPage(),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.text('背景动态效果'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+
+      // Initially aurora is selected: 弥散流光强度 is visible, rain sliders hidden.
+      expect(find.text('弥散流光强度'), findsOneWidget);
+      expect(find.text('雨量强度'), findsNothing);
+      expect(find.text('玻璃雾气'), findsNothing);
+
+      // Switch to 雨滴玻璃 in single-select mode.
+      await tester.ensureVisible(find.text('雨滴玻璃'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('雨滴玻璃'));
+      await tester.pumpAndSettle();
+
+      expect(
+        container.read(themeNotifierProvider).backgroundEffect,
+        BackgroundEffect.rainGlass,
+      );
+      expect(find.text('弥散流光强度'), findsNothing);
+      expect(find.text('雨量强度'), findsOneWidget);
+      expect(find.text('玻璃雾气'), findsOneWidget);
+
+      // Turn on 多效果共存 and also enable 弥散流光 via FilterChip.
+      await tester.ensureVisible(find.text('多效果共存'));
+      await tester.pumpAndSettle();
+      final multiSwitch = find.descendant(
+        of: find.ancestor(
+          of: find.text('多效果共存'),
+          matching: find.byType(Row),
+        ),
+        matching: find.byType(Switch),
+      );
+      await tester.tap(multiSwitch);
+      await tester.pumpAndSettle();
+
+      expect(
+        container.read(themeNotifierProvider).multiBackgroundEffects,
+        isTrue,
+      );
+      expect(find.byType(FilterChip), findsNWidgets(2));
+
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, 140));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilterChip, '弥散流光'));
+      await tester.pumpAndSettle();
+
+      final s = container.read(themeNotifierProvider);
+      expect(s.auroraFlow, isTrue);
+      expect(s.rainGlassEnabled, isTrue);
+      expect(find.text('已叠加：弥散流光 · 雨滴玻璃'), findsOneWidget);
+      expect(find.text('弥散流光强度'), findsOneWidget);
+      expect(find.text('雨量强度'), findsOneWidget);
+      expect(find.text('玻璃雾气'), findsOneWidget);
+    });
+  });
+
+  group('ThemedBackground Rain Glass & multi-effect rendering', () {
+    testWidgets(
+        'renders coexisting aurora + rainGlass cleanly and transitions back to none without leaks',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'theme_multi_background_effects': true,
+        'theme_active_background_effects': ['aurora', 'rainGlass'],
+        'theme_aurora_intensity': 0.65,
+        'theme_rain_intensity': 0.72,
+        'theme_rain_fog': 0.55,
+      });
+      final prefs = await SharedPreferences.getInstance();
+      late ProviderContainer container;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+          child: Consumer(
+            builder: (context, ref, _) {
+              container = ProviderScope.containerOf(context);
+              final s = ref.watch(themeNotifierProvider);
+              return MaterialApp(
+                theme: AppTheme.dark(
+                  seedColor: s.effectiveSeedColor,
+                  glassOpacity: s.glassOpacity,
+                  material: s.glassMaterial,
+                  hideCardBorder: s.hideCardBorder,
+                ),
+                home: const ThemedBackground(
+                  child: Scaffold(
+                    body: Center(child: Text('VNora Multi-Effect Rain Test')),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+
+      // Pump several animation frames with both aurora & rainGlass active.
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('VNora Multi-Effect Rain Test'), findsOneWidget);
+
+      // Switch to none and ensure tickers dispose cleanly.
+      await container
+          .read(themeNotifierProvider.notifier)
+          .setBackgroundEffect(BackgroundEffect.none);
+      await tester.pumpAndSettle();
+      expect(find.text('VNora Multi-Effect Rain Test'), findsOneWidget);
+    });
+  });
+
+  group('Unified search bar size between SearchPage and UserListPage', () {
+    testWidgets('SearchPage GeminiGlowPill matches UserListPage exact size',
+        (tester) async {
+      tester.view.physicalSize = const Size(412, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      SharedPreferences.setMockInitialValues({'theme_aurora_flow': false});
+      final prefs = await SharedPreferences.getInstance();
+      final localNotifier = _FakeLocalListNotifier();
+
+      // 1. Measure UserListPage search bar size.
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            sharedPreferencesProvider.overrideWithValue(prefs),
+            localListServiceProvider.overrideWith((_) => localNotifier),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const UserListPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final listPillSize = tester.getSize(find.byType(GeminiGlowPill));
+
+      // 2. Measure SearchPage search bar size at identical viewport.
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            sharedPreferencesProvider.overrideWithValue(prefs),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const SearchPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final searchPillSize = tester.getSize(find.byType(GeminiGlowPill));
+
+      expect(searchPillSize.width, closeTo(listPillSize.width, 0.5));
+      expect(searchPillSize.height, closeTo(listPillSize.height, 0.5));
+    });
+  });
+}

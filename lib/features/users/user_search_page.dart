@@ -101,10 +101,10 @@ class _UserSearchPageState extends ConsumerState<UserSearchPage> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
             child: GeminiGlowPill(
               animate: auroraFlow,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
               child: Row(
                 children: [
                   Icon(Icons.person_search_rounded,
@@ -113,6 +113,7 @@ class _UserSearchPageState extends ConsumerState<UserSearchPage> {
                   Expanded(
                     child: TextField(
                       controller: _controller,
+                      style: const TextStyle(fontSize: 14),
                       decoration: const InputDecoration(
                         hintText: '输入完整用户名、UID (u2) 或主页链接',
                         border: InputBorder.none,
@@ -120,14 +121,23 @@ class _UserSearchPageState extends ConsumerState<UserSearchPage> {
                         focusedBorder: InputBorder.none,
                         filled: false,
                         isDense: true,
-                        contentPadding: EdgeInsets.symmetric(vertical: 10),
+                        contentPadding: EdgeInsets.symmetric(vertical: 9),
                       ),
                       textInputAction: TextInputAction.search,
                       onSubmitted: (_) => _search(),
                     ),
                   ),
                   IconButton(
-                    icon: Icon(Icons.search_rounded, color: scheme.primary),
+                    icon: Icon(Icons.search_rounded,
+                        size: 20, color: scheme.primary),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 34,
+                      height: 34,
+                    ),
+                    style: IconButton.styleFrom(
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
                     onPressed: _search,
                   ),
                 ],
