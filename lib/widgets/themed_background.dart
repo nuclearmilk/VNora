@@ -17,9 +17,29 @@ import '../core/theme/app_theme.dart';
 ///   the signature 16-second drift remains visually smooth while slashing
 ///   120Hz GPU blur re-captures by ~83%.
 class ThemedBackground extends ConsumerStatefulWidget {
-  const ThemedBackground({super.key, required this.child});
+  const ThemedBackground({
+    super.key,
+    required this.child,
+    @visibleForTesting this.debugWallpaperProvider,
+  });
 
   final Widget child;
+  final ImageProvider<Object>? debugWallpaperProvider;
+
+  /// Resolves the solid loading backdrop color from the user's in-app
+  /// [ThemeMode] setting: pure white in day mode, pure black in night mode,
+  /// and matching [platformBrightness] when set to [ThemeMode.system].
+  static Color resolveStartupBackdropColor(
+    ThemeMode mode,
+    Brightness platformBrightness,
+  ) {
+    final isDark = switch (mode) {
+      ThemeMode.dark => true,
+      ThemeMode.light => false,
+      ThemeMode.system => platformBrightness == Brightness.dark,
+    };
+    return isDark ? Colors.black : Colors.white;
+  }
 
   @override
   ConsumerState<ThemedBackground> createState() => _ThemedBackgroundState();
@@ -87,6 +107,7 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
           backgroundId: s.backgroundId,
           customBackgroundPath: s.customBackgroundPath,
           auroraFlow: s.auroraFlow,
+          mode: s.mode,
         ),
       ),
     );
@@ -103,30 +124,29 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
 
     Widget? wallpaperLayer;
     if (hasBg) {
-      final image = bg.id == 'custom' && bg.customPath != null
-          ? Image.file(
-              File(bg.customPath!),
-              fit: BoxFit.cover,
-              filterQuality: FilterQuality.medium,
-              gaplessPlayback: true,
-              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+      final ImageProvider<Object> imageProvider;
+      if (widget.debugWallpaperProvider != null) {
+        imageProvider = widget.debugWallpaperProvider!;
+      } else if (bg.id == 'custom' && bg.customPath != null) {
+        imageProvider = FileImage(File(bg.customPath!));
+      } else {
+        imageProvider = AssetImage(bg.asset);
+      }
+      final placeholderColor = bg.id == 'custom'
+          ? ThemedBackground.resolveStartupBackdropColor(
+              bgSlice.mode,
+              MediaQuery.platformBrightnessOf(context),
             )
-          : Image.asset(
-              bg.asset,
-              fit: BoxFit.cover,
-              filterQuality: FilterQuality.medium,
-              gaplessPlayback: true,
-            );
-      wallpaperLayer = Stack(
-        fit: StackFit.expand,
-        children: [
-          RepaintBoundary(child: image),
-          ColoredBox(
-            color: bg.isDark
-                ? Colors.black.withValues(alpha: 0.36)
-                : Colors.white.withValues(alpha: 0.34),
-          ),
-        ],
+          : glass.canvasBase;
+      final scrimColor = bg.isDark
+          ? Colors.black.withValues(alpha: 0.36)
+          : Colors.white.withValues(alpha: 0.34);
+
+      wallpaperLayer = _WallpaperImageLayer(
+        imageProvider: imageProvider,
+        placeholderColor: placeholderColor,
+        scrimColor: scrimColor,
+        fallbackColor: glass.canvasBase,
       );
     }
 
@@ -160,6 +180,88 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
           ),
         widget.child,
       ],
+    );
+  }
+}
+
+/// Renders the wallpaper image and its scrim without ever revealing the dark
+/// `canvasBase` underneath during day-mode cold start:
+/// - Pre-decoded / cached images render immediately on frame 1 at full opacity.
+/// - While decoding asynchronously (`frame == null`), shows solid
+///   [placeholderColor] (white in app day mode, black in app night mode) with
+///   no dark scrim painted yet.
+/// - When the first async frame arrives, keeps [placeholderColor] directly
+///   underneath the opacity fade so day mode blends cleanly White -> Wallpaper
+///   and night mode blends cleanly Black -> Wallpaper.
+class _WallpaperImageLayer extends StatefulWidget {
+  const _WallpaperImageLayer({
+    required this.imageProvider,
+    required this.placeholderColor,
+    required this.scrimColor,
+    required this.fallbackColor,
+  });
+
+  final ImageProvider<Object> imageProvider;
+  final Color placeholderColor;
+  final Color scrimColor;
+  final Color fallbackColor;
+
+  @override
+  State<_WallpaperImageLayer> createState() => _WallpaperImageLayerState();
+}
+
+class _WallpaperImageLayerState extends State<_WallpaperImageLayer> {
+  bool _sawUnloadedFrame = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return RepaintBoundary(
+      child: Image(
+        image: widget.imageProvider,
+        fit: BoxFit.cover,
+        filterQuality: FilterQuality.medium,
+        gaplessPlayback: true,
+        errorBuilder: (_, __, ___) => ColoredBox(color: widget.fallbackColor),
+        frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+          if (frame == null) {
+            _sawUnloadedFrame = true;
+            return ColoredBox(color: widget.placeholderColor);
+          }
+
+          final wallpaperWithScrim = Stack(
+            fit: StackFit.expand,
+            children: [
+              child,
+              ColoredBox(color: widget.scrimColor),
+            ],
+          );
+
+          // Already pre-decoded in main() or switching between saved wallpapers
+          // via gaplessPlayback: paint directly at full opacity with zero flash.
+          if (wasSynchronouslyLoaded || !_sawUnloadedFrame) {
+            return wallpaperWithScrim;
+          }
+
+          // Cross-fade directly over placeholderColor (NOT over dark canvasBase)
+          // so there is never an intermediate black flash in day mode.
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              ColoredBox(color: widget.placeholderColor),
+              TweenAnimationBuilder<double>(
+                tween: Tween<double>(begin: 0.0, end: 1.0),
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeOut,
+                builder: (context, opacity, inner) => Opacity(
+                  opacity: opacity,
+                  child: inner,
+                ),
+                child: wallpaperWithScrim,
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 }
