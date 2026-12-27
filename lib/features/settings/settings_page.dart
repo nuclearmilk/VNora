@@ -14,6 +14,7 @@ import '../../core/providers/auth_provider.dart';
 import '../../core/providers/detail_providers.dart';
 import '../../core/providers/locale_provider.dart';
 import '../../core/providers/theme_provider.dart';
+import '../../core/services/app_updater.dart';
 import '../../core/services/update_checker.dart';
 import '../../core/theme/app_backgrounds.dart';
 import '../../core/theme/app_theme.dart';
@@ -96,7 +97,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }
 
   void _showUpdateDialog(UpdateResult result) {
-    showUpdateAvailableDialog(context, result, isAutoPrompt: false);
+    showUpdateAvailableDialog(
+      context,
+      result,
+      isAutoPrompt: false,
+      updater: ref.read(appUpdaterProvider),
+    );
   }
 
   String _formatSnoozeDate(int millis) {

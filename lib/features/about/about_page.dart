@@ -3,8 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/constants/app_constants.dart';
+import '../../core/services/app_updater.dart';
 import '../../core/services/update_checker.dart';
 import '../../widgets/glass_surface.dart';
+import '../../widgets/update_dialog.dart';
 
 /// About page with client info, version, update check, and links.
 class AboutPage extends ConsumerStatefulWidget {
@@ -28,7 +30,12 @@ class _AboutPageState extends ConsumerState<AboutPage> {
           SnackBar(content: Text(result.error!)),
         );
       } else if (result.hasUpdate) {
-        _showUpdateDialog(result);
+        await showUpdateAvailableDialog(
+          context,
+          result,
+          isAutoPrompt: false,
+          updater: ref.read(appUpdaterProvider),
+        );
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('已是最新版本 (v${result.currentVersion})')),
@@ -37,51 +44,6 @@ class _AboutPageState extends ConsumerState<AboutPage> {
     } finally {
       if (mounted) setState(() => _checkingUpdate = false);
     }
-  }
-
-  void _showUpdateDialog(UpdateResult result) {
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('发现新版本'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('当前版本: v${result.currentVersion}'),
-            Text('最新版本: v${result.latestVersion}'),
-            if (result.releaseNotes != null &&
-                result.releaseNotes!.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              const Text('更新内容:',
-                  style: TextStyle(fontWeight: FontWeight.bold)),
-              const SizedBox(height: 4),
-              Text(
-                result.releaseNotes!,
-                style: const TextStyle(fontSize: 13),
-                maxLines: 8,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ],
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('稍后再说'),
-          ),
-          FilledButton.icon(
-            icon: const Icon(Icons.download),
-            label: const Text('前往下载'),
-            onPressed: () {
-              Navigator.pop(ctx);
-              final url = result.releaseUrl ?? AppLinks.latestReleaseUrl;
-              launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
-            },
-          ),
-        ],
-      ),
-    );
   }
 
   @override
