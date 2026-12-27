@@ -534,10 +534,7 @@ class _RainGlassBackdropState extends State<_RainGlassBackdrop>
               ..setFloat(4, widget.fogAmount)
               ..setFloat(5, widget.isDark ? 1.0 : 0.0);
             return ImageFiltered(
-              imageFilter: ui.ImageFilter.shader(
-                shader,
-                filterQuality: FilterQuality.medium,
-              ),
+              imageFilter: ui.ImageFilter.shader(shader),
               child: child,
             );
           },
