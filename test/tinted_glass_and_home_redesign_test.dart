@@ -805,7 +805,16 @@ void main() {
           '角色特征',
           '名言语录',
           '用户查询',
+          '随机 VN',
         ];
+        // Random VN button is removed from the HomePage AppBar.
+        expect(
+          find.descendant(
+            of: find.byType(AppBar),
+            matching: find.byIcon(Icons.casino_outlined),
+          ),
+          findsNothing,
+        );
         double prevY = tester.getTopLeft(find.text('视觉小说')).dy;
         for (final label in rowLabels) {
           final finder = find.text(label);
@@ -836,7 +845,7 @@ void main() {
         expect(find.textContaining('版本 '), findsNothing);
         expect(find.textContaining('Staff '), findsNothing);
 
-        // All 9 entry icons use scheme.primary (monochrome, no rainbow tints).
+        // All 10 entry icons use scheme.primary (monochrome, no rainbow tints).
         final ctx = tester.element(find.text('探索数据库'));
         final primary = Theme.of(ctx).colorScheme.primary;
         const entryIcons = [
@@ -849,13 +858,14 @@ void main() {
           Icons.auto_awesome_rounded,
           Icons.format_quote_rounded,
           Icons.group_rounded,
+          Icons.casino_rounded,
         ];
         for (final iconData in entryIcons) {
           final iconWidget = tester.widget<Icon>(find.byIcon(iconData).first);
           expect(iconWidget.color, primary);
         }
 
-        // Tap all 9 explore routes + stats explore badge (/random).
+        // Tap all 10 explore routes + stats explore badge (/random).
         final expectedRouteTaps = <(String, String)>[
           ('视觉小说', '/vns'),
           ('角色图鉴', '/characters'),
@@ -866,6 +876,7 @@ void main() {
           ('角色特征', '/traits'),
           ('名言语录', '/quotes'),
           ('用户查询', '/users'),
+          ('随机 VN', '/random'),
           ('探索', '/random'),
         ];
 

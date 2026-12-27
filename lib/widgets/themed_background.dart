@@ -71,8 +71,7 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
       vsync: this,
       duration: const Duration(seconds: 16),
     )..addListener(_onTick);
-    if (ref.read(themeNotifierProvider).backgroundEffect ==
-        BackgroundEffect.aurora) {
+    if (ref.read(themeNotifierProvider).auroraFlow) {
       _controller.repeat();
     }
   }
@@ -85,8 +84,8 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
     }
   }
 
-  void _syncAuroraAnimation(BackgroundEffect effect, bool disableAnimations) {
-    final shouldRun = effect == BackgroundEffect.aurora && !disableAnimations;
+  void _syncAuroraAnimation(bool auroraEnabled, bool disableAnimations) {
+    final shouldRun = auroraEnabled && !disableAnimations;
     if (shouldRun && !_controller.isAnimating) {
       _controller.repeat();
     } else if (!shouldRun && _controller.isAnimating) {
@@ -105,8 +104,8 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
   @override
   Widget build(BuildContext context) {
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
-    ref.listen<BackgroundEffect>(
-      themeNotifierProvider.select((s) => s.backgroundEffect),
+    ref.listen<bool>(
+      themeNotifierProvider.select((s) => s.auroraFlow),
       (_, next) => _syncAuroraAnimation(next, disableAnimations),
     );
 
@@ -115,14 +114,16 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
         (s) => (
           backgroundId: s.backgroundId,
           customBackgroundPath: s.customBackgroundPath,
-          backgroundEffect: s.backgroundEffect,
+          auroraEnabled: s.auroraFlow,
+          rainGlassEnabled: s.rainGlassEnabled,
+          auroraIntensity: s.auroraIntensity,
           rainIntensity: s.rainIntensity,
           rainFog: s.rainFog,
           mode: s.mode,
         ),
       ),
     );
-    _syncAuroraAnimation(bgSlice.backgroundEffect, disableAnimations);
+    _syncAuroraAnimation(bgSlice.auroraEnabled, disableAnimations);
 
     final bg = AppBackgrounds.byId(
       bgSlice.backgroundId,
@@ -161,18 +162,39 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
       );
     }
 
-    final Widget baseBackdrop = Stack(
+    final Widget auroraOverlay = RepaintBoundary(
+      child: ValueListenableBuilder<double>(
+        valueListenable: _pacedProgress,
+        builder: (context, progress, _) {
+          return CustomPaint(
+            painter: _AuroraGlowPainter(
+              progress: progress,
+              seed: seed,
+              isDark: isDark,
+              hasWallpaper: hasBg,
+              intensity: bgSlice.auroraIntensity,
+            ),
+          );
+        },
+      ),
+    );
+
+    final Widget composedBackdrop = Stack(
       fit: StackFit.expand,
       children: [
         // Solid base canvas preventing flashes during route transitions.
         ColoredBox(color: glass.canvasBase),
         if (wallpaperLayer != null) wallpaperLayer,
+        // Diffused ambient light orbs & flowing aurora layer. When rainGlass is
+        // also active, aurora renders underneath it so raindrops refract the
+        // live aurora glow naturally.
+        if (bgSlice.auroraEnabled) IgnorePointer(child: auroraOverlay),
       ],
     );
 
     return Stack(
       children: [
-        if (bgSlice.backgroundEffect == BackgroundEffect.rainGlass)
+        if (bgSlice.rainGlassEnabled)
           Positioned.fill(
             child: IgnorePointer(
               child: _RainGlassBackdrop(
@@ -180,34 +202,12 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
                 fogAmount: bgSlice.rainFog,
                 isDark: isDark,
                 disableAnimations: disableAnimations,
-                child: baseBackdrop,
+                child: composedBackdrop,
               ),
             ),
           )
-        else ...[
-          Positioned.fill(child: baseBackdrop),
-          // Diffused ambient light orbs & flowing aurora layer.
-          if (bgSlice.backgroundEffect == BackgroundEffect.aurora)
-            Positioned.fill(
-              child: IgnorePointer(
-                child: RepaintBoundary(
-                  child: ValueListenableBuilder<double>(
-                    valueListenable: _pacedProgress,
-                    builder: (context, progress, _) {
-                      return CustomPaint(
-                        painter: _AuroraGlowPainter(
-                          progress: progress,
-                          seed: seed,
-                          isDark: isDark,
-                          hasWallpaper: hasBg,
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ),
-            ),
-        ],
+        else
+          Positioned.fill(child: composedBackdrop),
         widget.child,
       ],
     );
@@ -302,12 +302,14 @@ class _AuroraGlowPainter extends CustomPainter {
     required this.seed,
     required this.isDark,
     required this.hasWallpaper,
+    this.intensity = 1.0,
   });
 
   final double progress;
   final Color seed;
   final bool isDark;
   final bool hasWallpaper;
+  final double intensity;
 
   static const _orbStops = [0.0, 0.48, 1.0];
   static const _sweepStops = [0.0, 0.55, 1.0];
@@ -319,7 +321,7 @@ class _AuroraGlowPainter extends CustomPainter {
     final t = progress * math.pi * 2;
     final sinT = math.sin(t);
     final cosT = math.cos(t);
-    final atten = hasWallpaper ? 0.55 : 1.0;
+    final atten = (hasWallpaper ? 0.55 : 1.0) * intensity.clamp(0.15, 1.0);
 
     // Orb 1: Primary seed color drifting top-left <-> center
     _paintOrb(
@@ -416,7 +418,8 @@ class _AuroraGlowPainter extends CustomPainter {
     return oldDelegate.progress != progress ||
         oldDelegate.seed != seed ||
         oldDelegate.isDark != isDark ||
-        oldDelegate.hasWallpaper != hasWallpaper;
+        oldDelegate.hasWallpaper != hasWallpaper ||
+        oldDelegate.intensity != intensity;
   }
 }
 

@@ -587,7 +587,6 @@ class _HomePageState extends ConsumerState<HomePage> {
     );
     final isAuthenticated = authSlice.$1;
     final username = authSlice.$2;
-    final l10n = ref.watch(l10nProvider);
     final unreadCount =
         ref.watch(followServiceProvider.select((s) => s.unreadCount));
     final layoutSlice = ref.watch(
@@ -663,11 +662,6 @@ class _HomePageState extends ConsumerState<HomePage> {
                   ),
               ],
             ),
-          ),
-          IconButton(
-            tooltip: l10n.tr('randomVn'),
-            onPressed: () => context.push('/random'),
-            icon: Icon(Icons.casino_outlined, size: 22, color: scheme.onSurface),
           ),
           const SizedBox(width: 4),
         ],
@@ -959,6 +953,11 @@ class _MenuGrid extends ConsumerWidget {
               label: '用户查询',
               icon: Icons.group_rounded,
               route: '/users',
+            ),
+            buildListRow(
+              label: '随机 VN',
+              icon: Icons.casino_rounded,
+              route: '/random',
             ),
           ],
         ),

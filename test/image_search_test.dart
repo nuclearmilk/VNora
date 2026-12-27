@@ -554,8 +554,10 @@ void main() {
       await tester.tap(find.text('选择图片'));
       await tester.pumpAndSettle();
 
-      // Recognition was automatically persisted.
+      // Recognition was automatically persisted, and no red badge is shown on
+      // the top-right history icon.
       expect(historyNotifier.state, hasLength(1));
+      expect(find.byType(Badge), findsNothing);
 
       // Clear current view, then reopen from top-right History icon.
       await tester.tap(find.text('清除'));

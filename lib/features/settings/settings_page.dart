@@ -317,11 +317,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     Row(
                       children: [
                         Icon(
-                          switch (theme.backgroundEffect) {
-                            BackgroundEffect.none => Icons.motion_photos_off_outlined,
-                            BackgroundEffect.aurora => Icons.auto_awesome_outlined,
-                            BackgroundEffect.rainGlass => Icons.water_drop_outlined,
-                          },
+                          theme.activeBackgroundEffects.length > 1
+                              ? Icons.layers_rounded
+                              : switch (theme.backgroundEffect) {
+                                  BackgroundEffect.none =>
+                                    Icons.motion_photos_off_outlined,
+                                  BackgroundEffect.aurora =>
+                                    Icons.auto_awesome_outlined,
+                                  BackgroundEffect.rainGlass =>
+                                    Icons.water_drop_outlined,
+                                },
                           color: Theme.of(context).colorScheme.primary,
                         ),
                         const SizedBox(width: 16),
@@ -335,7 +340,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                theme.backgroundEffect.description,
+                                theme.activeBackgroundEffects.length > 1
+                                    ? '已叠加：${BackgroundEffect.selectableEffects.where(theme.hasBackgroundEffect).map((e) => e.label).join(' · ')}'
+                                    : theme.backgroundEffect.description,
                                 style: Theme.of(context)
                                     .textTheme
                                     .bodySmall
@@ -347,33 +354,136 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       ],
                     ),
                     const SizedBox(height: 10),
-                    SizedBox(
-                      width: double.infinity,
-                      child: SegmentedButton<BackgroundEffect>(
-                        showSelectedIcon: false,
-                        segments: const [
-                          ButtonSegment(
-                            value: BackgroundEffect.none,
-                            label: Text('关闭'),
+                    if (!theme.multiBackgroundEffects)
+                      SizedBox(
+                        width: double.infinity,
+                        child: SegmentedButton<BackgroundEffect>(
+                          showSelectedIcon: false,
+                          segments: const [
+                            ButtonSegment(
+                              value: BackgroundEffect.none,
+                              label: Text('关闭'),
+                            ),
+                            ButtonSegment(
+                              value: BackgroundEffect.aurora,
+                              label: Text('弥散流光'),
+                            ),
+                            ButtonSegment(
+                              value: BackgroundEffect.rainGlass,
+                              label: Text('雨滴玻璃'),
+                            ),
+                          ],
+                          selected: {theme.backgroundEffect},
+                          onSelectionChanged: (set) => ref
+                              .read(themeNotifierProvider.notifier)
+                              .setBackgroundEffect(set.first),
+                        ),
+                      )
+                    else
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          for (final effect
+                              in BackgroundEffect.selectableEffects)
+                            FilterChip(
+                              avatar: Icon(
+                                switch (effect) {
+                                  BackgroundEffect.aurora =>
+                                    Icons.auto_awesome_outlined,
+                                  BackgroundEffect.rainGlass =>
+                                    Icons.water_drop_outlined,
+                                  BackgroundEffect.none =>
+                                    Icons.motion_photos_off_outlined,
+                                },
+                                size: 16,
+                              ),
+                              label: Text(effect.label),
+                              selected: theme.hasBackgroundEffect(effect),
+                              onSelected: (_) => ref
+                                  .read(themeNotifierProvider.notifier)
+                                  .toggleBackgroundEffect(effect),
+                            ),
+                          if (theme.activeBackgroundEffects.isNotEmpty)
+                            ActionChip(
+                              label: const Text('全部关闭'),
+                              onPressed: () => ref
+                                  .read(themeNotifierProvider.notifier)
+                                  .setBackgroundEffect(BackgroundEffect.none),
+                            ),
+                        ],
+                      ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                '多效果共存',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(
+                                '开启后可同时叠加多个效果并分别调节强度',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(fontSize: 11),
+                              ),
+                            ],
                           ),
-                          ButtonSegment(
-                            value: BackgroundEffect.aurora,
-                            label: Text('弥散流光'),
+                        ),
+                        Switch(
+                          value: theme.multiBackgroundEffects,
+                          onChanged: (v) => ref
+                              .read(themeNotifierProvider.notifier)
+                              .setMultiBackgroundEffects(v),
+                        ),
+                      ],
+                    ),
+                    if (theme.auroraFlow) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Text(
+                            '弥散流光强度',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodyMedium
+                                ?.copyWith(fontWeight: FontWeight.w600),
                           ),
-                          ButtonSegment(
-                            value: BackgroundEffect.rainGlass,
-                            label: Text('雨滴玻璃'),
+                          const Spacer(),
+                          Text(
+                            '${(theme.auroraIntensity * 100).round()}%',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
                           ),
                         ],
-                        selected: {theme.backgroundEffect},
-                        onSelectionChanged: (set) => ref
-                            .read(themeNotifierProvider.notifier)
-                            .setBackgroundEffect(set.first),
                       ),
-                    ),
-                    if (theme.backgroundEffect ==
-                        BackgroundEffect.rainGlass) ...[
-                      const SizedBox(height: 12),
+                      Slider(
+                        value: theme.auroraIntensity.clamp(0.15, 1.0),
+                        min: 0.15,
+                        max: 1.0,
+                        divisions: 17,
+                        label: '${(theme.auroraIntensity * 100).round()}%',
+                        onChanged: (v) => ref
+                            .read(themeNotifierProvider.notifier)
+                            .setAuroraIntensity(v, persist: false),
+                        onChangeEnd: (v) => ref
+                            .read(themeNotifierProvider.notifier)
+                            .setAuroraIntensity(v, persist: true),
+                      ),
+                    ],
+                    if (theme.rainGlassEnabled) ...[
+                      const SizedBox(height: 8),
                       Row(
                         children: [
                           Text(
