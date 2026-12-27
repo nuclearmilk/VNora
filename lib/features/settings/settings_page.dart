@@ -309,16 +309,140 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   ],
                 ),
               ),
-              SwitchListTile(
-                secondary: const Icon(Icons.auto_awesome_outlined),
-                title: const Text('弥散光与背景流光'),
-                subtitle: const Text(
-                  '在磨砂玻璃卡片底层呈现动态弥散光晕',
-                  style: TextStyle(fontSize: 11),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          switch (theme.backgroundEffect) {
+                            BackgroundEffect.none => Icons.motion_photos_off_outlined,
+                            BackgroundEffect.aurora => Icons.auto_awesome_outlined,
+                            BackgroundEffect.rainGlass => Icons.water_drop_outlined,
+                          },
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                '背景动态效果',
+                                style: TextStyle(fontSize: 16),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                theme.backgroundEffect.description,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(fontSize: 11),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: SegmentedButton<BackgroundEffect>(
+                        showSelectedIcon: false,
+                        segments: const [
+                          ButtonSegment(
+                            value: BackgroundEffect.none,
+                            label: Text('关闭'),
+                          ),
+                          ButtonSegment(
+                            value: BackgroundEffect.aurora,
+                            label: Text('弥散流光'),
+                          ),
+                          ButtonSegment(
+                            value: BackgroundEffect.rainGlass,
+                            label: Text('雨滴玻璃'),
+                          ),
+                        ],
+                        selected: {theme.backgroundEffect},
+                        onSelectionChanged: (set) => ref
+                            .read(themeNotifierProvider.notifier)
+                            .setBackgroundEffect(set.first),
+                      ),
+                    ),
+                    if (theme.backgroundEffect ==
+                        BackgroundEffect.rainGlass) ...[
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Text(
+                            '雨量强度',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodyMedium
+                                ?.copyWith(fontWeight: FontWeight.w600),
+                          ),
+                          const Spacer(),
+                          Text(
+                            '${(theme.rainIntensity * 100).round()}%',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Slider(
+                        value: theme.rainIntensity.clamp(0.15, 1.0),
+                        min: 0.15,
+                        max: 1.0,
+                        divisions: 17,
+                        label: '${(theme.rainIntensity * 100).round()}%',
+                        onChanged: (v) => ref
+                            .read(themeNotifierProvider.notifier)
+                            .setRainIntensity(v, persist: false),
+                        onChangeEnd: (v) => ref
+                            .read(themeNotifierProvider.notifier)
+                            .setRainIntensity(v, persist: true),
+                      ),
+                      Row(
+                        children: [
+                          Text(
+                            '玻璃雾气',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodyMedium
+                                ?.copyWith(fontWeight: FontWeight.w600),
+                          ),
+                          const Spacer(),
+                          Text(
+                            '${(theme.rainFog * 100).round()}%',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Slider(
+                        value: theme.rainFog.clamp(0.0, 1.0),
+                        min: 0.0,
+                        max: 1.0,
+                        divisions: 20,
+                        label: '${(theme.rainFog * 100).round()}%',
+                        onChanged: (v) => ref
+                            .read(themeNotifierProvider.notifier)
+                            .setRainFog(v, persist: false),
+                        onChangeEnd: (v) => ref
+                            .read(themeNotifierProvider.notifier)
+                            .setRainFog(v, persist: true),
+                      ),
+                    ],
+                  ],
                 ),
-                value: theme.auroraFlow,
-                onChanged: (v) =>
-                    ref.read(themeNotifierProvider.notifier).setAuroraFlow(v),
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),

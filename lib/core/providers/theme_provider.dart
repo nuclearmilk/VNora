@@ -60,6 +60,25 @@ enum HorizontalSwipeMode {
 /// Visual surface material for section cards and floating bars.
 enum GlassMaterial { frosted, tinted } // 毛玻璃 / 染色玻璃
 
+/// Animated ambient effect rendered over the application's backdrop.
+enum BackgroundEffect {
+  none('none', '关闭', '仅显示静态主题底色或壁纸'),
+  aurora('aurora', '弥散流光', '在磨砂玻璃卡片底层呈现动态弥散光晕'),
+  rainGlass('rainGlass', '雨滴玻璃', 'GPU 着色器实时模拟雨滴积累、滑落与雾气折射');
+
+  const BackgroundEffect(this.key, this.label, this.description);
+  final String key;
+  final String label;
+  final String description;
+
+  static BackgroundEffect fromKey(String? key) {
+    for (final v in values) {
+      if (v.key == key) return v;
+    }
+    return BackgroundEffect.aurora;
+  }
+}
+
 /// Preferred machine-translation engine used when community human translations
 /// are unavailable (or for character bios and reviews).
 enum TranslationEngine {
@@ -182,7 +201,9 @@ class ThemeSettings {
     this.titleDisplay = TitleDisplayMode.romanized,
     this.startupPage = StartupPage.home,
     this.useCustomSeedColor = false,
-    this.auroraFlow = true,
+    this.backgroundEffect = BackgroundEffect.aurora,
+    this.rainIntensity = 0.62,
+    this.rainFog = 0.48,
     this.glassOpacity = 0.54,
     this.glassMaterial = GlassMaterial.frosted,
     this.hideCardBorder = false,
@@ -233,9 +254,20 @@ class ThemeSettings {
   /// seed color.
   final bool useCustomSeedColor;
 
+  /// Active animated background effect rendered behind glass surfaces.
+  final BackgroundEffect backgroundEffect;
+
+  /// Rain intensity (0.15 - 1.0) when [backgroundEffect] is [BackgroundEffect.rainGlass].
+  final double rainIntensity;
+
+  /// Glass condensation mist intensity (0.0 - 1.0) when [backgroundEffect] is
+  /// [BackgroundEffect.rainGlass].
+  final double rainFog;
+
   /// Whether the animated diffused ambient glow & flowing aurora backdrop is
-  /// rendered behind translucent frosted glass surfaces.
-  final bool auroraFlow;
+  /// currently active. Kept for backward compatibility with existing widgets
+  /// and tests.
+  bool get auroraFlow => backgroundEffect == BackgroundEffect.aurora;
 
   /// Opacity (0.0 - 0.90) of frosted glass section cards.
   final double glassOpacity;
@@ -346,7 +378,10 @@ class ThemeSettings {
     TitleDisplayMode? titleDisplay,
     StartupPage? startupPage,
     bool? useCustomSeedColor,
+    BackgroundEffect? backgroundEffect,
     bool? auroraFlow,
+    double? rainIntensity,
+    double? rainFog,
     double? glassOpacity,
     GlassMaterial? glassMaterial,
     bool? hideCardBorder,
@@ -372,6 +407,10 @@ class ThemeSettings {
     int? vnCardColumns,
     TranslationEngine? translationEngine,
   }) {
+    final resolvedEffect = backgroundEffect ??
+        (auroraFlow == null
+            ? this.backgroundEffect
+            : (auroraFlow ? BackgroundEffect.aurora : BackgroundEffect.none));
     return ThemeSettings(
       seedColor: seedColor ?? this.seedColor,
       mode: mode ?? this.mode,
@@ -385,7 +424,9 @@ class ThemeSettings {
       titleDisplay: titleDisplay ?? this.titleDisplay,
       startupPage: startupPage ?? this.startupPage,
       useCustomSeedColor: useCustomSeedColor ?? this.useCustomSeedColor,
-      auroraFlow: auroraFlow ?? this.auroraFlow,
+      backgroundEffect: resolvedEffect,
+      rainIntensity: rainIntensity ?? this.rainIntensity,
+      rainFog: rainFog ?? this.rainFog,
       glassOpacity: glassOpacity ?? this.glassOpacity,
       glassMaterial: glassMaterial ?? this.glassMaterial,
       hideCardBorder: hideCardBorder ?? this.hideCardBorder,
@@ -433,6 +474,9 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
   static const _keyStartupPage = 'startup_page';
   static const _keyUseCustomSeed = 'theme_use_custom_seed';
   static const _keyAuroraFlow = 'theme_aurora_flow';
+  static const _keyBackgroundEffect = 'theme_background_effect';
+  static const _keyRainIntensity = 'theme_rain_intensity';
+  static const _keyRainFog = 'theme_rain_fog';
   static const _keyGlassOpacity = 'theme_glass_opacity';
   static const _keyGlassMaterial = 'theme_glass_material';
   static const _keyHideCardBorder = 'theme_hide_card_border';
@@ -469,6 +513,9 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     final startupStr = prefs.getString(_keyStartupPage);
     final useCustomSeed = prefs.getBool(_keyUseCustomSeed);
     final auroraFlow = prefs.getBool(_keyAuroraFlow);
+    final backgroundEffectStr = prefs.getString(_keyBackgroundEffect);
+    final rainIntensity = prefs.getDouble(_keyRainIntensity);
+    final rainFog = prefs.getDouble(_keyRainFog);
     final glassOpacity = prefs.getDouble(_keyGlassOpacity);
     final glassMaterialStr = prefs.getString(_keyGlassMaterial);
     final hideCardBorder = prefs.getBool(_keyHideCardBorder);
@@ -493,6 +540,12 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     final tabletMode = prefs.getBool(_keyTabletMode);
     final vnCardColumns = prefs.getInt(_keyVnCardColumns);
     final translationEngineStr = prefs.getString(_keyTranslationEngine);
+
+    final resolvedBackgroundEffect = backgroundEffectStr != null
+        ? BackgroundEffect.fromKey(backgroundEffectStr)
+        : (auroraFlow == false
+            ? BackgroundEffect.none
+            : BackgroundEffect.aurora);
 
     return ThemeSettings(
       seedColor: seed == null
@@ -522,7 +575,9 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
         _ => StartupPage.home,
       },
       useCustomSeedColor: useCustomSeed ?? false,
-      auroraFlow: auroraFlow ?? true,
+      backgroundEffect: resolvedBackgroundEffect,
+      rainIntensity: (rainIntensity ?? 0.62).clamp(0.15, 1.0),
+      rainFog: (rainFog ?? 0.48).clamp(0.0, 1.0),
       glassOpacity: (glassOpacity ?? 0.54).clamp(0.0, 0.90),
       glassMaterial: switch (glassMaterialStr) {
         'tinted' => GlassMaterial.tinted,
@@ -901,8 +956,31 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
   }
 
   Future<void> setAuroraFlow(bool value) async {
-    state = state.copyWith(auroraFlow: value);
-    await _prefs.setBool(_keyAuroraFlow, value);
+    await setBackgroundEffect(
+      value ? BackgroundEffect.aurora : BackgroundEffect.none,
+    );
+  }
+
+  Future<void> setBackgroundEffect(BackgroundEffect effect) async {
+    state = state.copyWith(backgroundEffect: effect);
+    await _prefs.setString(_keyBackgroundEffect, effect.key);
+    await _prefs.setBool(_keyAuroraFlow, effect == BackgroundEffect.aurora);
+  }
+
+  Future<void> setRainIntensity(double value, {bool persist = true}) async {
+    final clamped = value.clamp(0.15, 1.0);
+    state = state.copyWith(rainIntensity: clamped);
+    if (persist) {
+      await _prefs.setDouble(_keyRainIntensity, clamped);
+    }
+  }
+
+  Future<void> setRainFog(double value, {bool persist = true}) async {
+    final clamped = value.clamp(0.0, 1.0);
+    state = state.copyWith(rainFog: clamped);
+    if (persist) {
+      await _prefs.setDouble(_keyRainFog, clamped);
+    }
   }
 
   Future<void> setGlassOpacity(double value, {bool persist = true}) async {

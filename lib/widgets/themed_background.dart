@@ -1,7 +1,9 @@
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/providers/theme_provider.dart';
@@ -12,10 +14,16 @@ import '../core/theme/app_theme.dart';
 /// - In plain theme mode: Daylight Monet (`#E9EFFA`) for light mode, or
 ///   Luminous Aurora (`#060A12`) for dark mode.
 /// - When a wallpaper is selected: renders the wallpaper behind a subtle scrim.
-/// - When [ThemeSettings.auroraFlow] is enabled: overlays smooth, GPU-friendly
-///   diffused radial light orbs and a flowing aurora sweep paced at ~20fps so
-///   the signature 16-second drift remains visually smooth while slashing
-///   120Hz GPU blur re-captures by ~83%.
+/// - Depending on [ThemeSettings.backgroundEffect]:
+///   - [BackgroundEffect.none]: static theme backdrop or wallpaper.
+///   - [BackgroundEffect.aurora]: overlays smooth, GPU-friendly diffused radial
+///     light orbs and a flowing aurora sweep paced at ~20fps so the signature
+///     16-second drift remains visually smooth while slashing 120Hz GPU blur
+///     re-captures by ~83%.
+///   - [BackgroundEffect.rainGlass]: applies a real-time Impeller GLSL fragment
+///     shader (`shaders/rain_glass.frag`) over the backdrop to render
+///     accumulating and sliding raindrops with per-pixel lens refraction and
+///     condensation fog wiping, falling back cleanly on non-Impeller backends.
 class ThemedBackground extends ConsumerStatefulWidget {
   const ThemedBackground({
     super.key,
@@ -63,7 +71,8 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
       vsync: this,
       duration: const Duration(seconds: 16),
     )..addListener(_onTick);
-    if (ref.read(themeNotifierProvider).auroraFlow) {
+    if (ref.read(themeNotifierProvider).backgroundEffect ==
+        BackgroundEffect.aurora) {
       _controller.repeat();
     }
   }
@@ -76,8 +85,8 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
     }
   }
 
-  void _syncAnimation(bool enabled, bool disableAnimations) {
-    final shouldRun = enabled && !disableAnimations;
+  void _syncAuroraAnimation(BackgroundEffect effect, bool disableAnimations) {
+    final shouldRun = effect == BackgroundEffect.aurora && !disableAnimations;
     if (shouldRun && !_controller.isAnimating) {
       _controller.repeat();
     } else if (!shouldRun && _controller.isAnimating) {
@@ -96,9 +105,9 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
   @override
   Widget build(BuildContext context) {
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
-    ref.listen<bool>(
-      themeNotifierProvider.select((s) => s.auroraFlow),
-      (_, next) => _syncAnimation(next, disableAnimations),
+    ref.listen<BackgroundEffect>(
+      themeNotifierProvider.select((s) => s.backgroundEffect),
+      (_, next) => _syncAuroraAnimation(next, disableAnimations),
     );
 
     final bgSlice = ref.watch(
@@ -106,12 +115,14 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
         (s) => (
           backgroundId: s.backgroundId,
           customBackgroundPath: s.customBackgroundPath,
-          auroraFlow: s.auroraFlow,
+          backgroundEffect: s.backgroundEffect,
+          rainIntensity: s.rainIntensity,
+          rainFog: s.rainFog,
           mode: s.mode,
         ),
       ),
     );
-    _syncAnimation(bgSlice.auroraFlow, disableAnimations);
+    _syncAuroraAnimation(bgSlice.backgroundEffect, disableAnimations);
 
     final bg = AppBackgrounds.byId(
       bgSlice.backgroundId,
@@ -150,34 +161,53 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
       );
     }
 
-    return Stack(
+    final Widget baseBackdrop = Stack(
+      fit: StackFit.expand,
       children: [
         // Solid base canvas preventing flashes during route transitions.
-        Positioned.fill(
-          child: ColoredBox(color: glass.canvasBase),
-        ),
-        if (wallpaperLayer != null) Positioned.fill(child: wallpaperLayer),
-        // Diffused ambient light orbs & flowing aurora layer.
-        if (bgSlice.auroraFlow)
+        ColoredBox(color: glass.canvasBase),
+        if (wallpaperLayer != null) wallpaperLayer,
+      ],
+    );
+
+    return Stack(
+      children: [
+        if (bgSlice.backgroundEffect == BackgroundEffect.rainGlass)
           Positioned.fill(
             child: IgnorePointer(
-              child: RepaintBoundary(
-                child: ValueListenableBuilder<double>(
-                  valueListenable: _pacedProgress,
-                  builder: (context, progress, _) {
-                    return CustomPaint(
-                      painter: _AuroraGlowPainter(
-                        progress: progress,
-                        seed: seed,
-                        isDark: isDark,
-                        hasWallpaper: hasBg,
-                      ),
-                    );
-                  },
+              child: _RainGlassBackdrop(
+                rainAmount: bgSlice.rainIntensity,
+                fogAmount: bgSlice.rainFog,
+                isDark: isDark,
+                disableAnimations: disableAnimations,
+                child: baseBackdrop,
+              ),
+            ),
+          )
+        else ...[
+          Positioned.fill(child: baseBackdrop),
+          // Diffused ambient light orbs & flowing aurora layer.
+          if (bgSlice.backgroundEffect == BackgroundEffect.aurora)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: RepaintBoundary(
+                  child: ValueListenableBuilder<double>(
+                    valueListenable: _pacedProgress,
+                    builder: (context, progress, _) {
+                      return CustomPaint(
+                        painter: _AuroraGlowPainter(
+                          progress: progress,
+                          seed: seed,
+                          isDark: isDark,
+                          hasWallpaper: hasBg,
+                        ),
+                      );
+                    },
+                  ),
                 ),
               ),
             ),
-          ),
+        ],
         widget.child,
       ],
     );
@@ -387,5 +417,232 @@ class _AuroraGlowPainter extends CustomPainter {
         oldDelegate.seed != seed ||
         oldDelegate.isDark != isDark ||
         oldDelegate.hasWallpaper != hasWallpaper;
+  }
+}
+
+/// Applies the GPU fragment shader (`shaders/rain_glass.frag`) directly to the
+/// rendered backdrop layer via [ui.ImageFilter.shader] on Impeller, refracting
+/// the user's wallpaper or theme surface through animated accumulating and
+/// sliding raindrops with fog-wiping tracks.
+///
+/// Falls back to a lightweight [CustomPainter] overlay on non-Impeller backends
+/// (e.g., Skia or unit-test runners) so the effect never throws.
+class _RainGlassBackdrop extends StatefulWidget {
+  const _RainGlassBackdrop({
+    required this.rainAmount,
+    required this.fogAmount,
+    required this.isDark,
+    required this.disableAnimations,
+    required this.child,
+  });
+
+  final double rainAmount;
+  final double fogAmount;
+  final bool isDark;
+  final bool disableAnimations;
+  final Widget child;
+
+  static const String _shaderAsset = 'shaders/rain_glass.frag';
+  static Future<ui.FragmentProgram>? _programFuture;
+
+  static Future<ui.FragmentProgram> _loadProgram() {
+    return _programFuture ??= ui.FragmentProgram.fromAsset(_shaderAsset);
+  }
+
+  @override
+  State<_RainGlassBackdrop> createState() => _RainGlassBackdropState();
+}
+
+class _RainGlassBackdropState extends State<_RainGlassBackdrop>
+    with SingleTickerProviderStateMixin {
+  static const int _frameIntervalUs = 33333; // ~30fps GPU pacing
+
+  late final Ticker _ticker;
+  final ValueNotifier<double> _timeSeconds = ValueNotifier<double>(4.2);
+  int _lastStepUs = 0;
+  ui.FragmentShader? _shader;
+  bool _shaderReady = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = createTicker(_onTick);
+    if (!widget.disableAnimations) {
+      _ticker.start();
+    }
+    _initShader();
+  }
+
+  Future<void> _initShader() async {
+    if (!ui.ImageFilter.isShaderFilterSupported) return;
+    try {
+      final program = await _RainGlassBackdrop._loadProgram();
+      if (!mounted) return;
+      final shader = program.fragmentShader();
+      // Indices 0..1 (u_size) are populated by Impeller; initialize safely.
+      shader.setFloat(0, 1.0);
+      shader.setFloat(1, 1.0);
+      _shader = shader;
+      setState(() => _shaderReady = true);
+    } catch (_) {
+      // Fall back gracefully if the shader asset cannot be loaded.
+    }
+  }
+
+  void _onTick(Duration elapsed) {
+    final us = elapsed.inMicroseconds;
+    if (us - _lastStepUs < _frameIntervalUs) return;
+    _lastStepUs = us;
+    // Wrap periodically well above visual repetition scales to keep float
+    // precision crisp on mobile GPUs during long sessions.
+    _timeSeconds.value = 4.2 + (us / 1000000.0) % 7200.0;
+  }
+
+  @override
+  void didUpdateWidget(covariant _RainGlassBackdrop oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.disableAnimations != oldWidget.disableAnimations) {
+      if (widget.disableAnimations && _ticker.isActive) {
+        _ticker.stop();
+      } else if (!widget.disableAnimations && !_ticker.isActive) {
+        _lastStepUs = 0;
+        _ticker.start();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    _timeSeconds.dispose();
+    _shader?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final shader = _shader;
+    if (_shaderReady && shader != null && ui.ImageFilter.isShaderFilterSupported) {
+      return RepaintBoundary(
+        child: ValueListenableBuilder<double>(
+          valueListenable: _timeSeconds,
+          child: widget.child,
+          builder: (context, time, child) {
+            shader
+              ..setFloat(2, time)
+              ..setFloat(3, widget.rainAmount)
+              ..setFloat(4, widget.fogAmount)
+              ..setFloat(5, widget.isDark ? 1.0 : 0.0);
+            return ImageFiltered(
+              imageFilter: ui.ImageFilter.shader(
+                shader,
+                filterQuality: FilterQuality.medium,
+              ),
+              child: child,
+            );
+          },
+        ),
+      );
+    }
+
+    // Fallback for non-Impeller backends or while the shader program compiles.
+    return RepaintBoundary(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          widget.child,
+          ValueListenableBuilder<double>(
+            valueListenable: _timeSeconds,
+            builder: (context, time, _) {
+              return CustomPaint(
+                painter: _RainGlassFallbackPainter(
+                  time: time,
+                  rainAmount: widget.rainAmount,
+                  fogAmount: widget.fogAmount,
+                  isDark: widget.isDark,
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Lightweight Canvas fallback rendered only when [ui.ImageFilter.shader] is
+/// unavailable (e.g., Skia backend or widget tests).
+class _RainGlassFallbackPainter extends CustomPainter {
+  const _RainGlassFallbackPainter({
+    required this.time,
+    required this.rainAmount,
+    required this.fogAmount,
+    required this.isDark,
+  });
+
+  final double time;
+  final double rainAmount;
+  final double fogAmount;
+  final bool isDark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+
+    if (fogAmount > 0.01) {
+      final mistColor = isDark
+          ? const Color(0xFFB8CCE4).withValues(alpha: 0.08 * fogAmount)
+          : Colors.white.withValues(alpha: 0.14 * fogAmount);
+      canvas.drawRect(Offset.zero & size, Paint()..color = mistColor);
+    }
+
+    final dropCount = (18 + (rainAmount * 42).round()).clamp(12, 64);
+    final highlightPaint = Paint()
+      ..color = Colors.white.withValues(alpha: isDark ? 0.42 : 0.62);
+    final shadowPaint = Paint()
+      ..color = Colors.black.withValues(alpha: isDark ? 0.22 : 0.12);
+
+    for (var i = 0; i < dropCount; i++) {
+      final seed = i * 12.9898;
+      final fx = (math.sin(seed * 1.7) * 43758.5453) % 1.0;
+      final fy0 = (math.sin(seed * 3.1 + 1.4) * 23421.631) % 1.0;
+      final speed = 0.04 + ((math.sin(seed * 5.3) * 12345.6) % 1.0).abs() * 0.11;
+      final r = 2.0 + ((math.sin(seed * 2.3) * 9876.5) % 1.0).abs() * 4.2;
+
+      final x = fx.abs() * size.width;
+      final y = ((fy0.abs() + time * speed) % 1.08 - 0.04) * size.height;
+
+      canvas.drawOval(
+        Rect.fromCenter(center: Offset(x + 0.6, y + 1.2), width: r * 1.9, height: r * 2.4),
+        shadowPaint,
+      );
+      canvas.drawOval(
+        Rect.fromCenter(center: Offset(x, y), width: r * 1.8, height: r * 2.3),
+        Paint()
+          ..shader = RadialGradient(
+            center: const Alignment(-0.3, -0.35),
+            colors: [
+              Colors.white.withValues(alpha: isDark ? 0.35 : 0.55),
+              Colors.white.withValues(alpha: 0.06),
+              Colors.black.withValues(alpha: isDark ? 0.24 : 0.12),
+            ],
+          ).createShader(
+            Rect.fromCenter(center: Offset(x, y), width: r * 2.0, height: r * 2.4),
+          ),
+      );
+      canvas.drawCircle(
+        Offset(x - r * 0.28, y - r * 0.34),
+        math.max(0.7, r * 0.24),
+        highlightPaint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _RainGlassFallbackPainter oldDelegate) {
+    return oldDelegate.time != time ||
+        oldDelegate.rainAmount != rainAmount ||
+        oldDelegate.fogAmount != fogAmount ||
+        oldDelegate.isDark != isDark;
   }
 }

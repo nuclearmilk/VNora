@@ -596,13 +596,13 @@ void main() {
         findsOneWidget,
       );
 
-      // Verify vertical order: 主题模式 < 卡片材质 < 弥散光与背景流光 < 区块背景透明度 < 去掉背景框 < 背景主题.
+      // Verify vertical order: 主题模式 < 卡片材质 < 背景动态效果 < 区块背景透明度 < 去掉背景框 < 背景主题.
       final yMaterial = tester.getTopLeft(find.text('卡片材质')).dy;
-      final yAurora = tester.getTopLeft(find.text('弥散光与背景流光')).dy;
+      final yEffect = tester.getTopLeft(find.text('背景动态效果')).dy;
       final yOpacity = tester.getTopLeft(find.text('区块背景透明度')).dy;
       final yHideBorder = tester.getTopLeft(find.text('去掉背景框')).dy;
-      expect(yMaterial, lessThan(yAurora));
-      expect(yAurora, lessThan(yOpacity));
+      expect(yMaterial, lessThan(yEffect));
+      expect(yEffect, lessThan(yOpacity));
       expect(yOpacity, lessThan(yHideBorder));
 
       // Switch to tinted glass: opacity stays 0.54, auroraFlow stays enabled.
@@ -623,11 +623,15 @@ void main() {
         findsOneWidget,
       );
 
-      // Aurora switch remains interactive under tinted glass.
-      await tester.ensureVisible(find.text('弥散光与背景流光'));
+      // Background effect selector remains interactive under tinted glass.
+      await tester.ensureVisible(find.text('背景动态效果'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('弥散光与背景流光'));
+      await tester.tap(find.text('关闭'));
       await tester.pumpAndSettle();
+      expect(
+        container.read(themeNotifierProvider).backgroundEffect,
+        BackgroundEffect.none,
+      );
       expect(container.read(themeNotifierProvider).auroraFlow, isFalse);
 
       // Toggle Hide Card Border on.

@@ -35,6 +35,8 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  shaders:
+    - shaders/rain_glass.frag
   assets:
     - assets/images/lang/
     - assets/images/plat/
