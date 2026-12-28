@@ -83,20 +83,25 @@ double _hash01(int seed, double salt) {
   return x - x.floorToDouble();
 }
 
-/// Renders layered drifting sakura petals with authentic elongated notched
-/// silhouettes, subtle veins, lateral 3D tumble, and soft depth-of-field blur
-/// on distant petals (no circular halo artifacts).
+/// Renders layered drifting sakura petals with authentic obovate Somei-Yoshino
+/// silhouettes across multiple viewing angles, pale blush-to-porcelain radial
+/// gradients, subtle crosswind drift, lateral 3D tumble, and soft bokeh blur on
+/// distant petals.
 class SakuraBackdrop extends StatelessWidget {
   const SakuraBackdrop({
     super.key,
     required this.intensity,
     required this.speed,
+    this.wind = 0.42,
     required this.isDark,
     required this.disableAnimations,
   });
 
   final double intensity;
   final double speed;
+
+  /// Horizontal crosswind strength (`-1.0` blowing left .. `0.0` calm .. `+1.0` blowing right).
+  final double wind;
   final bool isDark;
   final bool disableAnimations;
 
@@ -109,6 +114,7 @@ class SakuraBackdrop extends StatelessWidget {
           time: time,
           intensity: intensity,
           speed: speed,
+          wind: wind,
           isDark: isDark,
         ),
       ),
@@ -123,7 +129,6 @@ class _SakuraPetalSeed {
     required this.depth,
     required this.variant,
     required this.fallSpeed,
-    required this.driftSpeed,
     required this.swayAmp,
     required this.swayFreq,
     required this.swayPhase,
@@ -140,7 +145,6 @@ class _SakuraPetalSeed {
   final double depth;
   final int variant;
   final double fallSpeed;
-  final double driftSpeed;
   final double swayAmp;
   final double swayFreq;
   final double swayPhase;
@@ -157,72 +161,82 @@ class _SakuraPainter extends CustomPainter {
     required this.time,
     required this.intensity,
     required this.speed,
+    required this.wind,
     required this.isDark,
   });
 
   final double time;
   final double intensity;
   final double speed;
+  final double wind;
   final bool isDark;
 
   static const int _maxPetals = 64;
 
-  /// Three elongated, authentic sakura petal silhouettes with shallow apical
-  /// notches and slender tapered bases (height/width ~1.55–2.05) so they read
-  /// distinctly as real blossoms rather than hearts.
+  /// Four authentic obovate sakura petal silhouettes (narrow delicate stem
+  /// base widening smoothly to soft shoulders with only a tiny clipped notch
+  /// at the apex), including angled cup/crescent views like real drifting
+  /// blossoms.
   static final List<Path> _petalPaths = [
-    _buildClassicPetalPath(),
-    _buildCurvedPetalPath(),
-    _buildSoftPetalPath(),
+    _buildFlatObovatePetal(),
+    _buildAngledCupPetal(),
+    _buildCrescentSidePetal(),
+    _buildSlightlyCurledPetal(),
   ];
 
-  static final Path _veinPath = _buildVeinPath();
-
-  static Path _buildClassicPetalPath() {
-    // Classic Somei-Yoshino petal: slender base at y=+1.05, widest near y=-0.34,
-    // delicate shallow V-notch at tip y=-0.96 -> -0.83 -> -0.96.
+  static Path _buildFlatObovatePetal() {
+    // Slender neck near base y=+1.02, broadest smoothly around y=-0.42,
+    // gentle flattened top with a tiny crisp notch (width 0.13, depth 0.14).
     return Path()
-      ..moveTo(0.0, 1.05)
-      ..cubicTo(0.24, 0.72, 0.56, 0.16, 0.56, -0.34)
-      ..cubicTo(0.56, -0.74, 0.30, -1.03, 0.085, -0.95)
-      ..quadraticBezierTo(0.0, -0.82, -0.085, -0.95)
-      ..cubicTo(-0.30, -1.03, -0.56, -0.74, -0.56, -0.34)
-      ..cubicTo(-0.56, 0.16, -0.24, 0.72, 0.0, 1.05)
+      ..moveTo(0.0, 1.02)
+      ..cubicTo(0.10, 0.78, 0.34, 0.36, 0.49, -0.06)
+      ..cubicTo(0.58, -0.34, 0.56, -0.72, 0.34, -0.92)
+      ..cubicTo(0.24, -1.00, 0.13, -0.98, 0.065, -0.92)
+      ..lineTo(0.0, -0.79)
+      ..lineTo(-0.065, -0.92)
+      ..cubicTo(-0.13, -0.98, -0.24, -1.00, -0.34, -0.92)
+      ..cubicTo(-0.56, -0.72, -0.58, -0.34, -0.49, -0.06)
+      ..cubicTo(-0.34, 0.36, -0.10, 0.78, 0.0, 1.02)
       ..close();
   }
 
-  static Path _buildCurvedPetalPath() {
-    // Slightly asymmetric, slender wind-swept petal.
+  static Path _buildAngledCupPetal() {
+    // 45° oblique cup view: convex outer arc, softly tucked inner margin.
     return Path()
-      ..moveTo(0.02, 1.10)
-      ..cubicTo(0.28, 0.72, 0.54, 0.12, 0.48, -0.42)
-      ..cubicTo(0.44, -0.82, 0.24, -1.06, 0.04, -0.98)
-      ..quadraticBezierTo(-0.04, -0.86, -0.11, -0.97)
-      ..cubicTo(-0.30, -1.02, -0.48, -0.72, -0.46, -0.26)
-      ..cubicTo(-0.44, 0.26, -0.20, 0.76, 0.02, 1.10)
+      ..moveTo(-0.04, 1.04)
+      ..cubicTo(0.18, 0.78, 0.46, 0.28, 0.50, -0.24)
+      ..cubicTo(0.52, -0.62, 0.36, -0.94, 0.14, -0.98)
+      ..lineTo(0.06, -0.84)
+      ..lineTo(-0.04, -0.94)
+      ..cubicTo(-0.26, -0.90, -0.34, -0.54, -0.32, -0.12)
+      ..cubicTo(-0.30, 0.36, -0.18, 0.78, -0.04, 1.04)
       ..close();
   }
 
-  static Path _buildSoftPetalPath() {
-    // Rounded inner petal with only a gentle dimple at the tip.
+  static Path _buildCrescentSidePetal() {
+    // Sleek side-gliding curved petal (resembles an anime sakura petal).
     return Path()
-      ..moveTo(0.0, 0.96)
-      ..cubicTo(0.28, 0.68, 0.58, 0.18, 0.56, -0.28)
-      ..cubicTo(0.54, -0.70, 0.28, -0.98, 0.07, -0.93)
-      ..quadraticBezierTo(0.0, -0.84, -0.07, -0.93)
-      ..cubicTo(-0.28, -0.98, -0.54, -0.70, -0.56, -0.28)
-      ..cubicTo(-0.58, 0.18, -0.28, 0.68, 0.0, 0.96)
+      ..moveTo(-0.12, 1.04)
+      ..cubicTo(0.18, 0.76, 0.42, 0.20, 0.36, -0.38)
+      ..cubicTo(0.32, -0.72, 0.18, -0.96, 0.04, -1.02)
+      ..cubicTo(0.06, -0.58, 0.04, -0.08, -0.04, 0.40)
+      ..cubicTo(-0.10, 0.68, -0.18, 0.88, -0.12, 1.04)
       ..close();
   }
 
-  static Path _buildVeinPath() {
+  static Path _buildSlightlyCurledPetal() {
+    // Slightly asymmetric petal with one softly lifted lobe.
     return Path()
-      ..moveTo(0.0, 0.92)
-      ..quadraticBezierTo(0.0, 0.0, 0.0, -0.66)
-      ..moveTo(0.0, 0.88)
-      ..quadraticBezierTo(0.18, 0.12, 0.24, -0.58)
-      ..moveTo(0.0, 0.88)
-      ..quadraticBezierTo(-0.18, 0.12, -0.24, -0.58);
+      ..moveTo(0.02, 1.00)
+      ..cubicTo(0.16, 0.74, 0.44, 0.26, 0.52, -0.20)
+      ..cubicTo(0.58, -0.56, 0.44, -0.88, 0.20, -0.98)
+      ..cubicTo(0.14, -1.00, 0.08, -0.96, 0.04, -0.91)
+      ..lineTo(-0.02, -0.79)
+      ..lineTo(-0.08, -0.90)
+      ..cubicTo(-0.20, -0.98, -0.38, -0.88, -0.46, -0.58)
+      ..cubicTo(-0.54, -0.24, -0.40, 0.28, -0.14, 0.74)
+      ..cubicTo(-0.06, 0.88, -0.01, 0.96, 0.02, 1.00)
+      ..close();
   }
 
   static final List<_SakuraPetalSeed> _petals = List.generate(
@@ -230,50 +244,56 @@ class _SakuraPainter extends CustomPainter {
     (i) {
       final depth = _hash01(i, 1.1);
       final isNear = depth > 0.78;
+      // Bias slightly toward natural flat & angled views with occasional sleek crescents.
+      final vRoll = _hash01(i, 15.3);
+      final variant = vRoll < 0.42
+          ? 0
+          : vRoll < 0.72
+              ? 1
+              : vRoll < 0.88
+                  ? 3
+                  : 2;
       return _SakuraPetalSeed(
         x0: _hash01(i, 2.3),
         y0: _hash01(i, 3.7),
         depth: depth,
-        variant: i % _petalPaths.length,
-        fallSpeed: 0.030 + depth * 0.052 + _hash01(i, 4.9) * 0.016,
-        driftSpeed: 0.015 + depth * 0.022 + _hash01(i, 5.2) * 0.012,
-        swayAmp: 0.022 + depth * 0.038 + _hash01(i, 6.4) * 0.016,
-        swayFreq: 0.55 + _hash01(i, 7.1) * 0.90,
+        variant: variant,
+        fallSpeed: 0.028 + depth * 0.048 + _hash01(i, 4.9) * 0.015,
+        swayAmp: 0.020 + depth * 0.036 + _hash01(i, 6.4) * 0.014,
+        swayFreq: 0.55 + _hash01(i, 7.1) * 0.85,
         swayPhase: _hash01(i, 8.3) * math.pi * 2,
         rot0: _hash01(i, 9.6) * math.pi * 2,
-        rotSpeed: (_hash01(i, 10.7) - 0.5) * (isNear ? 1.25 : 0.95),
+        rotSpeed: (_hash01(i, 10.7) - 0.5) * (isNear ? 1.15 : 0.85),
         flipPhase: _hash01(i, 11.4) * math.pi * 2,
-        flipSpeed: 0.9 + _hash01(i, 12.8) * 1.45,
-        sizeScale: 0.76 + _hash01(i, 13.5) * 0.44,
+        flipSpeed: 0.85 + _hash01(i, 12.8) * 1.35,
+        sizeScale: 0.74 + _hash01(i, 13.5) * 0.44,
         tint: _hash01(i, 14.9),
       );
     },
     growable: false,
   );
 
-  // Authentic sakura coloring: pale blossom-white tip transitioning into a soft
-  // blush-pink body and slightly warmer rose base.
-  static const _tipLightA = Color(0xFFFFF6F9);
-  static const _tipLightB = Color(0xFFFFE5EE);
-  static const _midLight = Color(0xFFFFBFD4);
-  static const _baseLight = Color(0xFFF08FB0);
-  static const _backLight = Color(0xFFF4A8C2);
+  // Authentic Somei-Yoshino palette: soft blush concentrating right at the stem
+  // base, fading smoothly to delicate porcelain snow-pink across the blade.
+  static const _baseLight = Color(0xFFF3A1BE);
+  static const _midLight = Color(0xFFFFDCE8);
+  static const _tipLight = Color(0xFFFFF9FB);
+  static const _backLight = Color(0xFFF7C1D4);
 
-  static const _tipDarkA = Color(0xFFFFEFF5);
-  static const _tipDarkB = Color(0xFFFFD6E5);
-  static const _midDark = Color(0xFFF6A8C5);
-  static const _baseDark = Color(0xFFDB749B);
-  static const _backDark = Color(0xFFE088AB);
+  static const _baseDark = Color(0xFFE07EA6);
+  static const _midDark = Color(0xFFFAC7DA);
+  static const _tipDark = Color(0xFFFFF4F8);
+  static const _backDark = Color(0xFFE8A4C0);
 
-  static const _petalStops = [0.0, 0.54, 1.0];
-  static const _petalRect = Rect.fromLTWH(-0.65, -1.08, 1.30, 2.20);
-  static const _farBlur = MaskFilter.blur(BlurStyle.normal, 1.4);
+  static const _gradStops = [0.0, 0.36, 1.0];
+  static const _farBlur = MaskFilter.blur(BlurStyle.normal, 1.5);
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
 
     final clampedIntensity = intensity.clamp(0.15, 1.0);
+    final clampedWind = wind.clamp(-1.0, 1.0);
     final speedMul = 0.45 + speed.clamp(0.25, 1.0) * 1.15;
     final t = time * speedMul;
 
@@ -281,51 +301,54 @@ class _SakuraPainter extends CustomPainter {
         .clamp(12, _maxPetals);
 
     final baseUnit = math.min(size.width, size.height).clamp(320.0, 720.0);
-    final gust = math.sin(t * 0.31) * 0.012;
 
-    final veinPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.032
-      ..strokeCap = StrokeCap.round;
+    // Periodic spring breeze modulating crosswind strength smoothly.
+    final gustWave = 0.72 + 0.28 * math.sin(t * 0.38) + 0.14 * math.cos(t * 0.87);
+    final windAccel = clampedWind * gustWave;
+    final windTilt = clampedWind * 0.32;
 
     final edgePaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.028;
+      ..strokeWidth = 0.020;
 
     for (var i = 0; i < petalCount; i++) {
       final p = _petals[i];
-      final rawY = (p.y0 + t * p.fallSpeed) % 1.18 - 0.09;
+      final parallaxWind = 0.55 + p.depth * 0.90;
+      final horizontalDrift = windAccel * 0.068 * parallaxWind;
       final sway = math.sin(t * p.swayFreq + p.swayPhase) * p.swayAmp +
-          math.cos(t * p.swayFreq * 0.52 + p.swayPhase) * (p.swayAmp * 0.36);
-      final rawX = (p.x0 + t * p.driftSpeed + sway + gust * (0.5 + p.depth)) %
-              1.18 -
-          0.09;
+          math.cos(t * p.swayFreq * 0.52 + p.swayPhase) * (p.swayAmp * 0.34);
 
-      final pos = Offset(rawX * size.width, rawY * size.height);
+      final rawY = (p.y0 + t * p.fallSpeed) % 1.20 - 0.10;
+      final rawX = (p.x0 + t * horizontalDrift + sway) % 1.24 - 0.12;
+      final wrappedX = rawX < -0.12 ? rawX + 1.24 : rawX;
+
+      final pos = Offset(wrappedX * size.width, rawY * size.height);
       final scale = (baseUnit * (0.010 + p.depth * 0.017)) * p.sizeScale;
-      final rotation = p.rot0 + t * p.rotSpeed + sway * 4.5;
+      final rotation = p.rot0 + t * p.rotSpeed + windTilt + sway * 3.8;
 
-      // Lateral 3D flip narrows the petal sideways into a slim crescent arc,
-      // matching real tumbling sakura petals without squashing them into hearts.
+      // Side-on 3D tumble narrows petals gracefully without squashing into hearts.
       final flipCos = math.cos(t * p.flipSpeed + p.flipPhase);
-      final flipScaleX = 0.22 + 0.78 * flipCos.abs();
+      final flipScaleX =
+          p.variant == 2 ? (0.72 + 0.28 * flipCos.abs()) : (0.24 + 0.76 * flipCos.abs());
       final isBackFace = flipCos < 0;
 
       final alpha = (isDark
               ? (0.28 + p.depth * 0.56)
-              : (0.34 + p.depth * 0.52))
+              : (0.36 + p.depth * 0.52))
           .clamp(0.18, 0.90);
 
-      final tipColor = isDark
-          ? Color.lerp(_tipDarkA, _tipDarkB, p.tint)!
-          : Color.lerp(_tipLightA, _tipLightB, p.tint)!;
-      final midColor = isBackFace
-          ? (isDark ? _backDark : _backLight)
-          : (isDark ? _midDark : _midLight);
-      final baseColor = isDark ? _baseDark : _baseLight;
-
-      final petalPath = _petalPaths[p.variant];
       final isFar = p.depth < 0.28;
+      final petalPath = _petalPaths[p.variant];
+
+      final baseColor = isBackFace
+          ? (isDark ? _backDark : _backLight)
+          : (isDark ? _baseDark : _baseLight);
+      final midColor = Color.lerp(
+        isDark ? _midDark : _midLight,
+        isDark ? _tipDark : _tipLight,
+        p.tint * 0.45,
+      )!;
+      final tipColor = isDark ? _tipDark : _tipLight;
 
       canvas.save();
       canvas.translate(pos.dx, pos.dy);
@@ -333,32 +356,25 @@ class _SakuraPainter extends CustomPainter {
       canvas.scale(scale * flipScaleX, scale);
 
       final fillPaint = Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
+        ..shader = RadialGradient(
+          center: const Alignment(0.0, 0.92),
+          radius: 1.85,
           colors: [
-            tipColor.withValues(alpha: alpha * 0.96),
-            midColor.withValues(alpha: alpha * 0.94),
-            baseColor.withValues(alpha: alpha * 0.90),
+            baseColor.withValues(alpha: alpha * 0.94),
+            midColor.withValues(alpha: alpha * 0.92),
+            tipColor.withValues(alpha: alpha * 0.80),
           ],
-          stops: _petalStops,
-        ).createShader(_petalRect);
+          stops: _gradStops,
+        ).createShader(const Rect.fromLTWH(-0.65, -1.08, 1.30, 2.20));
       if (isFar) {
         fillPaint.maskFilter = _farBlur;
       }
       canvas.drawPath(petalPath, fillPaint);
 
-      // Subtle internal veins on mid/near petals for lifelike detail.
-      if (p.depth >= 0.36 && flipScaleX > 0.38) {
-        veinPaint.color = (isDark ? const Color(0xFFC85D88) : const Color(0xFFD96F96))
-            .withValues(alpha: (isDark ? 0.18 : 0.20) * alpha);
-        canvas.drawPath(_veinPath, veinPaint);
-      }
-
-      // Feather-light edge only on pale themes so translucent white tips stay
-      // visible over Daylight Monet canvases without a harsh dark border.
+      // Barely-there tint rim only on bright Daylight Monet canvases so
+      // snow-white tips don't dissolve completely into light backgrounds.
       if (!isDark && !isFar) {
-        edgePaint.color = const Color(0xFFE38AAA).withValues(alpha: 0.22 * alpha);
+        edgePaint.color = const Color(0xFFE39AB6).withValues(alpha: 0.16 * alpha);
         canvas.drawPath(petalPath, edgePaint);
       }
 
@@ -371,6 +387,7 @@ class _SakuraPainter extends CustomPainter {
     return oldDelegate.time != time ||
         oldDelegate.intensity != intensity ||
         oldDelegate.speed != speed ||
+        oldDelegate.wind != wind ||
         oldDelegate.isDark != isDark;
   }
 }
@@ -461,11 +478,9 @@ class _SnowPainter extends CustomPainter {
       final angle = k * (math.pi / 3);
       final cosA = math.cos(angle);
       final sinA = math.sin(angle);
-      // Main arm
       p.moveTo(0, 0);
       p.lineTo(cosA, sinA);
 
-      // Pair of delicate side barbs at 56% along the arm
       final bx = cosA * 0.56;
       final by = sinA * 0.56;
       for (final side in const [-0.62, 0.62]) {
@@ -477,7 +492,6 @@ class _SnowPainter extends CustomPainter {
         );
       }
 
-      // Smaller tip chevron at 80%
       final tx = cosA * 0.80;
       final ty = sinA * 0.80;
       for (final side in const [-0.58, 0.58]) {
@@ -559,8 +573,6 @@ class _SnowPainter extends CustomPainter {
         canvas.rotate(rotation);
         canvas.scale(radius, radius);
 
-        // Soft ice-blue backing on light mode so crystals stay crisp on pale
-        // Daylight Monet backdrops.
         if (!isDark) {
           rimPaint
             ..color = const Color(0xFF7EA6D8).withValues(alpha: alpha * 0.42)
@@ -584,7 +596,6 @@ class _SnowPainter extends CustomPainter {
       final radius = (1.3 + f.depth * 4.4) * f.sizeScale;
 
       if (f.depth < 0.36) {
-        // Distant crisp-soft flurry dot.
         dotPaint.color =
             (isDark ? const Color(0xFFEFF6FF) : const Color(0xFF9FBDE3))
                 .withValues(alpha: alpha * (isDark ? 0.72 : 0.46));
@@ -592,7 +603,6 @@ class _SnowPainter extends CustomPainter {
         continue;
       }
 
-      // Midground / bokeh snowball with subtle radial falloff.
       final rect = Rect.fromCircle(center: pos, radius: radius);
       final orbPaint = Paint()
         ..shader = RadialGradient(
@@ -622,8 +632,10 @@ class _SnowPainter extends CustomPainter {
   }
 }
 
-/// Renders luminous drifting feathers with curved shafts, natural notched
-/// vanes, fine barb striations, and pendulum-like gliding physics.
+/// Renders lifelike drifting white feathers composed from curved translucent
+/// barb clusters along a tapered arched rachis, wispy downy base filaments,
+/// soft misted vane fill (no hard outline or jagged cutouts), and pendulum
+/// gliding physics.
 class FeatherBackdrop extends StatelessWidget {
   const FeatherBackdrop({
     super.key,
@@ -701,76 +713,120 @@ class _FeatherPainter extends CustomPainter {
   final double speed;
   final bool isDark;
 
-  static const int _maxFeathers = 34;
+  static const int _maxFeathers = 28;
 
-  /// Pre-built curved feather vane silhouette with delicate lateral barb
-  /// notches so feathers remain unmistakable at every scale.
-  static final Path _vanePath = _buildVanePath();
+  /// Smooth asymmetric under-wash giving the plume airy body without sharp edges.
+  static final Path _softVanePath = _buildSoftVanePath();
 
-  /// Curved central shaft (rachis) extending down into a short quill.
-  static final Path _shaftPath = _buildShaftPath();
+  /// Tapered filled curved central shaft (rachis) tapering cleanly to a fine tip.
+  static final Path _rachisPath = _buildTaperedRachis();
 
-  /// Fine diagonal barb lines and fluffy basal wisps for texture.
-  static final Path _barbLinesPath = _buildBarbLinesPath();
+  /// Dense flowing primary barb filaments sweeping upward in silky arcs with
+  /// subtle natural separations (no triangular cartoon notches).
+  static final Path _primaryBarbs = _buildPrimaryBarbs();
 
-  static Path _buildVanePath() {
+  /// Delicate wispy downy filaments fanning loosely from the lower quill.
+  static final Path _downyBarbs = _buildDownyBarbs();
+
+  /// Evaluates a point along the feather's gentle S-curved spine (`s=0` tip,
+  /// `s=1` lower quill base).
+  static Offset _spinePoint(double s) {
+    final x = 0.08 * math.pow(1 - s, 2) - 0.04 * s + 0.06 * math.sin(s * math.pi);
+    final y = -1.08 + s * 2.34;
+    return Offset(x, y);
+  }
+
+  static Path _buildSoftVanePath() {
+    // Asymmetric flight-feather silhouette: narrower leading vane (left),
+    // fuller airy trailing vane (right), gracefully tapered at both ends.
     return Path()
-      ..moveTo(-0.04, 0.88)
-      // Right downy base fanning out gently
-      ..cubicTo(0.14, 0.72, 0.30, 0.48, 0.36, 0.24)
-      // Lower-right barb notch
-      ..lineTo(0.19, 0.19)
-      ..lineTo(0.39, 0.12)
-      ..cubicTo(0.45, -0.06, 0.47, -0.24, 0.45, -0.40)
-      // Upper-right barb notch
-      ..lineTo(0.28, -0.43)
-      ..lineTo(0.43, -0.50)
-      // Soft curved feather tip bending subtly right
-      ..cubicTo(0.38, -0.78, 0.22, -1.04, 0.06, -1.10)
-      ..cubicTo(-0.09, -1.06, -0.26, -0.82, -0.34, -0.54)
-      // Upper-left barb notch
-      ..lineTo(-0.18, -0.48)
-      ..lineTo(-0.37, -0.40)
-      ..cubicTo(-0.42, -0.18, -0.41, 0.02, -0.36, 0.20)
-      // Lower-left barb notch
-      ..lineTo(-0.20, 0.24)
-      ..lineTo(-0.33, 0.34)
-      // Left downy base converging to rachis
-      ..cubicTo(-0.26, 0.56, -0.16, 0.74, -0.04, 0.88)
+      ..moveTo(-0.02, 0.88)
+      ..cubicTo(0.18, 0.72, 0.42, 0.34, 0.46, -0.14)
+      ..cubicTo(0.49, -0.56, 0.32, -0.96, 0.08, -1.08)
+      ..cubicTo(-0.08, -0.96, -0.26, -0.64, -0.28, -0.20)
+      ..cubicTo(-0.30, 0.24, -0.22, 0.66, -0.02, 0.88)
       ..close();
   }
 
-  static Path _buildShaftPath() {
-    return Path()
-      ..moveTo(-0.11, 1.24)
-      ..cubicTo(-0.08, 0.80, -0.02, 0.10, 0.02, -0.46)
-      ..cubicTo(0.04, -0.74, 0.055, -0.94, 0.06, -1.06);
+  static Path _buildTaperedRachis() {
+    final leftPts = <Offset>[];
+    final rightPts = <Offset>[];
+    const samples = 20;
+    for (var i = 0; i <= samples; i++) {
+      final s = i / samples; // 0 = tip, 1 = quill end
+      final pt = _spinePoint(s);
+      // Very fine at tip (0.006), gently swelling to quill base (0.032).
+      final halfW = 0.005 + s * s * 0.026;
+      leftPts.add(Offset(pt.dx - halfW, pt.dy));
+      rightPts.add(Offset(pt.dx + halfW, pt.dy));
+    }
+    final p = Path()..moveTo(leftPts.first.dx, leftPts.first.dy);
+    for (var i = 1; i < leftPts.length; i++) {
+      p.lineTo(leftPts[i].dx, leftPts[i].dy);
+    }
+    for (var i = rightPts.length - 1; i >= 0; i--) {
+      p.lineTo(rightPts[i].dx, rightPts[i].dy);
+    }
+    p.close();
+    return p;
   }
 
-  static Path _buildBarbLinesPath() {
+  static Path _buildPrimaryBarbs() {
     final p = Path();
-    const pairs = [
-      (0.01, -0.78, 0.26, -0.88, -0.20, -0.82),
-      (0.02, -0.56, 0.34, -0.68, -0.26, -0.60),
-      (0.01, -0.30, 0.39, -0.42, -0.31, -0.34),
-      (0.00, -0.04, 0.40, -0.16, -0.34, -0.08),
-      (-0.01, 0.22, 0.34, 0.10, -0.30, 0.16),
-      (-0.03, 0.46, 0.26, 0.36, -0.24, 0.42),
-      (-0.04, 0.68, 0.16, 0.60, -0.18, 0.64),
-    ];
-    for (final (sx, sy, rx, ry, lx, ly) in pairs) {
+    const count = 26;
+    for (var i = 0; i < count; i++) {
+      final frac = i / (count - 1); // 0 near tip .. 1 near base
+      final s = 0.04 + frac * 0.72;
+      final root = _spinePoint(s);
+
+      // Smooth teardrop width envelope: fuller lower-mid, tapering smoothly to tip.
+      final env = math.pow(math.sin(frac * math.pi), 0.78).toDouble();
+
+      // Trailing (right) vane: broader, softer sweep with two subtle natural splits.
+      final rightGap = (i == 9 || i == 17) ? 0.065 : 0.0;
+      final rLen = (0.09 + 0.40 * env) * (i == 9 || i == 17 ? 0.90 : 1.0);
+      final rLift = 0.22 + (1.0 - frac) * 0.16;
       p
-        ..moveTo(sx, sy)
-        ..lineTo(rx, ry)
-        ..moveTo(sx, sy)
-        ..lineTo(lx, ly);
+        ..moveTo(root.dx, root.dy)
+        ..quadraticBezierTo(
+          root.dx + rLen * 0.56,
+          root.dy - rLift * 0.48 + rightGap,
+          root.dx + rLen,
+          root.dy - rLift + rightGap * 1.4,
+        );
+
+      // Leading (left) vane: slightly sleeker and tighter sweep.
+      final leftGap = (i == 13) ? 0.055 : 0.0;
+      final lLen = (0.07 + 0.28 * env) * (i == 13 ? 0.88 : 1.0);
+      final lLift = 0.24 + (1.0 - frac) * 0.15;
+      p
+        ..moveTo(root.dx, root.dy)
+        ..quadraticBezierTo(
+          root.dx - lLen * 0.55,
+          root.dy - lLift * 0.50 + leftGap,
+          root.dx - lLen,
+          root.dy - lLift + leftGap * 1.2,
+        );
     }
-    // Delicate fluffy wisps sprouting off the lower quill
-    p
-      ..moveTo(-0.06, 0.88)
-      ..quadraticBezierTo(0.08, 0.90, 0.16, 0.98)
-      ..moveTo(-0.07, 0.94)
-      ..quadraticBezierTo(-0.20, 0.94, -0.26, 1.00);
+    return p;
+  }
+
+  static Path _buildDownyBarbs() {
+    final p = Path();
+    const tufts = [
+      (0.78, 0.22, -0.05, 0.20, -0.10),
+      (0.81, -0.20, -0.04, -0.24, -0.06),
+      (0.84, 0.18, 0.02, 0.28, -0.02),
+      (0.86, -0.16, 0.03, -0.22, 0.05),
+      (0.89, 0.12, 0.06, 0.19, 0.09),
+      (0.91, -0.11, 0.06, -0.15, 0.11),
+    ];
+    for (final (s, cx, cy, ex, ey) in tufts) {
+      final root = _spinePoint(s);
+      p
+        ..moveTo(root.dx, root.dy)
+        ..quadraticBezierTo(root.dx + cx, root.dy + cy, root.dx + ex, root.dy + ey);
+    }
     return p;
   }
 
@@ -782,25 +838,26 @@ class _FeatherPainter extends CustomPainter {
         x0: _hash01(i + 900, 2.4),
         y0: _hash01(i + 900, 3.6),
         depth: depth,
-        fallSpeed: 0.016 + depth * 0.024 + _hash01(i + 900, 4.8) * 0.009,
-        driftSpeed: (_hash01(i + 900, 5.1) - 0.5) * 0.012,
-        swayAmp: 0.038 + depth * 0.056 + _hash01(i + 900, 6.3) * 0.024,
-        swayFreq: 0.42 + _hash01(i + 900, 7.5) * 0.42,
+        fallSpeed: 0.014 + depth * 0.022 + _hash01(i + 900, 4.8) * 0.008,
+        driftSpeed: (_hash01(i + 900, 5.1) - 0.5) * 0.010,
+        swayAmp: 0.040 + depth * 0.058 + _hash01(i + 900, 6.3) * 0.024,
+        swayFreq: 0.40 + _hash01(i + 900, 7.5) * 0.38,
         swayPhase: _hash01(i + 900, 8.7) * math.pi * 2,
-        baseTilt: (_hash01(i + 900, 9.9) - 0.5) * 0.35,
-        maxTilt: 0.48 + _hash01(i + 900, 10.2) * 0.32,
+        baseTilt: (_hash01(i + 900, 9.9) - 0.5) * 0.30,
+        maxTilt: 0.52 + _hash01(i + 900, 10.2) * 0.30,
         flipPhase: _hash01(i + 900, 11.4) * math.pi * 2,
-        flipSpeed: 0.45 + _hash01(i + 900, 12.6) * 0.55,
-        sizeScale: 0.78 + _hash01(i + 900, 13.8) * 0.44,
+        flipSpeed: 0.42 + _hash01(i + 900, 12.6) * 0.52,
+        sizeScale: 0.78 + _hash01(i + 900, 13.8) * 0.46,
         mirrorX: _hash01(i + 900, 14.3) > 0.5,
       );
     },
     growable: false,
   );
 
-  static const _vaneStops = [0.0, 0.55, 1.0];
-  static const _vaneRect = Rect.fromLTWH(-0.5, -1.15, 1.0, 2.15);
-  static const _farBlur = MaskFilter.blur(BlurStyle.normal, 1.3);
+  static const _vaneStops = [0.0, 0.52, 1.0];
+  static const _vaneRect = Rect.fromLTWH(-0.42, -1.12, 0.96, 2.10);
+  static const _farBlur = MaskFilter.blur(BlurStyle.normal, 1.6);
+  static const _softBlur = MaskFilter.blur(BlurStyle.normal, 0.8);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -810,33 +867,30 @@ class _FeatherPainter extends CustomPainter {
     final speedMul = 0.45 + speed.clamp(0.25, 1.0) * 1.15;
     final t = time * speedMul;
 
-    final featherCount = (8 + (clampedIntensity * (_maxFeathers - 8)).round())
-        .clamp(7, _maxFeathers);
+    final featherCount = (6 + (clampedIntensity * (_maxFeathers - 6)).round())
+        .clamp(6, _maxFeathers);
 
     final baseUnit = math.min(size.width, size.height).clamp(320.0, 720.0);
     final breeze = math.sin(t * 0.21) * 0.014;
 
-    final shaftPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.044
-      ..strokeCap = StrokeCap.round;
-
-    final barbPaint = Paint()
+    final primaryBarbPaint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 0.022
       ..strokeCap = StrokeCap.round;
 
-    final outlinePaint = Paint()
+    final downyBarbPaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.026;
+      ..strokeWidth = 0.016
+      ..strokeCap = StrokeCap.round;
+
+    final rachisPaint = Paint()..style = PaintingStyle.fill;
 
     for (var i = 0; i < featherCount; i++) {
       final f = _feathers[i];
       final rawY = (f.y0 + t * f.fallSpeed) % 1.24 - 0.12;
       final phaseAngle = t * f.swayFreq + f.swayPhase;
 
-      // Pendulum-like glide: tilt leads lateral velocity so each feather leans
-      // naturally into its horizontal arc before pausing and swinging back.
+      // Pendulum glide: leans gracefully into each horizontal sweep.
       final sway = math.sin(phaseAngle) * f.swayAmp;
       final tilt = f.baseTilt - math.cos(phaseAngle) * f.maxTilt;
       final rawX = (f.x0 + t * f.driftSpeed + sway + breeze * (0.4 + f.depth)) %
@@ -844,61 +898,68 @@ class _FeatherPainter extends CustomPainter {
           0.12;
 
       final pos = Offset(rawX * size.width, rawY * size.height);
-      final scale = (baseUnit * (0.018 + f.depth * 0.030)) * f.sizeScale;
+      final scale = (baseUnit * (0.020 + f.depth * 0.036)) * f.sizeScale;
       final flipCos = math.cos(t * f.flipSpeed + f.flipPhase);
-      final flipScaleX = (0.46 + 0.54 * flipCos.abs()) * (f.mirrorX ? -1.0 : 1.0);
+      final flipScaleX = (0.42 + 0.58 * flipCos.abs()) * (f.mirrorX ? -1.0 : 1.0);
 
       final alpha = (isDark
-              ? (0.30 + f.depth * 0.56)
-              : (0.34 + f.depth * 0.54))
+              ? (0.28 + f.depth * 0.58)
+              : (0.34 + f.depth * 0.52))
           .clamp(0.20, 0.90);
-      final isFar = f.depth < 0.28;
+      final isFar = f.depth < 0.30;
 
       canvas.save();
       canvas.translate(pos.dx, pos.dy);
       canvas.rotate(tilt);
       canvas.scale(scale * flipScaleX, scale);
 
-      final fillPaint = Paint()
+      // 1. Airy translucent vane under-wash (soft edges, zero hard outline).
+      final washPaint = Paint()
+        ..maskFilter = isFar ? _farBlur : _softBlur
         ..shader = LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: isDark
               ? [
-                  Colors.white.withValues(alpha: alpha * 0.98),
-                  const Color(0xFFEAF3FF).withValues(alpha: alpha * 0.88),
-                  const Color(0xFFCBDEF5).withValues(alpha: alpha * 0.62),
+                  Colors.white.withValues(alpha: alpha * 0.44),
+                  const Color(0xFFE6F1FF).withValues(alpha: alpha * 0.30),
+                  const Color(0xFFC2D7F0).withValues(alpha: alpha * 0.08),
                 ]
               : [
-                  Colors.white.withValues(alpha: alpha * 0.96),
-                  const Color(0xFFEFF5FC).withValues(alpha: alpha * 0.90),
-                  const Color(0xFFC8D9EC).withValues(alpha: alpha * 0.72),
+                  Colors.white.withValues(alpha: alpha * 0.52),
+                  const Color(0xFFD5E4F5).withValues(alpha: alpha * 0.38),
+                  const Color(0xFFA7C1DF).withValues(alpha: alpha * 0.14),
                 ],
           stops: _vaneStops,
         ).createShader(_vaneRect);
-      if (isFar) {
-        fillPaint.maskFilter = _farBlur;
-      }
-      canvas.drawPath(_vanePath, fillPaint);
+      canvas.drawPath(_softVanePath, washPaint);
 
-      if (!isFar) {
-        outlinePaint.color =
-            (isDark ? const Color(0xFFD6E6FA) : const Color(0xFF8CA8C8))
-                .withValues(alpha: (isDark ? 0.22 : 0.30) * alpha);
-        canvas.drawPath(_vanePath, outlinePaint);
+      // 2. Flowing silky barb filaments defining the authentic feather edge.
+      final barbTint = isDark ? const Color(0xFFF3F8FF) : const Color(0xFF7D9BBA);
+      primaryBarbPaint
+        ..color = barbTint.withValues(alpha: (isDark ? 0.62 : 0.42) * alpha)
+        ..maskFilter = isFar ? _farBlur : null;
+      canvas.drawPath(_primaryBarbs, primaryBarbPaint);
 
-        if (f.depth >= 0.34) {
-          barbPaint.color =
-              (isDark ? const Color(0xFFC7DCF4) : const Color(0xFF8AA6C6))
-                  .withValues(alpha: (isDark ? 0.32 : 0.36) * alpha);
-          canvas.drawPath(_barbLinesPath, barbPaint);
-        }
+      // On light backgrounds add a whisper of white highlight over the barbs.
+      if (!isDark && !isFar) {
+        downyBarbPaint
+          ..color = Colors.white.withValues(alpha: 0.72 * alpha)
+          ..strokeWidth = 0.015;
+        canvas.drawPath(_primaryBarbs, downyBarbPaint);
       }
 
-      shaftPaint.color =
-          (isDark ? Colors.white : const Color(0xFF7D9BBA))
-              .withValues(alpha: (isDark ? 0.82 : 0.56) * alpha);
-      canvas.drawPath(_shaftPath, shaftPaint);
+      // 3. Wispy fluffy downy filaments at the lower quill.
+      downyBarbPaint
+        ..strokeWidth = 0.016
+        ..color = (isDark ? Colors.white : const Color(0xFF91ABC8))
+            .withValues(alpha: (isDark ? 0.56 : 0.44) * alpha);
+      canvas.drawPath(_downyBarbs, downyBarbPaint);
+
+      // 4. Tapered curved central rachis/quill.
+      rachisPaint.color = (isDark ? Colors.white : const Color(0xFF839FBE))
+          .withValues(alpha: (isDark ? 0.90 : 0.64) * alpha);
+      canvas.drawPath(_rachisPath, rachisPaint);
 
       canvas.restore();
     }

@@ -653,6 +653,43 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                             .read(themeNotifierProvider.notifier)
                             .setSakuraSpeed(v, persist: true),
                       ),
+                      Row(
+                        children: [
+                          Text(
+                            '樱花侧风',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodyMedium
+                                ?.copyWith(fontWeight: FontWeight.w600),
+                          ),
+                          const Spacer(),
+                          Text(
+                            theme.sakuraWind.abs() < 0.03
+                                ? '无风'
+                                : '${theme.sakuraWind > 0 ? '向右' : '向左'} ${(theme.sakuraWind.abs() * 100).round()}%',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Slider(
+                        value: theme.sakuraWind.clamp(-1.0, 1.0),
+                        min: -1.0,
+                        max: 1.0,
+                        divisions: 40,
+                        label: theme.sakuraWind.abs() < 0.03
+                            ? '无风'
+                            : '${theme.sakuraWind > 0 ? '向右' : '向左'} ${(theme.sakuraWind.abs() * 100).round()}%',
+                        onChanged: (v) => ref
+                            .read(themeNotifierProvider.notifier)
+                            .setSakuraWind(v, persist: false),
+                        onChangeEnd: (v) => ref
+                            .read(themeNotifierProvider.notifier)
+                            .setSakuraWind(v, persist: true),
+                      ),
                     ],
                     if (theme.snowEnabled) ...[
                       const SizedBox(height: 8),
@@ -794,6 +831,24 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     ],
                   ],
                 ),
+              ),
+              SwitchListTile(
+                secondary: Icon(
+                  Icons.swipe_left_rounded,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                title: const Text('预测性返回'),
+                subtitle: Text(
+                  '边缘滑动返回时圆角缩放并预览上一页（Android 14+）',
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodySmall
+                      ?.copyWith(fontSize: 11),
+                ),
+                value: theme.predictiveBackEnabled,
+                onChanged: (v) => ref
+                    .read(themeNotifierProvider.notifier)
+                    .setPredictiveBackEnabled(v),
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),

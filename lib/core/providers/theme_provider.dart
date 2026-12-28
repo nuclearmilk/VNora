@@ -230,10 +230,12 @@ class ThemeSettings {
     this.rainFog = 0.48,
     this.sakuraIntensity = 0.62,
     this.sakuraSpeed = 0.55,
+    this.sakuraWind = 0.42,
     this.snowIntensity = 0.65,
     this.snowSpeed = 0.50,
-    this.featherIntensity = 0.55,
+    this.featherIntensity = 0.45,
     this.featherSpeed = 0.45,
+    this.predictiveBackEnabled = true,
     this.glassOpacity = 0.54,
     this.glassMaterial = GlassMaterial.frosted,
     this.hideCardBorder = false,
@@ -308,6 +310,10 @@ class ThemeSettings {
   /// Falling and breeze speed (0.25 - 1.0) when [BackgroundEffect.sakura] is active.
   final double sakuraSpeed;
 
+  /// Horizontal crosswind (`-1.0` left .. `0.0` calm .. `+1.0` right) for
+  /// [BackgroundEffect.sakura].
+  final double sakuraWind;
+
   /// Snowflake density (0.15 - 1.0) when [BackgroundEffect.snow] is active.
   final double snowIntensity;
 
@@ -319,6 +325,9 @@ class ThemeSettings {
 
   /// Gliding fall speed (0.25 - 1.0) when [BackgroundEffect.feather] is active.
   final double featherSpeed;
+
+  /// Whether Android 14+ predictive back card-shrink previews are enabled.
+  final bool predictiveBackEnabled;
 
   /// Whether a specific concrete [effect] is currently active.
   bool hasBackgroundEffect(BackgroundEffect effect) =>
@@ -474,10 +483,12 @@ class ThemeSettings {
     double? rainFog,
     double? sakuraIntensity,
     double? sakuraSpeed,
+    double? sakuraWind,
     double? snowIntensity,
     double? snowSpeed,
     double? featherIntensity,
     double? featherSpeed,
+    bool? predictiveBackEnabled,
     double? glassOpacity,
     GlassMaterial? glassMaterial,
     bool? hideCardBorder,
@@ -540,10 +551,13 @@ class ThemeSettings {
       rainFog: rainFog ?? this.rainFog,
       sakuraIntensity: sakuraIntensity ?? this.sakuraIntensity,
       sakuraSpeed: sakuraSpeed ?? this.sakuraSpeed,
+      sakuraWind: sakuraWind ?? this.sakuraWind,
       snowIntensity: snowIntensity ?? this.snowIntensity,
       snowSpeed: snowSpeed ?? this.snowSpeed,
       featherIntensity: featherIntensity ?? this.featherIntensity,
       featherSpeed: featherSpeed ?? this.featherSpeed,
+      predictiveBackEnabled:
+          predictiveBackEnabled ?? this.predictiveBackEnabled,
       glassOpacity: glassOpacity ?? this.glassOpacity,
       glassMaterial: glassMaterial ?? this.glassMaterial,
       hideCardBorder: hideCardBorder ?? this.hideCardBorder,
@@ -599,10 +613,12 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
   static const _keyRainFog = 'theme_rain_fog';
   static const _keySakuraIntensity = 'theme_sakura_intensity';
   static const _keySakuraSpeed = 'theme_sakura_speed';
+  static const _keySakuraWind = 'theme_sakura_wind';
   static const _keySnowIntensity = 'theme_snow_intensity';
   static const _keySnowSpeed = 'theme_snow_speed';
   static const _keyFeatherIntensity = 'theme_feather_intensity';
   static const _keyFeatherSpeed = 'theme_feather_speed';
+  static const _keyPredictiveBack = 'theme_predictive_back_enabled';
   static const _keyGlassOpacity = 'theme_glass_opacity';
   static const _keyGlassMaterial = 'theme_glass_material';
   static const _keyHideCardBorder = 'theme_hide_card_border';
@@ -648,10 +664,12 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     final rainFog = prefs.getDouble(_keyRainFog);
     final sakuraIntensity = prefs.getDouble(_keySakuraIntensity);
     final sakuraSpeed = prefs.getDouble(_keySakuraSpeed);
+    final sakuraWind = prefs.getDouble(_keySakuraWind);
     final snowIntensity = prefs.getDouble(_keySnowIntensity);
     final snowSpeed = prefs.getDouble(_keySnowSpeed);
     final featherIntensity = prefs.getDouble(_keyFeatherIntensity);
     final featherSpeed = prefs.getDouble(_keyFeatherSpeed);
+    final predictiveBackEnabled = prefs.getBool(_keyPredictiveBack);
     final glassOpacity = prefs.getDouble(_keyGlassOpacity);
     final glassMaterialStr = prefs.getString(_keyGlassMaterial);
     final hideCardBorder = prefs.getBool(_keyHideCardBorder);
@@ -735,10 +753,12 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
       rainFog: (rainFog ?? 0.48).clamp(0.0, 1.0),
       sakuraIntensity: (sakuraIntensity ?? 0.62).clamp(0.15, 1.0),
       sakuraSpeed: (sakuraSpeed ?? 0.55).clamp(0.25, 1.0),
+      sakuraWind: (sakuraWind ?? 0.42).clamp(-1.0, 1.0),
       snowIntensity: (snowIntensity ?? 0.65).clamp(0.15, 1.0),
       snowSpeed: (snowSpeed ?? 0.50).clamp(0.25, 1.0),
-      featherIntensity: (featherIntensity ?? 0.55).clamp(0.15, 1.0),
+      featherIntensity: (featherIntensity ?? 0.45).clamp(0.15, 1.0),
       featherSpeed: (featherSpeed ?? 0.45).clamp(0.25, 1.0),
+      predictiveBackEnabled: predictiveBackEnabled ?? true,
       glassOpacity: (glassOpacity ?? 0.54).clamp(0.0, 0.90),
       glassMaterial: switch (glassMaterialStr) {
         'tinted' => GlassMaterial.tinted,
@@ -1246,6 +1266,19 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     if (persist) {
       await _prefs.setDouble(_keyFeatherSpeed, clamped);
     }
+  }
+
+  Future<void> setSakuraWind(double value, {bool persist = true}) async {
+    final clamped = value.clamp(-1.0, 1.0);
+    state = state.copyWith(sakuraWind: clamped);
+    if (persist) {
+      await _prefs.setDouble(_keySakuraWind, clamped);
+    }
+  }
+
+  Future<void> setPredictiveBackEnabled(bool enabled) async {
+    state = state.copyWith(predictiveBackEnabled: enabled);
+    await _prefs.setBool(_keyPredictiveBack, enabled);
   }
 
   Future<void> setGlassOpacity(double value, {bool persist = true}) async {

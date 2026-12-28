@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -146,10 +147,12 @@ void main() {
       expect(notifier.state.featherEnabled, isFalse);
       expect(notifier.state.sakuraIntensity, closeTo(0.62, 0.001));
       expect(notifier.state.sakuraSpeed, closeTo(0.55, 0.001));
+      expect(notifier.state.sakuraWind, closeTo(0.42, 0.001));
       expect(notifier.state.snowIntensity, closeTo(0.65, 0.001));
       expect(notifier.state.snowSpeed, closeTo(0.50, 0.001));
-      expect(notifier.state.featherIntensity, closeTo(0.55, 0.001));
+      expect(notifier.state.featherIntensity, closeTo(0.45, 0.001));
       expect(notifier.state.featherSpeed, closeTo(0.45, 0.001));
+      expect(notifier.state.predictiveBackEnabled, isTrue);
 
       await notifier.setMultiBackgroundEffects(true);
       await notifier.toggleBackgroundEffect(BackgroundEffect.sakura);
@@ -163,6 +166,10 @@ void main() {
       expect(notifier.state.sakuraIntensity, closeTo(1.0, 0.001));
       await notifier.setSakuraSpeed(0.0);
       expect(notifier.state.sakuraSpeed, closeTo(0.25, 0.001));
+      await notifier.setSakuraWind(-2.5);
+      expect(notifier.state.sakuraWind, closeTo(-1.0, 0.001));
+      await notifier.setSakuraWind(2.5);
+      expect(notifier.state.sakuraWind, closeTo(1.0, 0.001));
       await notifier.setSnowIntensity(0.0);
       expect(notifier.state.snowIntensity, closeTo(0.15, 0.001));
       await notifier.setSnowSpeed(2.0);
@@ -174,10 +181,12 @@ void main() {
 
       await notifier.setSakuraIntensity(0.82);
       await notifier.setSakuraSpeed(0.70);
+      await notifier.setSakuraWind(-0.55);
       await notifier.setSnowIntensity(0.45);
       await notifier.setSnowSpeed(0.40);
       await notifier.setFeatherIntensity(0.72);
       await notifier.setFeatherSpeed(0.35);
+      await notifier.setPredictiveBackEnabled(false);
 
       final reloaded = ThemeNotifier(prefs);
       expect(reloaded.state.sakuraEnabled, isTrue);
@@ -185,10 +194,12 @@ void main() {
       expect(reloaded.state.featherEnabled, isTrue);
       expect(reloaded.state.sakuraIntensity, closeTo(0.82, 0.001));
       expect(reloaded.state.sakuraSpeed, closeTo(0.70, 0.001));
+      expect(reloaded.state.sakuraWind, closeTo(-0.55, 0.001));
       expect(reloaded.state.snowIntensity, closeTo(0.45, 0.001));
       expect(reloaded.state.snowSpeed, closeTo(0.40, 0.001));
       expect(reloaded.state.featherIntensity, closeTo(0.72, 0.001));
       expect(reloaded.state.featherSpeed, closeTo(0.35, 0.001));
+      expect(reloaded.state.predictiveBackEnabled, isFalse);
     });
   });
 
@@ -213,6 +224,7 @@ void main() {
                   glassOpacity: s.glassOpacity,
                   material: s.glassMaterial,
                   hideCardBorder: s.hideCardBorder,
+                  predictiveBackEnabled: s.predictiveBackEnabled,
                 ),
                 home: const SettingsPage(),
               );
@@ -233,6 +245,13 @@ void main() {
       expect(find.text('弥散流光强度'), findsOneWidget);
       expect(find.text('雨量强度'), findsNothing);
       expect(find.text('玻璃雾气'), findsNothing);
+
+      // Predictive back switch defaults to ON.
+      expect(
+        container.read(themeNotifierProvider).predictiveBackEnabled,
+        isTrue,
+      );
+      expect(find.text('预测性返回'), findsOneWidget);
 
       // Switch to 雨滴玻璃 in single-select mode.
       await tester.ensureVisible(find.text('雨滴玻璃'));
@@ -260,6 +279,7 @@ void main() {
       );
       expect(find.text('花瓣密度'), findsOneWidget);
       expect(find.text('樱花飘速'), findsOneWidget);
+      expect(find.text('樱花侧风'), findsOneWidget);
 
       // Switch to 雪花飘落 in single-select mode.
       await tester.ensureVisible(find.text('雪花飘落'));
@@ -433,5 +453,77 @@ void main() {
       expect(searchPillSize.width, closeTo(listPillSize.width, 0.5));
       expect(searchPillSize.height, closeTo(listPillSize.height, 0.5));
     });
+  });
+
+  group('Predictive back card transition', () {
+    testWidgets(
+      'shrinks current page into rounded card and reveals previous page on right-edge swipe',
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+      (tester) async {
+        Future<void> sendBackGesture(String method, [Object? args]) async {
+          final data = const StandardMethodCodec().encodeMethodCall(
+            MethodCall(method, args),
+          );
+          await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+            'flutter/backgesture',
+            data,
+            (_) {},
+          );
+        }
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(predictiveBackEnabled: true),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: ElevatedButton(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const Scaffold(
+                          body: Center(child: Text('Detail Page')),
+                        ),
+                      ),
+                    ),
+                    child: const Text('Open Detail'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Open Detail'));
+        await tester.pumpAndSettle();
+        // Idle top page hides underlying route completely to prevent transparent bleed.
+        expect(find.text('Detail Page'), findsOneWidget);
+        expect(find.text('Open Detail'), findsNothing);
+
+        // Simulate Android 14+ right-edge predictive back gesture.
+        await sendBackGesture('startBackGesture', <String, dynamic>{
+          'touchOffset': <double>[390.0, 420.0],
+          'progress': 0.0,
+          'swipeEdge': 1, // right edge
+        });
+        await tester.pump();
+        await sendBackGesture('updateBackGestureProgress', <String, dynamic>{
+          'touchOffset': <double>[260.0, 430.0],
+          'progress': 0.45,
+          'swipeEdge': 1,
+        });
+        await tester.pump();
+
+        // Both top rounded card (shifted left) and revealed underlying page are visible.
+        expect(find.text('Detail Page'), findsOneWidget);
+        expect(find.text('Open Detail'), findsOneWidget);
+        expect(find.byType(ClipRRect), findsWidgets);
+
+        // Canceling the gesture settles cleanly back to Detail Page.
+        await sendBackGesture('cancelBackGesture');
+        await tester.pumpAndSettle();
+        expect(find.text('Detail Page'), findsOneWidget);
+        expect(find.text('Open Detail'), findsNothing);
+      },
+    );
   });
 }

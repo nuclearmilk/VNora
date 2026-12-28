@@ -125,6 +125,7 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
           rainFog: s.rainFog,
           sakuraIntensity: s.sakuraIntensity,
           sakuraSpeed: s.sakuraSpeed,
+          sakuraWind: s.sakuraWind,
           snowIntensity: s.snowIntensity,
           snowSpeed: s.snowSpeed,
           featherIntensity: s.featherIntensity,
@@ -235,6 +236,7 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
               child: SakuraBackdrop(
                 intensity: bgSlice.sakuraIntensity,
                 speed: bgSlice.sakuraSpeed,
+                wind: bgSlice.sakuraWind,
                 isDark: isDark,
                 disableAnimations: disableAnimations,
               ),

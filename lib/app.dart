@@ -22,6 +22,7 @@ typedef _ThemeCacheKey = ({
   double glassOpacity,
   GlassMaterial glassMaterial,
   bool hideCardBorder,
+  bool predictiveBackEnabled,
 });
 
 /// The root widget of the application.
@@ -96,6 +97,7 @@ class _VndbAppState extends ConsumerState<VndbApp> {
     required double glassOpacity,
     required GlassMaterial glassMaterial,
     required bool hideCardBorder,
+    required bool predictiveBackEnabled,
     required Brightness brightness,
   }) {
     final hasBg = backgroundId != 'none';
@@ -111,6 +113,7 @@ class _VndbAppState extends ConsumerState<VndbApp> {
       glassOpacity: glassOpacity,
       glassMaterial: glassMaterial,
       hideCardBorder: hideCardBorder,
+      predictiveBackEnabled: predictiveBackEnabled,
     );
     return _themeCache.putIfAbsent(key, () {
       if (_themeCache.length > 16) _themeCache.clear();
@@ -121,6 +124,7 @@ class _VndbAppState extends ConsumerState<VndbApp> {
           glassOpacity: glassOpacity,
           material: glassMaterial,
           hideCardBorder: hideCardBorder,
+          predictiveBackEnabled: predictiveBackEnabled,
         );
       }
       return effectiveDark
@@ -129,12 +133,14 @@ class _VndbAppState extends ConsumerState<VndbApp> {
               glassOpacity: glassOpacity,
               material: glassMaterial,
               hideCardBorder: hideCardBorder,
+              predictiveBackEnabled: predictiveBackEnabled,
             )
           : AppTheme.light(
               seedColor: seedColor,
               glassOpacity: glassOpacity,
               material: glassMaterial,
               hideCardBorder: hideCardBorder,
+              predictiveBackEnabled: predictiveBackEnabled,
             );
     });
   }
@@ -156,6 +162,7 @@ class _VndbAppState extends ConsumerState<VndbApp> {
           glassOpacity: s.glassOpacity,
           glassMaterial: s.glassMaterial,
           hideCardBorder: s.hideCardBorder,
+          predictiveBackEnabled: s.predictiveBackEnabled,
         ),
       ),
     );
@@ -179,6 +186,7 @@ class _VndbAppState extends ConsumerState<VndbApp> {
             glassOpacity: themeSlice.glassOpacity,
             glassMaterial: themeSlice.glassMaterial,
             hideCardBorder: themeSlice.hideCardBorder,
+            predictiveBackEnabled: themeSlice.predictiveBackEnabled,
             brightness: Brightness.dark,
           );
     final lightTheme = effectiveMode == ThemeMode.dark
@@ -190,6 +198,7 @@ class _VndbAppState extends ConsumerState<VndbApp> {
             glassOpacity: themeSlice.glassOpacity,
             glassMaterial: themeSlice.glassMaterial,
             hideCardBorder: themeSlice.hideCardBorder,
+            predictiveBackEnabled: themeSlice.predictiveBackEnabled,
             brightness: Brightness.light,
           );
     final resolvedBrightness = switch (effectiveMode) {
