@@ -471,21 +471,38 @@ void main() {
           );
         }
 
+        // 1x1 transparent PNG bytes to verify AppBackdropScope wallpaper wiring.
+        final pngBytes = Uint8List.fromList(const <int>[
+          0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00,
+          0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+          0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89,
+          0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63,
+          0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4,
+          0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60,
+          0x82,
+        ]);
+        final wallpaperProvider = MemoryImage(pngBytes);
+
         await tester.pumpWidget(
-          MaterialApp(
-            theme: AppTheme.light(predictiveBackEnabled: true),
-            home: Builder(
-              builder: (context) => Scaffold(
-                body: Center(
-                  child: ElevatedButton(
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const Scaffold(
-                          body: Center(child: Text('Detail Page')),
+          AppBackdropScope(
+            imageProvider: wallpaperProvider,
+            scrimColor: Colors.black38,
+            fallbackColor: const Color(0xFF060A12),
+            child: MaterialApp(
+              theme: AppTheme.dark(predictiveBackEnabled: true),
+              home: Builder(
+                builder: (context) => Scaffold(
+                  body: Center(
+                    child: ElevatedButton(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const Scaffold(
+                            body: Center(child: Text('Detail Page')),
+                          ),
                         ),
                       ),
+                      child: const Text('Open Detail'),
                     ),
-                    child: const Text('Open Detail'),
                   ),
                 ),
               ),
@@ -513,10 +530,18 @@ void main() {
         });
         await tester.pump();
 
-        // Both top rounded card (shifted left) and revealed underlying page are visible.
+        // Both top rounded card (with user wallpaper backing) and revealed
+        // underlying page are visible.
         expect(find.text('Detail Page'), findsOneWidget);
         expect(find.text('Open Detail'), findsOneWidget);
         expect(find.byType(ClipRRect), findsWidgets);
+        expect(
+          find.descendant(
+            of: find.byType(ClipRRect),
+            matching: find.byType(Image),
+          ),
+          findsOneWidget,
+        );
 
         // Canceling the gesture settles cleanly back to Detail Page.
         await sendBackGesture('cancelBackGesture');

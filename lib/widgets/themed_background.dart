@@ -65,6 +65,31 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
   static const int _stepsPerCycle = 320;
   int _lastStep = -1;
 
+  String? _cachedBgKey;
+  ImageProvider<Object>? _cachedImageProvider;
+
+  ImageProvider<Object>? _resolveWallpaperProvider(AppBackground bg) {
+    if (bg.id == 'none') {
+      _cachedBgKey = null;
+      _cachedImageProvider = null;
+      return null;
+    }
+    if (widget.debugWallpaperProvider != null) {
+      return widget.debugWallpaperProvider;
+    }
+    final key = bg.id == 'custom' ? 'custom:${bg.customPath}' : 'asset:${bg.asset}';
+    if (_cachedBgKey == key && _cachedImageProvider != null) {
+      return _cachedImageProvider;
+    }
+    _cachedBgKey = key;
+    if (bg.id == 'custom' && bg.customPath != null) {
+      _cachedImageProvider = FileImage(File(bg.customPath!));
+    } else {
+      _cachedImageProvider = AssetImage(bg.asset);
+    }
+    return _cachedImageProvider;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -145,25 +170,19 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
     final seed = Theme.of(context).colorScheme.primary;
     final isDark = !glass.isLight;
 
+    final imageProvider = _resolveWallpaperProvider(bg);
+    final scrimColor = bg.isDark
+        ? Colors.black.withValues(alpha: 0.36)
+        : Colors.white.withValues(alpha: 0.34);
+
     Widget? wallpaperLayer;
-    if (hasBg) {
-      final ImageProvider<Object> imageProvider;
-      if (widget.debugWallpaperProvider != null) {
-        imageProvider = widget.debugWallpaperProvider!;
-      } else if (bg.id == 'custom' && bg.customPath != null) {
-        imageProvider = FileImage(File(bg.customPath!));
-      } else {
-        imageProvider = AssetImage(bg.asset);
-      }
+    if (hasBg && imageProvider != null) {
       final placeholderColor = bg.id == 'custom'
           ? ThemedBackground.resolveStartupBackdropColor(
               bgSlice.mode,
               MediaQuery.platformBrightnessOf(context),
             )
           : glass.canvasBase;
-      final scrimColor = bg.isDark
-          ? Colors.black.withValues(alpha: 0.36)
-          : Colors.white.withValues(alpha: 0.34);
 
       wallpaperLayer = _WallpaperImageLayer(
         imageProvider: imageProvider,
@@ -253,7 +272,12 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
               ),
             ),
           ),
-        widget.child,
+        AppBackdropScope(
+          imageProvider: imageProvider,
+          scrimColor: hasBg ? scrimColor : Colors.transparent,
+          fallbackColor: glass.canvasBase,
+          child: widget.child,
+        ),
       ],
     );
   }

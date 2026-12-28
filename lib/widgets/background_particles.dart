@@ -834,20 +834,27 @@ class _FeatherPainter extends CustomPainter {
     _maxFeathers,
     (i) {
       final depth = _hash01(i + 900, 1.2);
+      final orientationRoll = _hash01(i + 900, 9.4);
+      final sideSign = _hash01(i + 900, 9.7) > 0.5 ? 1.0 : -1.0;
+      // ~75% float nearly horizontally (gentle side-to-side rocking like a
+      // real downy feather); ~25% glide at an airy diagonal slant.
+      final baseTilt = orientationRoll < 0.75
+          ? sideSign * (math.pi / 2 + (_hash01(i + 900, 9.9) - 0.5) * 0.34)
+          : sideSign * (0.72 + _hash01(i + 900, 9.9) * 0.42);
       return _FeatherSeed(
         x0: _hash01(i + 900, 2.4),
         y0: _hash01(i + 900, 3.6),
         depth: depth,
         fallSpeed: 0.014 + depth * 0.022 + _hash01(i + 900, 4.8) * 0.008,
         driftSpeed: (_hash01(i + 900, 5.1) - 0.5) * 0.010,
-        swayAmp: 0.040 + depth * 0.058 + _hash01(i + 900, 6.3) * 0.024,
-        swayFreq: 0.40 + _hash01(i + 900, 7.5) * 0.38,
+        swayAmp: 0.056 + depth * 0.068 + _hash01(i + 900, 6.3) * 0.026,
+        swayFreq: 0.55 + _hash01(i + 900, 7.5) * 0.42,
         swayPhase: _hash01(i + 900, 8.7) * math.pi * 2,
-        baseTilt: (_hash01(i + 900, 9.9) - 0.5) * 0.30,
-        maxTilt: 0.52 + _hash01(i + 900, 10.2) * 0.30,
+        baseTilt: baseTilt,
+        maxTilt: 0.34 + _hash01(i + 900, 10.2) * 0.24,
         flipPhase: _hash01(i + 900, 11.4) * math.pi * 2,
-        flipSpeed: 0.42 + _hash01(i + 900, 12.6) * 0.52,
-        sizeScale: 0.78 + _hash01(i + 900, 13.8) * 0.46,
+        flipSpeed: 0.38 + _hash01(i + 900, 12.6) * 0.48,
+        sizeScale: 0.80 + _hash01(i + 900, 13.8) * 0.44,
         mirrorX: _hash01(i + 900, 14.3) > 0.5,
       );
     },
@@ -856,8 +863,8 @@ class _FeatherPainter extends CustomPainter {
 
   static const _vaneStops = [0.0, 0.52, 1.0];
   static const _vaneRect = Rect.fromLTWH(-0.42, -1.12, 0.96, 2.10);
-  static const _farBlur = MaskFilter.blur(BlurStyle.normal, 1.6);
-  static const _softBlur = MaskFilter.blur(BlurStyle.normal, 0.8);
+  static const _farBlur = MaskFilter.blur(BlurStyle.normal, 1.5);
+  static const _softBlur = MaskFilter.blur(BlurStyle.normal, 0.7);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -871,42 +878,48 @@ class _FeatherPainter extends CustomPainter {
         .clamp(6, _maxFeathers);
 
     final baseUnit = math.min(size.width, size.height).clamp(320.0, 720.0);
-    final breeze = math.sin(t * 0.21) * 0.014;
+    final breeze = math.sin(t * 0.21) * 0.016;
 
     final primaryBarbPaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.022
+      ..strokeWidth = 0.024
       ..strokeCap = StrokeCap.round;
 
     final downyBarbPaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.016
+      ..strokeWidth = 0.017
       ..strokeCap = StrokeCap.round;
 
     final rachisPaint = Paint()..style = PaintingStyle.fill;
 
     for (var i = 0; i < featherCount; i++) {
       final f = _feathers[i];
-      final rawY = (f.y0 + t * f.fallSpeed) % 1.24 - 0.12;
       final phaseAngle = t * f.swayFreq + f.swayPhase;
+      final sinP = math.sin(phaseAngle);
 
-      // Pendulum glide: leans gracefully into each horizontal sweep.
-      final sway = math.sin(phaseAngle) * f.swayAmp;
-      final tilt = f.baseTilt - math.cos(phaseAngle) * f.maxTilt;
+      // Gentle falling-leaf flutter: slightly slower descent at each turning
+      // apex (|sinP| -> 1), rocking horizontally from side to side.
+      final flutterDip = math.cos(phaseAngle * 2.0) * 0.008 * (0.4 + f.depth);
+      final rawY = (f.y0 + t * f.fallSpeed + flutterDip) % 1.24 - 0.12;
+      final sway = sinP * f.swayAmp;
+      // Coupling `-sinP * maxTilt` lifts the trailing side at each apex so the
+      // feather gracefully slides down-left from the right peak and down-right
+      // from the left peak (works identically for +pi/2 and -pi/2 poses).
+      final tilt = f.baseTilt - sinP * f.maxTilt;
       final rawX = (f.x0 + t * f.driftSpeed + sway + breeze * (0.4 + f.depth)) %
               1.24 -
           0.12;
 
       final pos = Offset(rawX * size.width, rawY * size.height);
-      final scale = (baseUnit * (0.020 + f.depth * 0.036)) * f.sizeScale;
+      final scale = (baseUnit * (0.022 + f.depth * 0.036)) * f.sizeScale;
       final flipCos = math.cos(t * f.flipSpeed + f.flipPhase);
-      final flipScaleX = (0.42 + 0.58 * flipCos.abs()) * (f.mirrorX ? -1.0 : 1.0);
+      final flipScaleX = (0.54 + 0.46 * flipCos.abs()) * (f.mirrorX ? -1.0 : 1.0);
 
       final alpha = (isDark
-              ? (0.28 + f.depth * 0.58)
-              : (0.34 + f.depth * 0.52))
-          .clamp(0.20, 0.90);
-      final isFar = f.depth < 0.30;
+              ? (0.36 + f.depth * 0.54)
+              : (0.38 + f.depth * 0.50))
+          .clamp(0.24, 0.92);
+      final isFar = f.depth < 0.28;
 
       canvas.save();
       canvas.translate(pos.dx, pos.dy);
@@ -921,14 +934,14 @@ class _FeatherPainter extends CustomPainter {
           end: Alignment.bottomCenter,
           colors: isDark
               ? [
-                  Colors.white.withValues(alpha: alpha * 0.44),
-                  const Color(0xFFE6F1FF).withValues(alpha: alpha * 0.30),
-                  const Color(0xFFC2D7F0).withValues(alpha: alpha * 0.08),
+                  Colors.white.withValues(alpha: alpha * 0.48),
+                  const Color(0xFFE6F1FF).withValues(alpha: alpha * 0.34),
+                  const Color(0xFFC2D7F0).withValues(alpha: alpha * 0.10),
                 ]
               : [
-                  Colors.white.withValues(alpha: alpha * 0.52),
-                  const Color(0xFFD5E4F5).withValues(alpha: alpha * 0.38),
-                  const Color(0xFFA7C1DF).withValues(alpha: alpha * 0.14),
+                  Colors.white.withValues(alpha: alpha * 0.54),
+                  const Color(0xFFD5E4F5).withValues(alpha: alpha * 0.40),
+                  const Color(0xFFA7C1DF).withValues(alpha: alpha * 0.16),
                 ],
           stops: _vaneStops,
         ).createShader(_vaneRect);
@@ -937,7 +950,7 @@ class _FeatherPainter extends CustomPainter {
       // 2. Flowing silky barb filaments defining the authentic feather edge.
       final barbTint = isDark ? const Color(0xFFF3F8FF) : const Color(0xFF7D9BBA);
       primaryBarbPaint
-        ..color = barbTint.withValues(alpha: (isDark ? 0.62 : 0.42) * alpha)
+        ..color = barbTint.withValues(alpha: (isDark ? 0.68 : 0.44) * alpha)
         ..maskFilter = isFar ? _farBlur : null;
       canvas.drawPath(_primaryBarbs, primaryBarbPaint);
 
@@ -951,9 +964,9 @@ class _FeatherPainter extends CustomPainter {
 
       // 3. Wispy fluffy downy filaments at the lower quill.
       downyBarbPaint
-        ..strokeWidth = 0.016
+        ..strokeWidth = 0.017
         ..color = (isDark ? Colors.white : const Color(0xFF91ABC8))
-            .withValues(alpha: (isDark ? 0.56 : 0.44) * alpha);
+            .withValues(alpha: (isDark ? 0.62 : 0.46) * alpha);
       canvas.drawPath(_downyBarbs, downyBarbPaint);
 
       // 4. Tapered curved central rachis/quill.
