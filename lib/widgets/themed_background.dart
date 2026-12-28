@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/providers/theme_provider.dart';
 import '../core/theme/app_backgrounds.dart';
 import '../core/theme/app_theme.dart';
+import 'background_particles.dart';
 
 /// Paints the application's continuous backdrop behind all routes:
 /// - In plain theme mode: Daylight Monet (`#E9EFFA`) for light mode, or
@@ -64,6 +65,31 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
   static const int _stepsPerCycle = 320;
   int _lastStep = -1;
 
+  String? _cachedBgKey;
+  ImageProvider<Object>? _cachedImageProvider;
+
+  ImageProvider<Object>? _resolveWallpaperProvider(AppBackground bg) {
+    if (bg.id == 'none') {
+      _cachedBgKey = null;
+      _cachedImageProvider = null;
+      return null;
+    }
+    if (widget.debugWallpaperProvider != null) {
+      return widget.debugWallpaperProvider;
+    }
+    final key = bg.id == 'custom' ? 'custom:${bg.customPath}' : 'asset:${bg.asset}';
+    if (_cachedBgKey == key && _cachedImageProvider != null) {
+      return _cachedImageProvider;
+    }
+    _cachedBgKey = key;
+    if (bg.id == 'custom' && bg.customPath != null) {
+      _cachedImageProvider = FileImage(File(bg.customPath!));
+    } else {
+      _cachedImageProvider = AssetImage(bg.asset);
+    }
+    return _cachedImageProvider;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -116,9 +142,19 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
           customBackgroundPath: s.customBackgroundPath,
           auroraEnabled: s.auroraFlow,
           rainGlassEnabled: s.rainGlassEnabled,
+          sakuraEnabled: s.sakuraEnabled,
+          snowEnabled: s.snowEnabled,
+          featherEnabled: s.featherEnabled,
           auroraIntensity: s.auroraIntensity,
           rainIntensity: s.rainIntensity,
           rainFog: s.rainFog,
+          sakuraIntensity: s.sakuraIntensity,
+          sakuraSpeed: s.sakuraSpeed,
+          sakuraWind: s.sakuraWind,
+          snowIntensity: s.snowIntensity,
+          snowSpeed: s.snowSpeed,
+          featherIntensity: s.featherIntensity,
+          featherSpeed: s.featherSpeed,
           mode: s.mode,
         ),
       ),
@@ -134,25 +170,19 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
     final seed = Theme.of(context).colorScheme.primary;
     final isDark = !glass.isLight;
 
+    final imageProvider = _resolveWallpaperProvider(bg);
+    final scrimColor = bg.isDark
+        ? Colors.black.withValues(alpha: 0.36)
+        : Colors.white.withValues(alpha: 0.34);
+
     Widget? wallpaperLayer;
-    if (hasBg) {
-      final ImageProvider<Object> imageProvider;
-      if (widget.debugWallpaperProvider != null) {
-        imageProvider = widget.debugWallpaperProvider!;
-      } else if (bg.id == 'custom' && bg.customPath != null) {
-        imageProvider = FileImage(File(bg.customPath!));
-      } else {
-        imageProvider = AssetImage(bg.asset);
-      }
+    if (hasBg && imageProvider != null) {
       final placeholderColor = bg.id == 'custom'
           ? ThemedBackground.resolveStartupBackdropColor(
               bgSlice.mode,
               MediaQuery.platformBrightnessOf(context),
             )
           : glass.canvasBase;
-      final scrimColor = bg.isDark
-          ? Colors.black.withValues(alpha: 0.36)
-          : Colors.white.withValues(alpha: 0.34);
 
       wallpaperLayer = _WallpaperImageLayer(
         imageProvider: imageProvider,
@@ -208,6 +238,40 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
           )
         else
           Positioned.fill(child: composedBackdrop),
+        if (bgSlice.snowEnabled)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: SnowBackdrop(
+                intensity: bgSlice.snowIntensity,
+                speed: bgSlice.snowSpeed,
+                isDark: isDark,
+                disableAnimations: disableAnimations,
+              ),
+            ),
+          ),
+        if (bgSlice.sakuraEnabled)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: SakuraBackdrop(
+                intensity: bgSlice.sakuraIntensity,
+                speed: bgSlice.sakuraSpeed,
+                wind: bgSlice.sakuraWind,
+                isDark: isDark,
+                disableAnimations: disableAnimations,
+              ),
+            ),
+          ),
+        if (bgSlice.featherEnabled)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: FeatherBackdrop(
+                intensity: bgSlice.featherIntensity,
+                speed: bgSlice.featherSpeed,
+                isDark: isDark,
+                disableAnimations: disableAnimations,
+              ),
+            ),
+          ),
         widget.child,
       ],
     );

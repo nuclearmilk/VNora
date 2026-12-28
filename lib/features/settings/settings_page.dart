@@ -19,6 +19,7 @@ import '../../core/services/update_checker.dart';
 import '../../core/theme/app_backgrounds.dart';
 import '../../core/theme/app_theme.dart';
 import '../../widgets/avatar_picker_sheet.dart';
+import '../../widgets/background_particles.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/section_header.dart';
 import '../../widgets/update_dialog.dart';
@@ -322,19 +323,35 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   children: [
                     Row(
                       children: [
-                        Icon(
-                          theme.activeBackgroundEffects.length > 1
-                              ? Icons.layers_rounded
-                              : switch (theme.backgroundEffect) {
-                                  BackgroundEffect.none =>
-                                    Icons.motion_photos_off_outlined,
-                                  BackgroundEffect.aurora =>
-                                    Icons.auto_awesome_outlined,
-                                  BackgroundEffect.rainGlass =>
-                                    Icons.water_drop_outlined,
-                                },
-                          color: Theme.of(context).colorScheme.primary,
-                        ),
+                        theme.activeBackgroundEffects.length > 1
+                            ? Icon(
+                                Icons.layers_rounded,
+                                color: Theme.of(context).colorScheme.primary,
+                              )
+                            : theme.backgroundEffect == BackgroundEffect.feather
+                                ? FeatherEffectIcon(
+                                    size: 22,
+                                    color:
+                                        Theme.of(context).colorScheme.primary,
+                                  )
+                                : Icon(
+                                    switch (theme.backgroundEffect) {
+                                      BackgroundEffect.none =>
+                                        Icons.motion_photos_off_outlined,
+                                      BackgroundEffect.aurora =>
+                                        Icons.auto_awesome_outlined,
+                                      BackgroundEffect.rainGlass =>
+                                        Icons.water_drop_outlined,
+                                      BackgroundEffect.sakura =>
+                                        Icons.local_florist_outlined,
+                                      BackgroundEffect.snow =>
+                                        Icons.ac_unit_rounded,
+                                      BackgroundEffect.feather =>
+                                        Icons.air_rounded,
+                                    },
+                                    color:
+                                        Theme.of(context).colorScheme.primary,
+                                  ),
                         const SizedBox(width: 16),
                         Expanded(
                           child: Column(
@@ -361,29 +378,38 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     ),
                     const SizedBox(height: 10),
                     if (!theme.multiBackgroundEffects)
-                      SizedBox(
-                        width: double.infinity,
-                        child: SegmentedButton<BackgroundEffect>(
-                          showSelectedIcon: false,
-                          segments: const [
-                            ButtonSegment(
-                              value: BackgroundEffect.none,
-                              label: Text('关闭'),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final effect in BackgroundEffect.values)
+                            ChoiceChip(
+                              avatar: effect == BackgroundEffect.feather
+                                  ? const FeatherEffectIcon(size: 16)
+                                  : Icon(
+                                      switch (effect) {
+                                        BackgroundEffect.none =>
+                                          Icons.motion_photos_off_outlined,
+                                        BackgroundEffect.aurora =>
+                                          Icons.auto_awesome_outlined,
+                                        BackgroundEffect.rainGlass =>
+                                          Icons.water_drop_outlined,
+                                        BackgroundEffect.sakura =>
+                                          Icons.local_florist_outlined,
+                                        BackgroundEffect.snow =>
+                                          Icons.ac_unit_rounded,
+                                        BackgroundEffect.feather =>
+                                          Icons.air_rounded,
+                                      },
+                                      size: 16,
+                                    ),
+                              label: Text(effect.label),
+                              selected: theme.backgroundEffect == effect,
+                              onSelected: (_) => ref
+                                  .read(themeNotifierProvider.notifier)
+                                  .setBackgroundEffect(effect),
                             ),
-                            ButtonSegment(
-                              value: BackgroundEffect.aurora,
-                              label: Text('弥散流光'),
-                            ),
-                            ButtonSegment(
-                              value: BackgroundEffect.rainGlass,
-                              label: Text('雨滴玻璃'),
-                            ),
-                          ],
-                          selected: {theme.backgroundEffect},
-                          onSelectionChanged: (set) => ref
-                              .read(themeNotifierProvider.notifier)
-                              .setBackgroundEffect(set.first),
-                        ),
+                        ],
                       )
                     else
                       Wrap(
@@ -394,17 +420,25 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           for (final effect
                               in BackgroundEffect.selectableEffects)
                             FilterChip(
-                              avatar: Icon(
-                                switch (effect) {
-                                  BackgroundEffect.aurora =>
-                                    Icons.auto_awesome_outlined,
-                                  BackgroundEffect.rainGlass =>
-                                    Icons.water_drop_outlined,
-                                  BackgroundEffect.none =>
-                                    Icons.motion_photos_off_outlined,
-                                },
-                                size: 16,
-                              ),
+                              avatar: effect == BackgroundEffect.feather
+                                  ? const FeatherEffectIcon(size: 16)
+                                  : Icon(
+                                      switch (effect) {
+                                        BackgroundEffect.aurora =>
+                                          Icons.auto_awesome_outlined,
+                                        BackgroundEffect.rainGlass =>
+                                          Icons.water_drop_outlined,
+                                        BackgroundEffect.sakura =>
+                                          Icons.local_florist_outlined,
+                                        BackgroundEffect.snow =>
+                                          Icons.ac_unit_rounded,
+                                        BackgroundEffect.feather =>
+                                          Icons.air_rounded,
+                                        BackgroundEffect.none =>
+                                          Icons.motion_photos_off_outlined,
+                                      },
+                                      size: 16,
+                                    ),
                               label: Text(effect.label),
                               selected: theme.hasBackgroundEffect(effect),
                               onSelected: (_) => ref
@@ -555,6 +589,250 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         onChangeEnd: (v) => ref
                             .read(themeNotifierProvider.notifier)
                             .setRainFog(v, persist: true),
+                      ),
+                    ],
+                    if (theme.sakuraEnabled) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Text(
+                            '花瓣密度',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodyMedium
+                                ?.copyWith(fontWeight: FontWeight.w600),
+                          ),
+                          const Spacer(),
+                          Text(
+                            '${(theme.sakuraIntensity * 100).round()}%',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Slider(
+                        value: theme.sakuraIntensity.clamp(0.15, 1.0),
+                        min: 0.15,
+                        max: 1.0,
+                        divisions: 17,
+                        label: '${(theme.sakuraIntensity * 100).round()}%',
+                        onChanged: (v) => ref
+                            .read(themeNotifierProvider.notifier)
+                            .setSakuraIntensity(v, persist: false),
+                        onChangeEnd: (v) => ref
+                            .read(themeNotifierProvider.notifier)
+                            .setSakuraIntensity(v, persist: true),
+                      ),
+                      Row(
+                        children: [
+                          Text(
+                            '樱花飘速',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodyMedium
+                                ?.copyWith(fontWeight: FontWeight.w600),
+                          ),
+                          const Spacer(),
+                          Text(
+                            '${(theme.sakuraSpeed * 100).round()}%',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Slider(
+                        value: theme.sakuraSpeed.clamp(0.25, 1.0),
+                        min: 0.25,
+                        max: 1.0,
+                        divisions: 15,
+                        label: '${(theme.sakuraSpeed * 100).round()}%',
+                        onChanged: (v) => ref
+                            .read(themeNotifierProvider.notifier)
+                            .setSakuraSpeed(v, persist: false),
+                        onChangeEnd: (v) => ref
+                            .read(themeNotifierProvider.notifier)
+                            .setSakuraSpeed(v, persist: true),
+                      ),
+                      Row(
+                        children: [
+                          Text(
+                            '樱花侧风',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodyMedium
+                                ?.copyWith(fontWeight: FontWeight.w600),
+                          ),
+                          const Spacer(),
+                          Text(
+                            theme.sakuraWind.abs() < 0.03
+                                ? '无风'
+                                : '${theme.sakuraWind > 0 ? '向右' : '向左'} ${(theme.sakuraWind.abs() * 100).round()}%',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Slider(
+                        value: theme.sakuraWind.clamp(-1.0, 1.0),
+                        min: -1.0,
+                        max: 1.0,
+                        divisions: 40,
+                        label: theme.sakuraWind.abs() < 0.03
+                            ? '无风'
+                            : '${theme.sakuraWind > 0 ? '向右' : '向左'} ${(theme.sakuraWind.abs() * 100).round()}%',
+                        onChanged: (v) => ref
+                            .read(themeNotifierProvider.notifier)
+                            .setSakuraWind(v, persist: false),
+                        onChangeEnd: (v) => ref
+                            .read(themeNotifierProvider.notifier)
+                            .setSakuraWind(v, persist: true),
+                      ),
+                    ],
+                    if (theme.snowEnabled) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Text(
+                            '雪花密度',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodyMedium
+                                ?.copyWith(fontWeight: FontWeight.w600),
+                          ),
+                          const Spacer(),
+                          Text(
+                            '${(theme.snowIntensity * 100).round()}%',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Slider(
+                        value: theme.snowIntensity.clamp(0.15, 1.0),
+                        min: 0.15,
+                        max: 1.0,
+                        divisions: 17,
+                        label: '${(theme.snowIntensity * 100).round()}%',
+                        onChanged: (v) => ref
+                            .read(themeNotifierProvider.notifier)
+                            .setSnowIntensity(v, persist: false),
+                        onChangeEnd: (v) => ref
+                            .read(themeNotifierProvider.notifier)
+                            .setSnowIntensity(v, persist: true),
+                      ),
+                      Row(
+                        children: [
+                          Text(
+                            '雪花飘速',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodyMedium
+                                ?.copyWith(fontWeight: FontWeight.w600),
+                          ),
+                          const Spacer(),
+                          Text(
+                            '${(theme.snowSpeed * 100).round()}%',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Slider(
+                        value: theme.snowSpeed.clamp(0.25, 1.0),
+                        min: 0.25,
+                        max: 1.0,
+                        divisions: 15,
+                        label: '${(theme.snowSpeed * 100).round()}%',
+                        onChanged: (v) => ref
+                            .read(themeNotifierProvider.notifier)
+                            .setSnowSpeed(v, persist: false),
+                        onChangeEnd: (v) => ref
+                            .read(themeNotifierProvider.notifier)
+                            .setSnowSpeed(v, persist: true),
+                      ),
+                    ],
+                    if (theme.featherEnabled) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Text(
+                            '羽毛密度',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodyMedium
+                                ?.copyWith(fontWeight: FontWeight.w600),
+                          ),
+                          const Spacer(),
+                          Text(
+                            '${(theme.featherIntensity * 100).round()}%',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Slider(
+                        value: theme.featherIntensity.clamp(0.15, 1.0),
+                        min: 0.15,
+                        max: 1.0,
+                        divisions: 17,
+                        label: '${(theme.featherIntensity * 100).round()}%',
+                        onChanged: (v) => ref
+                            .read(themeNotifierProvider.notifier)
+                            .setFeatherIntensity(v, persist: false),
+                        onChangeEnd: (v) => ref
+                            .read(themeNotifierProvider.notifier)
+                            .setFeatherIntensity(v, persist: true),
+                      ),
+                      Row(
+                        children: [
+                          Text(
+                            '羽毛飘速',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodyMedium
+                                ?.copyWith(fontWeight: FontWeight.w600),
+                          ),
+                          const Spacer(),
+                          Text(
+                            '${(theme.featherSpeed * 100).round()}%',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Slider(
+                        value: theme.featherSpeed.clamp(0.25, 1.0),
+                        min: 0.25,
+                        max: 1.0,
+                        divisions: 15,
+                        label: '${(theme.featherSpeed * 100).round()}%',
+                        onChanged: (v) => ref
+                            .read(themeNotifierProvider.notifier)
+                            .setFeatherSpeed(v, persist: false),
+                        onChangeEnd: (v) => ref
+                            .read(themeNotifierProvider.notifier)
+                            .setFeatherSpeed(v, persist: true),
                       ),
                     ],
                   ],
