@@ -8,6 +8,52 @@ import '../api/vndb_client.dart';
 import '../constants/app_constants.dart';
 import '../providers/prefs_provider.dart';
 
+/// Metadata for a downloadable GitHub release asset.
+class ReleaseAsset {
+  const ReleaseAsset({
+    required this.name,
+    required this.downloadUrl,
+    this.size = 0,
+    this.sha256,
+  });
+
+  final String name;
+  final String downloadUrl;
+  final int size;
+  final String? sha256;
+
+  bool get isApk => name.toLowerCase().endsWith('.apk');
+
+  static ReleaseAsset? fromJson(dynamic raw) {
+    if (raw is! Map) return null;
+    final map =
+        raw is Map<String, dynamic> ? raw : Map<String, dynamic>.from(raw);
+    final name = (map['name'] as String? ?? '').trim();
+    final url = (map['browser_download_url'] as String? ?? '').trim();
+    if (name.isEmpty || url.isEmpty) return null;
+    final sizeRaw = map['size'];
+    final size = sizeRaw is int
+        ? sizeRaw
+        : sizeRaw is num
+            ? sizeRaw.toInt()
+            : 0;
+    final digestRaw = (map['digest'] as String? ?? '').trim();
+    String? sha256;
+    if (digestRaw.toLowerCase().startsWith('sha256:')) {
+      final hex = digestRaw.substring(7).trim().toLowerCase();
+      if (hex.length == 64 && RegExp(r'^[0-9a-f]+$').hasMatch(hex)) {
+        sha256 = hex;
+      }
+    }
+    return ReleaseAsset(
+      name: name,
+      downloadUrl: url,
+      size: size,
+      sha256: sha256,
+    );
+  }
+}
+
 /// Result of an update check.
 class UpdateResult {
   const UpdateResult({
@@ -16,6 +62,7 @@ class UpdateResult {
     required this.currentVersion,
     this.releaseUrl,
     this.releaseNotes,
+    this.assets = const [],
     this.error,
   });
 
@@ -24,6 +71,7 @@ class UpdateResult {
   final String currentVersion;
   final String? releaseUrl;
   final String? releaseNotes;
+  final List<ReleaseAsset> assets;
   final String? error;
 
   bool get isError => error != null;
@@ -61,6 +109,16 @@ class UpdateChecker {
     return 0;
   }
 
+  static List<ReleaseAsset> parseAssets(dynamic rawAssets) {
+    if (rawAssets is! List) return const [];
+    final out = <ReleaseAsset>[];
+    for (final item in rawAssets) {
+      final parsed = ReleaseAsset.fromJson(item);
+      if (parsed != null) out.add(parsed);
+    }
+    return List.unmodifiable(out);
+  }
+
   Future<UpdateResult> check({CancelToken? cancelToken}) async {
     var current = '未知';
     try {
@@ -93,6 +151,7 @@ class UpdateChecker {
       final latest = tag.trim().replaceAll(_leadingVRe, '');
       final htmlUrl = data['html_url'] as String?;
       final body = data['body'] as String?;
+      final assets = parseAssets(data['assets']);
       final hasUpdate = compareVersions(latest, current) > 0;
       return UpdateResult(
         hasUpdate: hasUpdate,
@@ -100,6 +159,7 @@ class UpdateChecker {
         currentVersion: current,
         releaseUrl: htmlUrl,
         releaseNotes: body,
+        assets: assets,
       );
     } on DioException catch (e) {
       final status = e.response?.statusCode;

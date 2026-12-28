@@ -7,6 +7,7 @@ import 'core/providers/auth_provider.dart';
 import 'core/providers/locale_provider.dart';
 import 'core/providers/theme_provider.dart';
 import 'core/router/app_router.dart';
+import 'core/services/app_updater.dart';
 import 'core/services/update_checker.dart';
 import 'core/theme/app_backgrounds.dart';
 import 'core/theme/app_theme.dart';
@@ -67,6 +68,7 @@ class _VndbAppState extends ConsumerState<VndbApp> {
         navContext,
         result,
         isAutoPrompt: true,
+        updater: ref.read(appUpdaterProvider),
         onSnooze7Days: () async {
           await prefsNotifier.snoozeForDays(7);
           final ctx = rootNavigatorKey.currentContext;
