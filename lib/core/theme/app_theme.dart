@@ -312,7 +312,6 @@ class AppTheme {
     double glassOpacity = 0.54,
     GlassMaterial material = GlassMaterial.frosted,
     bool hideCardBorder = false,
-    bool predictiveBackEnabled = false,
   }) {
     final seed = seedColor ?? defaultSeed;
     final scheme = _cachedScheme(
@@ -326,7 +325,6 @@ class AppTheme {
       glassOpacity: glassOpacity,
       material: material,
       hideCardBorder: hideCardBorder,
-      predictiveBackEnabled: predictiveBackEnabled,
     );
   }
 
@@ -336,7 +334,6 @@ class AppTheme {
     double glassOpacity = 0.54,
     GlassMaterial material = GlassMaterial.frosted,
     bool hideCardBorder = false,
-    bool predictiveBackEnabled = false,
   }) {
     final seed = seedColor ?? defaultSeed;
     final scheme = _cachedScheme(
@@ -350,7 +347,6 @@ class AppTheme {
       glassOpacity: glassOpacity,
       material: material,
       hideCardBorder: hideCardBorder,
-      predictiveBackEnabled: predictiveBackEnabled,
     );
   }
 
@@ -362,7 +358,6 @@ class AppTheme {
     double glassOpacity = 0.54,
     GlassMaterial material = GlassMaterial.frosted,
     bool hideCardBorder = false,
-    bool predictiveBackEnabled = false,
   }) {
     final scheme = _cachedScheme(
       seedColor ?? bg.seedColor,
@@ -378,7 +373,6 @@ class AppTheme {
       glassOpacity: glassOpacity,
       material: material,
       hideCardBorder: hideCardBorder,
-      predictiveBackEnabled: predictiveBackEnabled,
     );
   }
 
@@ -406,7 +400,6 @@ class AppTheme {
     double glassOpacity = 0.54,
     GlassMaterial material = GlassMaterial.frosted,
     bool hideCardBorder = false,
-    bool predictiveBackEnabled = false,
   }) {
     final isDark = brightness == Brightness.dark;
     final glass = AppGlassTheme.fromScheme(
@@ -422,21 +415,17 @@ class AppTheme {
         ? Colors.white.withValues(alpha: 0.10)
         : Colors.white.withValues(alpha: 0.65);
 
-    final PageTransitionsBuilder transitionBuilder = predictiveBackEnabled
-        ? const _VnoraPredictiveBackPageTransitionsBuilder()
-        : const _FrostedSlidePageTransitionsBuilder();
-
     return ThemeData(
       useMaterial3: true,
       brightness: brightness,
       colorScheme: scheme,
-      pageTransitionsTheme: PageTransitionsTheme(
+      pageTransitionsTheme: const PageTransitionsTheme(
         builders: {
-          TargetPlatform.android: transitionBuilder,
-          TargetPlatform.iOS: const _FrostedSlidePageTransitionsBuilder(),
-          TargetPlatform.windows: transitionBuilder,
-          TargetPlatform.linux: transitionBuilder,
-          TargetPlatform.macOS: transitionBuilder,
+          TargetPlatform.android: _FrostedSlidePageTransitionsBuilder(),
+          TargetPlatform.iOS: _FrostedSlidePageTransitionsBuilder(),
+          TargetPlatform.windows: _FrostedSlidePageTransitionsBuilder(),
+          TargetPlatform.linux: _FrostedSlidePageTransitionsBuilder(),
+          TargetPlatform.macOS: _FrostedSlidePageTransitionsBuilder(),
         },
       ),
       // Transparent scaffold lets ThemedBackground render continuous aurora &
@@ -623,418 +612,6 @@ class _FrostedSlidePageTransitionsBuilder extends PageTransitionsBuilder {
         position: animation.drive(_slideInTween),
         child: child,
       ),
-    );
-  }
-}
-
-/// Broadcasts the currently active backdrop (wallpaper [ImageProvider] + scrim
-/// + base canvas color) so route transitions (especially predictive back cards)
-/// can paint the user's own wallpaper inside the shrinking top card without
-/// duplicating image decodes or exposing the underlying page through glass.
-class AppBackdropScope extends InheritedWidget {
-  const AppBackdropScope({
-    super.key,
-    required this.imageProvider,
-    required this.scrimColor,
-    required this.fallbackColor,
-    required super.child,
-  });
-
-  final ImageProvider<Object>? imageProvider;
-  final Color scrimColor;
-  final Color fallbackColor;
-
-  static AppBackdropScope? maybeOf(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<AppBackdropScope>();
-
-  @override
-  bool updateShouldNotify(covariant AppBackdropScope oldWidget) =>
-      oldWidget.imageProvider != imageProvider ||
-      oldWidget.scrimColor != scrimColor ||
-      oldWidget.fallbackColor != fallbackColor;
-}
-
-enum _VnoraBackPhase { idle, start, update, commit, cancel }
-
-/// High-frame-rate Android 14+ predictive back transition inspired by
-/// X/Twitter's rounded shrinking card gesture:
-/// - Renders the user's own cached wallpaper inside the shrinking top card
-///   (100% opaque, zero ghost text bleed, no black rectangle).
-/// - Uses [RepaintBoundary] around both pages, a single combined [Transform],
-///   a fixed corner radius & shadow blur radius, and zero `setState` calls
-///   during drag progress so the gesture tracks smoothly at 60–120fps.
-/// - When idle, both the temporary card backing and covered previous route are
-///   disabled/offstaged so VNora's live glass backdrop continues showing cleanly.
-class _VnoraPredictiveBackPageTransitionsBuilder extends PageTransitionsBuilder {
-  const _VnoraPredictiveBackPageTransitionsBuilder();
-
-  @override
-  Duration get transitionDuration => const Duration(milliseconds: 220);
-
-  @override
-  Widget buildTransitions<T>(
-    PageRoute<T> route,
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-    Widget child,
-  ) {
-    return _VnoraPredictiveBackHost(
-      route: route,
-      animation: animation,
-      secondaryAnimation: secondaryAnimation,
-      child: child,
-    );
-  }
-}
-
-class _VnoraPredictiveBackHost extends StatefulWidget {
-  const _VnoraPredictiveBackHost({
-    required this.route,
-    required this.animation,
-    required this.secondaryAnimation,
-    required this.child,
-  });
-
-  final PageRoute<dynamic> route;
-  final Animation<double> animation;
-  final Animation<double> secondaryAnimation;
-  final Widget child;
-
-  @override
-  State<_VnoraPredictiveBackHost> createState() =>
-      _VnoraPredictiveBackHostState();
-}
-
-class _VnoraPredictiveBackHostState extends State<_VnoraPredictiveBackHost>
-    with WidgetsBindingObserver {
-  static const double _cardCornerRadius = 26.0;
-  static const BorderRadius _cardBorderRadius =
-      BorderRadius.all(Radius.circular(_cardCornerRadius));
-
-  _VnoraBackPhase _phase = _VnoraBackPhase.idle;
-  PredictiveBackEvent? _startEvent;
-  PredictiveBackEvent? _currentEvent;
-  SwipeEdge _lastSwipeEdge = SwipeEdge.left;
-  Offset _commitStartOffset = Offset.zero;
-  double _commitStartScale = 1.0;
-  double _commitStartProgress = 0.0;
-  double _lastDragY = 0.0;
-  double _lastProgress = 0.0;
-  Offset _lastOffset = Offset.zero;
-  double _lastScale = 1.0;
-
-  late Listenable _mergedAnimation;
-  ImageProvider<Object>? _cachedBackdropProvider;
-  Color? _cachedScrimColor;
-  Color? _cachedFallbackColor;
-  Widget? _cachedBackingWidget;
-
-  bool get _isGestureEnabled =>
-      widget.route.isCurrent && widget.route.popGestureEnabled;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _mergedAnimation = Listenable.merge([
-      widget.animation,
-      widget.secondaryAnimation,
-    ]);
-    widget.animation.addStatusListener(_onAnimationStatus);
-  }
-
-  @override
-  void didUpdateWidget(covariant _VnoraPredictiveBackHost oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.animation != widget.animation ||
-        oldWidget.secondaryAnimation != widget.secondaryAnimation) {
-      oldWidget.animation.removeStatusListener(_onAnimationStatus);
-      widget.animation.addStatusListener(_onAnimationStatus);
-      _mergedAnimation = Listenable.merge([
-        widget.animation,
-        widget.secondaryAnimation,
-      ]);
-    }
-  }
-
-  void _onAnimationStatus(AnimationStatus status) {
-    if ((status == AnimationStatus.completed ||
-            status == AnimationStatus.dismissed) &&
-        !widget.route.popGestureInProgress &&
-        _phase != _VnoraBackPhase.idle) {
-      if (mounted) {
-        setState(() {
-          _phase = _VnoraBackPhase.idle;
-          _startEvent = null;
-          _currentEvent = null;
-          _lastDragY = 0.0;
-          _lastProgress = 0.0;
-        });
-      }
-    }
-  }
-
-  @override
-  bool handleStartBackGesture(PredictiveBackEvent backEvent) {
-    if (backEvent.isButtonEvent || !_isGestureEnabled) {
-      return false;
-    }
-    _startEvent = backEvent;
-    _currentEvent = backEvent;
-    _lastSwipeEdge = backEvent.swipeEdge;
-    _phase = _VnoraBackPhase.start;
-    widget.route.handleStartBackGesture(progress: 1.0 - backEvent.progress);
-    return true;
-  }
-
-  @override
-  void handleUpdateBackGestureProgress(PredictiveBackEvent backEvent) {
-    if (_phase == _VnoraBackPhase.idle) return;
-    _currentEvent = backEvent;
-    _lastSwipeEdge = backEvent.swipeEdge;
-    _phase = _VnoraBackPhase.update;
-    // Drive the visual update strictly via route.animation — calling setState
-    // here would double-rebuild the transition subtree on every touch frame.
-    widget.route.handleUpdateBackGestureProgress(
-      progress: 1.0 - backEvent.progress,
-    );
-  }
-
-  @override
-  void handleCancelBackGesture() {
-    if (_phase == _VnoraBackPhase.idle) return;
-    _phase = _VnoraBackPhase.cancel;
-    widget.route.handleCancelBackGesture();
-  }
-
-  @override
-  void handleCommitBackGesture() {
-    if (_phase == _VnoraBackPhase.idle) return;
-    _commitStartOffset = _lastOffset;
-    _commitStartScale = _lastScale;
-    _commitStartProgress = _lastProgress;
-    _phase = _VnoraBackPhase.commit;
-    widget.route.handleCommitBackGesture();
-  }
-
-  @override
-  void dispose() {
-    widget.animation.removeStatusListener(_onAnimationStatus);
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  Widget _resolveCardBacking(
-    AppBackdropScope? backdrop,
-    Color fallbackColor,
-  ) {
-    final provider = backdrop?.imageProvider;
-    final scrim = backdrop?.scrimColor ?? Colors.transparent;
-    final base = backdrop?.fallbackColor ?? fallbackColor;
-
-    if (_cachedBackingWidget != null &&
-        _cachedBackdropProvider == provider &&
-        _cachedScrimColor == scrim &&
-        _cachedFallbackColor == base) {
-      return _cachedBackingWidget!;
-    }
-
-    _cachedBackdropProvider = provider;
-    _cachedScrimColor = scrim;
-    _cachedFallbackColor = base;
-    _cachedBackingWidget = RepaintBoundary(
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          ColoredBox(color: base),
-          if (provider != null) ...[
-            Image(
-              image: provider,
-              fit: BoxFit.cover,
-              filterQuality: FilterQuality.medium,
-              gaplessPlayback: true,
-              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-            ),
-            ColoredBox(color: scrim),
-          ],
-        ],
-      ),
-    );
-    return _cachedBackingWidget!;
-  }
-
-  double _computeDampedYShift(double screenHeight) {
-    final start = _startEvent?.touchOffset;
-    final current = _currentEvent?.touchOffset;
-    if (start == null || current == null || screenHeight <= 0) return _lastDragY;
-    final rawY = current.dy - start.dy;
-    final maxY = screenHeight * 0.048;
-    final normalized = (rawY.abs() / (screenHeight * 0.5)).clamp(0.0, 1.0);
-    final eased = Curves.easeOut.transform(normalized) * rawY.sign * maxY;
-    _lastDragY = eased;
-    return eased;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final glass = AppGlassTheme.of(context);
-    final backdrop = AppBackdropScope.maybeOf(context);
-    final screenSize = MediaQuery.sizeOf(context);
-    final backing = _resolveCardBacking(backdrop, glass.canvasBase);
-
-    // Isolate the page subtree in its own GPU layer so gesture frames perform
-    // pure matrix compositing instead of repainting route content.
-    final cachedChild = RepaintBoundary(child: widget.child);
-
-    return AnimatedBuilder(
-      animation: _mergedAnimation,
-      child: cachedChild,
-      builder: (context, child) {
-        final primary = widget.animation.value.clamp(0.0, 1.0);
-        final secondary = widget.secondaryAnimation.value.clamp(0.0, 1.0);
-        final content = child ?? const SizedBox.shrink();
-
-        // Completely hide covered routes once the top page settles so its
-        // transparent frosted backdrop never reveals duplicate text underneath.
-        if (secondary >= 0.999) {
-          return Offstage(offstage: true, child: content);
-        }
-
-        // Underlying route revealed during push/pop or predictive back swipe:
-        // keep wallpaper bright & minimize brightness jump when settling.
-        if (secondary > 0.001) {
-          final parallaxX = -screenSize.width * 0.08 * secondary;
-          final underScale = lerpDouble(1.0, 0.97, secondary)!;
-          final scrimAlpha = 0.06 * secondary;
-          return Stack(
-            fit: StackFit.expand,
-            children: [
-              Transform(
-                alignment: Alignment.center,
-                transform: Matrix4.translationValues(parallaxX, 0.0, 0.0)
-                  ..scaleByDouble(underScale, underScale, 1.0, 1.0),
-                child: content,
-              ),
-              IgnorePointer(
-                child: ColoredBox(
-                  color: Colors.black.withValues(alpha: scrimAlpha),
-                ),
-              ),
-            ],
-          );
-        }
-
-        final isPredictive = _phase != _VnoraBackPhase.idle ||
-            widget.route.popGestureInProgress;
-
-        // Idle top route: keep completely unwrapped & transparent over live backdrop.
-        if (!isPredictive && primary >= 0.999) {
-          return content;
-        }
-
-        // Predictive back gesture: rounded shrinking card showing the user's
-        // own wallpaper cleanly (100% opaque backing prevents ghost text bleed).
-        if (isPredictive) {
-          final dir = _lastSwipeEdge == SwipeEdge.right ? -1.0 : 1.0;
-          final rawProgress = (1.0 - primary).clamp(0.0, 1.0);
-          final Offset offset;
-          final double scale;
-          final double frameAlpha;
-
-          if (_phase == _VnoraBackPhase.commit) {
-            final denom = (1.0 - _commitStartProgress).clamp(0.05, 1.0);
-            final commitT =
-                ((rawProgress - _commitStartProgress) / denom).clamp(0.0, 1.0);
-            // easeOutCubic starts quickly upon release instead of hesitating.
-            final eased = Curves.easeOutCubic.transform(commitT);
-            offset = Offset(
-              lerpDouble(
-                _commitStartOffset.dx,
-                dir * screenSize.width * 1.06,
-                eased,
-              )!,
-              lerpDouble(
-                _commitStartOffset.dy,
-                _commitStartOffset.dy * 0.35,
-                eased,
-              )!,
-            );
-            scale = lerpDouble(_commitStartScale, 0.88, eased)!;
-            frameAlpha = 1.0;
-          } else {
-            final eased = Curves.easeOutCubic.transform(rawProgress);
-            final xShift = dir * screenSize.width * 0.28 * eased;
-            final yShift = _computeDampedYShift(screenSize.height) *
-                (rawProgress * 2.5).clamp(0.0, 1.0);
-            offset = Offset(xShift, yShift);
-            scale = lerpDouble(1.0, 0.89, eased)!;
-            frameAlpha = (rawProgress * 6.0).clamp(0.0, 1.0);
-            _lastProgress = rawProgress;
-            _lastOffset = offset;
-            _lastScale = scale;
-          }
-
-          final borderColor = (glass.isLight ? Colors.black : Colors.white)
-              .withValues(alpha: (glass.isLight ? 0.10 : 0.16) * frameAlpha);
-
-          // Single Transform + fixed ClipRRect + hairline border (no offscreen
-          // BoxShadow blur allocation on every drag frame).
-          return Transform(
-            alignment: Alignment.center,
-            transform: Matrix4.translationValues(offset.dx, offset.dy, 0.0)
-              ..scaleByDouble(scale, scale, 1.0, 1.0),
-            child: ClipRRect(
-              borderRadius: _cardBorderRadius,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  backing,
-                  content,
-                  IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: _cardBorderRadius,
-                        border: Border.all(color: borderColor, width: 1.0),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        }
-
-        // Standard non-gesture push/pop slide transition backed by the exact
-        // same cached wallpaper layer with a crisp edge hairline.
-        final slideT = 1.0 - Curves.easeOutCubic.transform(primary);
-        final edgeColor = (glass.isLight ? Colors.black : Colors.white)
-            .withValues(alpha: glass.isLight ? 0.08 : 0.12);
-        return Transform(
-          transform: Matrix4.translationValues(
-            screenSize.width * slideT,
-            0.0,
-            0.0,
-          ),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              backing,
-              content,
-              IgnorePointer(
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: SizedBox(
-                    width: 1.0,
-                    height: double.infinity,
-                    child: ColoredBox(color: edgeColor),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
     );
   }
 }

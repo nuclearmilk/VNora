@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -152,7 +151,6 @@ void main() {
       expect(notifier.state.snowSpeed, closeTo(0.50, 0.001));
       expect(notifier.state.featherIntensity, closeTo(0.45, 0.001));
       expect(notifier.state.featherSpeed, closeTo(0.45, 0.001));
-      expect(notifier.state.predictiveBackEnabled, isFalse);
 
       await notifier.setMultiBackgroundEffects(true);
       await notifier.toggleBackgroundEffect(BackgroundEffect.sakura);
@@ -186,7 +184,6 @@ void main() {
       await notifier.setSnowSpeed(0.40);
       await notifier.setFeatherIntensity(0.72);
       await notifier.setFeatherSpeed(0.35);
-      await notifier.setPredictiveBackEnabled(true);
 
       final reloaded = ThemeNotifier(prefs);
       expect(reloaded.state.sakuraEnabled, isTrue);
@@ -199,7 +196,6 @@ void main() {
       expect(reloaded.state.snowSpeed, closeTo(0.40, 0.001));
       expect(reloaded.state.featherIntensity, closeTo(0.72, 0.001));
       expect(reloaded.state.featherSpeed, closeTo(0.35, 0.001));
-      expect(reloaded.state.predictiveBackEnabled, isTrue);
     });
   });
 
@@ -224,7 +220,6 @@ void main() {
                   glassOpacity: s.glassOpacity,
                   material: s.glassMaterial,
                   hideCardBorder: s.hideCardBorder,
-                  predictiveBackEnabled: s.predictiveBackEnabled,
                 ),
                 home: const SettingsPage(),
               );
@@ -245,13 +240,6 @@ void main() {
       expect(find.text('弥散流光强度'), findsOneWidget);
       expect(find.text('雨量强度'), findsNothing);
       expect(find.text('玻璃雾气'), findsNothing);
-
-      // Predictive back switch defaults to OFF.
-      expect(
-        container.read(themeNotifierProvider).predictiveBackEnabled,
-        isFalse,
-      );
-      expect(find.text('预测性返回'), findsOneWidget);
 
       // Switch to 雨滴玻璃 in single-select mode.
       await tester.ensureVisible(find.text('雨滴玻璃'));
@@ -453,102 +441,5 @@ void main() {
       expect(searchPillSize.width, closeTo(listPillSize.width, 0.5));
       expect(searchPillSize.height, closeTo(listPillSize.height, 0.5));
     });
-  });
-
-  group('Predictive back card transition', () {
-    testWidgets(
-      'shrinks current page into rounded card and reveals previous page on right-edge swipe',
-      variant: TargetPlatformVariant.only(TargetPlatform.android),
-      (tester) async {
-        Future<void> sendBackGesture(String method, [Object? args]) async {
-          final data = const StandardMethodCodec().encodeMethodCall(
-            MethodCall(method, args),
-          );
-          await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-            'flutter/backgesture',
-            data,
-            (_) {},
-          );
-        }
-
-        // 1x1 transparent PNG bytes to verify AppBackdropScope wallpaper wiring.
-        final pngBytes = Uint8List.fromList(const <int>[
-          0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00,
-          0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
-          0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89,
-          0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63,
-          0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4,
-          0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60,
-          0x82,
-        ]);
-        final wallpaperProvider = MemoryImage(pngBytes);
-
-        await tester.pumpWidget(
-          AppBackdropScope(
-            imageProvider: wallpaperProvider,
-            scrimColor: Colors.black38,
-            fallbackColor: const Color(0xFF060A12),
-            child: MaterialApp(
-              theme: AppTheme.dark(predictiveBackEnabled: true),
-              home: Builder(
-                builder: (context) => Scaffold(
-                  body: Center(
-                    child: ElevatedButton(
-                      onPressed: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => const Scaffold(
-                            body: Center(child: Text('Detail Page')),
-                          ),
-                        ),
-                      ),
-                      child: const Text('Open Detail'),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-
-        await tester.tap(find.text('Open Detail'));
-        await tester.pumpAndSettle();
-        // Idle top page hides underlying route completely to prevent transparent bleed.
-        expect(find.text('Detail Page'), findsOneWidget);
-        expect(find.text('Open Detail'), findsNothing);
-
-        // Simulate Android 14+ right-edge predictive back gesture.
-        await sendBackGesture('startBackGesture', <String, dynamic>{
-          'touchOffset': <double>[390.0, 420.0],
-          'progress': 0.0,
-          'swipeEdge': 1, // right edge
-        });
-        await tester.pump();
-        await sendBackGesture('updateBackGestureProgress', <String, dynamic>{
-          'touchOffset': <double>[260.0, 430.0],
-          'progress': 0.45,
-          'swipeEdge': 1,
-        });
-        await tester.pump();
-
-        // Both top rounded card (with user wallpaper backing) and revealed
-        // underlying page are visible.
-        expect(find.text('Detail Page'), findsOneWidget);
-        expect(find.text('Open Detail'), findsOneWidget);
-        expect(find.byType(ClipRRect), findsWidgets);
-        expect(
-          find.descendant(
-            of: find.byType(ClipRRect),
-            matching: find.byType(Image),
-          ),
-          findsOneWidget,
-        );
-
-        // Canceling the gesture settles cleanly back to Detail Page.
-        await sendBackGesture('cancelBackGesture');
-        await tester.pumpAndSettle();
-        expect(find.text('Detail Page'), findsOneWidget);
-        expect(find.text('Open Detail'), findsNothing);
-      },
-    );
   });
 }

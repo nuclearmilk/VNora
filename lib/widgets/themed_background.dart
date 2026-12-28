@@ -272,12 +272,7 @@ class _ThemedBackgroundState extends ConsumerState<ThemedBackground>
               ),
             ),
           ),
-        AppBackdropScope(
-          imageProvider: imageProvider,
-          scrimColor: hasBg ? scrimColor : Colors.transparent,
-          fallbackColor: glass.canvasBase,
-          child: widget.child,
-        ),
+        widget.child,
       ],
     );
   }

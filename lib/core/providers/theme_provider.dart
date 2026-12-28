@@ -235,7 +235,6 @@ class ThemeSettings {
     this.snowSpeed = 0.50,
     this.featherIntensity = 0.45,
     this.featherSpeed = 0.45,
-    this.predictiveBackEnabled = false,
     this.glassOpacity = 0.54,
     this.glassMaterial = GlassMaterial.frosted,
     this.hideCardBorder = false,
@@ -325,9 +324,6 @@ class ThemeSettings {
 
   /// Gliding fall speed (0.25 - 1.0) when [BackgroundEffect.feather] is active.
   final double featherSpeed;
-
-  /// Whether Android 14+ predictive back card-shrink previews are enabled.
-  final bool predictiveBackEnabled;
 
   /// Whether a specific concrete [effect] is currently active.
   bool hasBackgroundEffect(BackgroundEffect effect) =>
@@ -488,7 +484,6 @@ class ThemeSettings {
     double? snowSpeed,
     double? featherIntensity,
     double? featherSpeed,
-    bool? predictiveBackEnabled,
     double? glassOpacity,
     GlassMaterial? glassMaterial,
     bool? hideCardBorder,
@@ -556,8 +551,6 @@ class ThemeSettings {
       snowSpeed: snowSpeed ?? this.snowSpeed,
       featherIntensity: featherIntensity ?? this.featherIntensity,
       featherSpeed: featherSpeed ?? this.featherSpeed,
-      predictiveBackEnabled:
-          predictiveBackEnabled ?? this.predictiveBackEnabled,
       glassOpacity: glassOpacity ?? this.glassOpacity,
       glassMaterial: glassMaterial ?? this.glassMaterial,
       hideCardBorder: hideCardBorder ?? this.hideCardBorder,
@@ -618,7 +611,6 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
   static const _keySnowSpeed = 'theme_snow_speed';
   static const _keyFeatherIntensity = 'theme_feather_intensity';
   static const _keyFeatherSpeed = 'theme_feather_speed';
-  static const _keyPredictiveBack = 'theme_predictive_back_enabled';
   static const _keyGlassOpacity = 'theme_glass_opacity';
   static const _keyGlassMaterial = 'theme_glass_material';
   static const _keyHideCardBorder = 'theme_hide_card_border';
@@ -669,7 +661,6 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     final snowSpeed = prefs.getDouble(_keySnowSpeed);
     final featherIntensity = prefs.getDouble(_keyFeatherIntensity);
     final featherSpeed = prefs.getDouble(_keyFeatherSpeed);
-    final predictiveBackEnabled = prefs.getBool(_keyPredictiveBack);
     final glassOpacity = prefs.getDouble(_keyGlassOpacity);
     final glassMaterialStr = prefs.getString(_keyGlassMaterial);
     final hideCardBorder = prefs.getBool(_keyHideCardBorder);
@@ -758,7 +749,6 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
       snowSpeed: (snowSpeed ?? 0.50).clamp(0.25, 1.0),
       featherIntensity: (featherIntensity ?? 0.45).clamp(0.15, 1.0),
       featherSpeed: (featherSpeed ?? 0.45).clamp(0.25, 1.0),
-      predictiveBackEnabled: predictiveBackEnabled ?? false,
       glassOpacity: (glassOpacity ?? 0.54).clamp(0.0, 0.90),
       glassMaterial: switch (glassMaterialStr) {
         'tinted' => GlassMaterial.tinted,
@@ -1274,11 +1264,6 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     if (persist) {
       await _prefs.setDouble(_keySakuraWind, clamped);
     }
-  }
-
-  Future<void> setPredictiveBackEnabled(bool enabled) async {
-    state = state.copyWith(predictiveBackEnabled: enabled);
-    await _prefs.setBool(_keyPredictiveBack, enabled);
   }
 
   Future<void> setGlassOpacity(double value, {bool persist = true}) async {
