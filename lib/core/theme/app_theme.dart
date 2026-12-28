@@ -312,7 +312,7 @@ class AppTheme {
     double glassOpacity = 0.54,
     GlassMaterial material = GlassMaterial.frosted,
     bool hideCardBorder = false,
-    bool predictiveBackEnabled = true,
+    bool predictiveBackEnabled = false,
   }) {
     final seed = seedColor ?? defaultSeed;
     final scheme = _cachedScheme(
@@ -336,7 +336,7 @@ class AppTheme {
     double glassOpacity = 0.54,
     GlassMaterial material = GlassMaterial.frosted,
     bool hideCardBorder = false,
-    bool predictiveBackEnabled = true,
+    bool predictiveBackEnabled = false,
   }) {
     final seed = seedColor ?? defaultSeed;
     final scheme = _cachedScheme(
@@ -362,7 +362,7 @@ class AppTheme {
     double glassOpacity = 0.54,
     GlassMaterial material = GlassMaterial.frosted,
     bool hideCardBorder = false,
-    bool predictiveBackEnabled = true,
+    bool predictiveBackEnabled = false,
   }) {
     final scheme = _cachedScheme(
       seedColor ?? bg.seedColor,
@@ -406,7 +406,7 @@ class AppTheme {
     double glassOpacity = 0.54,
     GlassMaterial material = GlassMaterial.frosted,
     bool hideCardBorder = false,
-    bool predictiveBackEnabled = true,
+    bool predictiveBackEnabled = false,
   }) {
     final isDark = brightness == Brightness.dark;
     final glass = AppGlassTheme.fromScheme(
@@ -669,7 +669,7 @@ class _VnoraPredictiveBackPageTransitionsBuilder extends PageTransitionsBuilder 
   const _VnoraPredictiveBackPageTransitionsBuilder();
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 300);
+  Duration get transitionDuration => const Duration(milliseconds: 220);
 
   @override
   Widget buildTransitions<T>(
@@ -902,11 +902,11 @@ class _VnoraPredictiveBackHostState extends State<_VnoraPredictiveBackHost>
         }
 
         // Underlying route revealed during push/pop or predictive back swipe:
-        // keep wallpaper bright & clean with a gentle parallax + subtle scrim.
+        // keep wallpaper bright & minimize brightness jump when settling.
         if (secondary > 0.001) {
-          final parallaxX = -screenSize.width * 0.12 * secondary;
-          final underScale = lerpDouble(1.0, 0.955, secondary)!;
-          final scrimAlpha = 0.14 * secondary;
+          final parallaxX = -screenSize.width * 0.08 * secondary;
+          final underScale = lerpDouble(1.0, 0.97, secondary)!;
+          final scrimAlpha = 0.06 * secondary;
           return Stack(
             fit: StackFit.expand,
             children: [
@@ -946,7 +946,8 @@ class _VnoraPredictiveBackHostState extends State<_VnoraPredictiveBackHost>
             final denom = (1.0 - _commitStartProgress).clamp(0.05, 1.0);
             final commitT =
                 ((rawProgress - _commitStartProgress) / denom).clamp(0.0, 1.0);
-            final eased = Curves.easeInCubic.transform(commitT);
+            // easeOutCubic starts quickly upon release instead of hesitating.
+            final eased = Curves.easeOutCubic.transform(commitT);
             offset = Offset(
               lerpDouble(
                 _commitStartOffset.dx,
@@ -955,19 +956,19 @@ class _VnoraPredictiveBackHostState extends State<_VnoraPredictiveBackHost>
               )!,
               lerpDouble(
                 _commitStartOffset.dy,
-                _commitStartOffset.dy * 0.4,
+                _commitStartOffset.dy * 0.35,
                 eased,
               )!,
             );
-            scale = lerpDouble(_commitStartScale, 0.86, eased)!;
+            scale = lerpDouble(_commitStartScale, 0.88, eased)!;
             frameAlpha = 1.0;
           } else {
             final eased = Curves.easeOutCubic.transform(rawProgress);
-            final xShift = dir * screenSize.width * 0.30 * eased;
+            final xShift = dir * screenSize.width * 0.28 * eased;
             final yShift = _computeDampedYShift(screenSize.height) *
                 (rawProgress * 2.5).clamp(0.0, 1.0);
             offset = Offset(xShift, yShift);
-            scale = lerpDouble(1.0, 0.88, eased)!;
+            scale = lerpDouble(1.0, 0.89, eased)!;
             frameAlpha = (rawProgress * 6.0).clamp(0.0, 1.0);
             _lastProgress = rawProgress;
             _lastOffset = offset;
@@ -975,74 +976,62 @@ class _VnoraPredictiveBackHostState extends State<_VnoraPredictiveBackHost>
           }
 
           final borderColor = (glass.isLight ? Colors.black : Colors.white)
-              .withValues(alpha: (glass.isLight ? 0.08 : 0.14) * frameAlpha);
+              .withValues(alpha: (glass.isLight ? 0.10 : 0.16) * frameAlpha);
 
-          // Fixed corner radius & fixed shadow blurRadius avoid regenerating
-          // GPU blur kernels / clip masks on every single drag frame.
+          // Single Transform + fixed ClipRRect + hairline border (no offscreen
+          // BoxShadow blur allocation on every drag frame).
           return Transform(
             alignment: Alignment.center,
             transform: Matrix4.translationValues(offset.dx, offset.dy, 0.0)
               ..scaleByDouble(scale, scale, 1.0, 1.0),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: _cardBorderRadius,
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(
-                      alpha: (glass.isLight ? 0.14 : 0.34) * frameAlpha,
-                    ),
-                    blurRadius: 16.0,
-                    spreadRadius: 0.0,
-                  ),
-                ],
-              ),
-              child: ClipRRect(
-                borderRadius: _cardBorderRadius,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    backing,
-                    content,
-                    IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          borderRadius: _cardBorderRadius,
-                          border: Border.all(color: borderColor, width: 1.0),
-                        ),
+            child: ClipRRect(
+              borderRadius: _cardBorderRadius,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  backing,
+                  content,
+                  IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: _cardBorderRadius,
+                        border: Border.all(color: borderColor, width: 1.0),
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           );
         }
 
         // Standard non-gesture push/pop slide transition backed by the exact
-        // same cached wallpaper layer instead of flat solid color.
+        // same cached wallpaper layer with a crisp edge hairline.
         final slideT = 1.0 - Curves.easeOutCubic.transform(primary);
+        final edgeColor = (glass.isLight ? Colors.black : Colors.white)
+            .withValues(alpha: glass.isLight ? 0.08 : 0.12);
         return Transform(
           transform: Matrix4.translationValues(
             screenSize.width * slideT,
             0.0,
             0.0,
           ),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.16),
-                  blurRadius: 14.0,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              backing,
+              content,
+              IgnorePointer(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: SizedBox(
+                    width: 1.0,
+                    height: double.infinity,
+                    child: ColoredBox(color: edgeColor),
+                  ),
                 ),
-              ],
-            ),
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                backing,
-                content,
-              ],
-            ),
+              ),
+            ],
           ),
         );
       },

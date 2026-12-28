@@ -839,7 +839,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 ),
                 title: const Text('预测性返回'),
                 subtitle: Text(
-                  '边缘滑动返回时圆角缩放并预览上一页（Android 14+）',
+                  '边缘滑动返回时圆角缩放预览上一页（Android 14+，实验性；开启动态光效时可能轻微闪烁）',
                   style: Theme.of(context)
                       .textTheme
                       .bodySmall

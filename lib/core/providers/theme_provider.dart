@@ -235,7 +235,7 @@ class ThemeSettings {
     this.snowSpeed = 0.50,
     this.featherIntensity = 0.45,
     this.featherSpeed = 0.45,
-    this.predictiveBackEnabled = true,
+    this.predictiveBackEnabled = false,
     this.glassOpacity = 0.54,
     this.glassMaterial = GlassMaterial.frosted,
     this.hideCardBorder = false,
@@ -758,7 +758,7 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
       snowSpeed: (snowSpeed ?? 0.50).clamp(0.25, 1.0),
       featherIntensity: (featherIntensity ?? 0.45).clamp(0.15, 1.0),
       featherSpeed: (featherSpeed ?? 0.45).clamp(0.25, 1.0),
-      predictiveBackEnabled: predictiveBackEnabled ?? true,
+      predictiveBackEnabled: predictiveBackEnabled ?? false,
       glassOpacity: (glassOpacity ?? 0.54).clamp(0.0, 0.90),
       glassMaterial: switch (glassMaterialStr) {
         'tinted' => GlassMaterial.tinted,

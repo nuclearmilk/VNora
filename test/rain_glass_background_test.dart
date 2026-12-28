@@ -152,7 +152,7 @@ void main() {
       expect(notifier.state.snowSpeed, closeTo(0.50, 0.001));
       expect(notifier.state.featherIntensity, closeTo(0.45, 0.001));
       expect(notifier.state.featherSpeed, closeTo(0.45, 0.001));
-      expect(notifier.state.predictiveBackEnabled, isTrue);
+      expect(notifier.state.predictiveBackEnabled, isFalse);
 
       await notifier.setMultiBackgroundEffects(true);
       await notifier.toggleBackgroundEffect(BackgroundEffect.sakura);
@@ -186,7 +186,7 @@ void main() {
       await notifier.setSnowSpeed(0.40);
       await notifier.setFeatherIntensity(0.72);
       await notifier.setFeatherSpeed(0.35);
-      await notifier.setPredictiveBackEnabled(false);
+      await notifier.setPredictiveBackEnabled(true);
 
       final reloaded = ThemeNotifier(prefs);
       expect(reloaded.state.sakuraEnabled, isTrue);
@@ -199,7 +199,7 @@ void main() {
       expect(reloaded.state.snowSpeed, closeTo(0.40, 0.001));
       expect(reloaded.state.featherIntensity, closeTo(0.72, 0.001));
       expect(reloaded.state.featherSpeed, closeTo(0.35, 0.001));
-      expect(reloaded.state.predictiveBackEnabled, isFalse);
+      expect(reloaded.state.predictiveBackEnabled, isTrue);
     });
   });
 
@@ -246,10 +246,10 @@ void main() {
       expect(find.text('雨量强度'), findsNothing);
       expect(find.text('玻璃雾气'), findsNothing);
 
-      // Predictive back switch defaults to ON.
+      // Predictive back switch defaults to OFF.
       expect(
         container.read(themeNotifierProvider).predictiveBackEnabled,
-        isTrue,
+        isFalse,
       );
       expect(find.text('预测性返回'), findsOneWidget);
 
