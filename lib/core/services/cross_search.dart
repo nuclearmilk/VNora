@@ -35,8 +35,8 @@ class CrossSearchSite {
   final String Function(String encodedKeyword) urlBuilder;
 
   /// When true, encodes the keyword with [Uri.encodeComponent] (for URL path
-  /// segments such as Bangumi, or parameterless query strings such as Hitomi);
-  /// otherwise uses [Uri.encodeQueryComponent].
+  /// segments such as Bangumi, parameterless query strings such as Hitomi, or
+  /// the ExHentai mirror site); otherwise uses [Uri.encodeQueryComponent].
   final bool encodeAsPathSegment;
 
   /// Whether default opening relies on in-app WebView JS injection.
@@ -144,7 +144,8 @@ class CrossSearch {
       id: 'exhentai',
       name: 'ExHentai',
       openMode: CrossSearchOpenMode.externalBrowser,
-      urlBuilder: (q) => 'https://exhentai.org/?f_search=$q',
+      encodeAsPathSegment: true,
+      urlBuilder: (q) => 'https://ex.moonchan.xyz/?f_search=$q',
     ),
     CrossSearchSite(
       id: 'hitomi',

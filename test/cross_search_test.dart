@@ -121,7 +121,7 @@ void main() {
       expect(candidates.any((c) => c.text == 'Genmei Title'), isTrue);
     });
 
-    test('encodes query keywords with encodeQueryComponent and Bangumi/Hitomi with encodeComponent',
+    test('encodes query keywords with encodeQueryComponent and Bangumi/ExHentai/Hitomi with encodeComponent',
         () {
       const kw = 'サクラノ詩 & A+B?';
       final encodedQuery = Uri.encodeQueryComponent(kw);
@@ -174,7 +174,12 @@ void main() {
       );
       expect(
         CrossSearch.sites[10].buildUrl(kw),
-        'https://exhentai.org/?f_search=$encodedQuery',
+        'https://ex.moonchan.xyz/?f_search=$encodedPath',
+      );
+      // Verify spaces in ExHentai mirror query are encoded as %20, not +.
+      expect(
+        CrossSearch.sites[10].buildUrl('Da Capo 2'),
+        'https://ex.moonchan.xyz/?f_search=Da%20Capo%202',
       );
       expect(
         CrossSearch.sites[11].buildUrl(kw),
