@@ -31,12 +31,11 @@ float saw(float b, float t) {
 }
 
 // Converts Flutter screen-space UV (y=0 top -> y=1 bottom) to sampler UV.
+// On Flutter 3.47+, Impeller OpenGL ES stores ImageFilter.shader input
+// textures top-down just like Vulkan and Metal, so flipping Y here inverts
+// the backdrop vertically.
 vec2 toTexUV(vec2 suv) {
-#ifdef IMPELLER_TARGET_OPENGLES
-  return vec2(suv.x, 1.0 - suv.y);
-#else
   return suv;
-#endif
 }
 
 // Layer of static micro-droplets condensing on the glass surface.
