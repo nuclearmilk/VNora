@@ -2,7 +2,7 @@
 
 [中文](./README.md)
 
-**VNora** is an independent third-party Flutter client for [VNDB](https://vndb.org/) (Visual Novel Database), crafted with Google Material 3 Expressive frosted glass & aurora visuals and comprehensive mobile enhancements.
+**VNora** is an independent third-party Flutter client for [VNDB](https://vndb.org/) (Visual Novel Database), crafted with Google Material 3 Expressive tinted glass & ambient particle visuals and comprehensive mobile enhancements.
 
 > Evolution Note: VNora originally evolved from [sunxibing114514/VNclient](https://github.com/sunxibing114514/VNclient) and now operates as an independent project after extensive UI, architecture, and performance overhauls. Parts of this codebase were generated and refactored with AI assistance.
 
@@ -11,12 +11,12 @@
 ## 📱 UI Showcase & Demo
 
 <p align="center">
-  <img src="docs/showcase/vnora-demo.gif" alt="VNora Live Demo" width="280" />
+  <img src="docs/showcase/vnora-demo.gif" alt="VNora Tinted Glass Live Demo" width="260" />
 </p>
 
-| Daylight Monet · Home | Search & Gemini Glow | List & Sliding Capsule | Luminous Aurora · Dark | 0% Glass Borderless |
-| :---: | :---: | :---: | :---: | :---: |
-| <img src="docs/showcase/showcase-home-light.png" alt="Daylight Monet Home" width="180" /> | <img src="docs/showcase/showcase-search-glow.png" alt="Search with Gemini Glow" width="180" /> | <img src="docs/showcase/showcase-list-capsule.png" alt="User List with Sliding Capsule" width="180" /> | <img src="docs/showcase/showcase-settings-dark-aurora.png" alt="Dark Mode Luminous Aurora" width="180" /> | <img src="docs/showcase/showcase-settings-zero-opacity.png" alt="0% Opacity Borderless Cards" width="180" /> |
+| Tinted Glass 28% · List & Search | VN Detail · Translation & Particles | Glass Material · Opacity & Borders |
+| :---: | :---: | :---: |
+| <img src="docs/showcase/vnora-tinted-28.gif" alt="Tinted Glass 28% cards showcase" width="220" /> | <img src="docs/showcase/vnora-detail.gif" alt="VN Detail with translation and particles" width="220" /> | <img src="docs/showcase/vnora-glass-slider.gif" alt="Tinted glass opacity slider and border toggle" width="220" /> |
 
 ---
 

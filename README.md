@@ -2,7 +2,7 @@
 
 [English](./readme-en.md)
 
-**VNora** 是一款采用 Google Material 3 Expressive（莫奈晴空磨砂 / 极光光晕流光）设计语言的独立第三方 [VNDB](https://vndb.org/)（Visual Novel Database，视觉小说数据库）Flutter 客户端。
+**VNora** 是一款采用 Google Material 3 Expressive（染色玻璃 / 极光光晕与动态粒子）设计语言的独立第三方 [VNDB](https://vndb.org/)（Visual Novel Database，视觉小说数据库）Flutter 客户端。
 
 > 注：本项目早期基础架构源于开源项目 [sunxibing114514/VNclient](https://github.com/sunxibing114514/VNclient)，在长期深度重构、UI 全面革新及大量独占功能迭代后，现作为独立项目 **VNora** 继续演进。部分代码由 AI 辅助生成与重构。
 
@@ -11,12 +11,12 @@
 ## 📱 界面预览与交互演示
 
 <p align="center">
-  <img src="docs/showcase/vnora-demo.gif" alt="VNora 实机交互演示动画" width="280" />
+  <img src="docs/showcase/vnora-demo.gif" alt="VNora 染色玻璃实机交互演示" width="260" />
 </p>
 
-| 晴空莫奈 · 首页 | 搜索与 Gemini 流光 | 列表滑动胶囊 | 深色 · 极光光晕 | 0% 透明度无边框 |
-| :---: | :---: | :---: | :---: | :---: |
-| <img src="docs/showcase/showcase-home-light.png" alt="晴空莫奈首页" width="180" /> | <img src="docs/showcase/showcase-search-glow.png" alt="搜索与 Gemini 流光" width="180" /> | <img src="docs/showcase/showcase-list-capsule.png" alt="列表与同步滑动胶囊" width="180" /> | <img src="docs/showcase/showcase-settings-dark-aurora.png" alt="深色极光光晕模式" width="180" /> | <img src="docs/showcase/showcase-settings-zero-opacity.png" alt="0% 透明去边框模式" width="180" /> |
+| 染色玻璃 28% · 列表与搜索 | 作品详情 · 人工汉化与飘落粒子 | 材质调节 · 透明度与去边框 |
+| :---: | :---: | :---: |
+| <img src="docs/showcase/vnora-tinted-28.gif" alt="染色玻璃 28% 卡片效果" width="220" /> | <img src="docs/showcase/vnora-detail.gif" alt="作品详情与人工汉化翻译切换" width="220" /> | <img src="docs/showcase/vnora-glass-slider.gif" alt="染色玻璃透明度与外框开关" width="220" /> |
 
 ---
 
