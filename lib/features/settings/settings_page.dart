@@ -1020,6 +1020,48 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     .read(themeNotifierProvider.notifier)
                     .setHideListSearchBar(v),
               ),
+              SwitchListTile(
+                secondary: const Icon(Icons.photo_library_outlined),
+                title: const Text('列表仅图片模式'),
+                subtitle: const Text(
+                  '在「我的列表」以纯封面网格展示作品',
+                  style: TextStyle(fontSize: 11),
+                ),
+                value: theme.listImageOnlyMode,
+                onChanged: (v) => ref
+                    .read(themeNotifierProvider.notifier)
+                    .setListImageOnlyMode(v),
+              ),
+              if (theme.listImageOnlyMode)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(56, 0, 16, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '每行封面列数',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                      ),
+                      const SizedBox(height: 6),
+                      SizedBox(
+                        width: double.infinity,
+                        child: SegmentedButton<int>(
+                          segments: const [
+                            ButtonSegment(value: 2, label: Text('2 列')),
+                            ButtonSegment(value: 3, label: Text('3 列')),
+                            ButtonSegment(value: 4, label: Text('4 列')),
+                          ],
+                          selected: {theme.listImageOnlyColumns},
+                          onSelectionChanged: (set) => ref
+                              .read(themeNotifierProvider.notifier)
+                              .setListImageOnlyColumns(set.first),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ListTile(
                 leading: const Icon(Icons.view_week_outlined),
                 title: const Text('列表标签排序'),
