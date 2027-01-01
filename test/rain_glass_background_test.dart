@@ -11,6 +11,7 @@ import 'package:vnora/core/theme/app_theme.dart';
 import 'package:vnora/features/lists/user_list_page.dart';
 import 'package:vnora/features/search/search_page.dart';
 import 'package:vnora/features/settings/settings_page.dart';
+import 'package:vnora/widgets/background_particles.dart';
 import 'package:vnora/widgets/glass_surface.dart';
 import 'package:vnora/widgets/themed_background.dart';
 
@@ -391,6 +392,63 @@ void main() {
           .setBackgroundEffect(BackgroundEffect.none);
       await tester.pumpAndSettle();
       expect(find.text('VNora Multi-Effect Test'), findsOneWidget);
+    });
+
+    testWidgets(
+        'FeatherBackdrop paints cleanly across dark/light theme switches and density extremes',
+        (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: SizedBox.expand(
+              child: FeatherBackdrop(
+                intensity: 0.15,
+                speed: 0.25,
+                isDark: true,
+                disableAnimations: false,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 40));
+      await tester.pump(const Duration(milliseconds: 40));
+
+      // Switch to light mode & max intensity to verify atlas rebuild + shadow pass.
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: SizedBox.expand(
+              child: FeatherBackdrop(
+                intensity: 1.0,
+                speed: 1.0,
+                isDark: false,
+                disableAnimations: false,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 40));
+      await tester.pump(const Duration(milliseconds: 40));
+
+      // Pause cleanly when disableAnimations is enabled.
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: SizedBox.expand(
+              child: FeatherBackdrop(
+                intensity: 0.6,
+                speed: 0.5,
+                isDark: true,
+                disableAnimations: true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(find.byType(FeatherBackdrop), findsOneWidget);
     });
   });
 
