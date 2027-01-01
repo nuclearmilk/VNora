@@ -235,7 +235,7 @@ void main() {
     });
 
     testWidgets(
-        'UserListPage renders poster grid with edit icon and title fallback in image-only mode',
+        'UserListPage renders clean poster grid without edit button or long-press edit in image-only mode',
         (tester) async {
       SharedPreferences.setMockInitialValues({
         'theme_aurora_flow': false,
@@ -260,12 +260,21 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
-      // Both coverless guest entries render poster tiles with floating edit
-      // icons and fallback titles, without normal vote pills.
-      expect(find.byIcon(Icons.edit_outlined), findsNWidgets(2));
+      // Pure poster tiles with fallback titles for coverless entries; no edit
+      // buttons, no vote pills, and poster InkWells have no onLongPress edit.
+      expect(find.byIcon(Icons.edit_outlined), findsNothing);
       expect(find.text('Ever17 -the out of infinity-'), findsOneWidget);
       expect(find.text('Saya no Uta'), findsOneWidget);
       expect(find.text('★ 9.0'), findsNothing);
+
+      final posterAspect = find.byType(AspectRatio);
+      expect(posterAspect, findsNWidgets(2));
+      for (final inkWell in tester.widgetList<InkWell>(
+        find.descendant(of: posterAspect, matching: find.byType(InkWell)),
+      )) {
+        expect(inkWell.onLongPress, isNull);
+        expect(inkWell.onTap, isNotNull);
+      }
     });
   });
 }

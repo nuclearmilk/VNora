@@ -1024,7 +1024,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 secondary: const Icon(Icons.photo_library_outlined),
                 title: const Text('列表仅图片模式'),
                 subtitle: const Text(
-                  '在「我的列表」以纯封面网格展示作品，点击右上角图标或长按可编辑',
+                  '在「我的列表」以纯封面网格展示作品',
                   style: TextStyle(fontSize: 11),
                 ),
                 value: theme.listImageOnlyMode,

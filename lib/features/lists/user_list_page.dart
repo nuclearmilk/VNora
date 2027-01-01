@@ -1198,7 +1198,6 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
           return _ImageOnlyListTile(
             entry: entry,
             columns: effectiveColumns,
-            onEdited: () => _refreshSingleEntry(entry.id),
           );
         }
         return _ListEntryTile(
@@ -1494,27 +1493,17 @@ class _ListEntryTile extends ConsumerWidget {
 }
 
 /// Pure-cover poster card rendered in [UserListPage] when
-/// [ThemeSettings.listImageOnlyMode] is enabled. Displays full-bleed cover
-/// artwork with a floating top-right edit button, and falls back to an
-/// informative icon + title card when the cover is NSFW-hidden or unavailable.
+/// [ThemeSettings.listImageOnlyMode] is enabled. Displays clean full-bleed
+/// cover artwork (tap to open VN detail), and falls back to an informative
+/// icon + title card when the cover is NSFW-hidden or unavailable.
 class _ImageOnlyListTile extends ConsumerWidget {
   const _ImageOnlyListTile({
     required this.entry,
     required this.columns,
-    required this.onEdited,
   });
 
   final UlistEntry entry;
   final int columns;
-  final Future<void> Function() onEdited;
-
-  Future<void> _openEditDialog(BuildContext context) async {
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (_) => ListEditDialog(vnId: entry.id),
-    );
-    if (saved == true) await onEdited();
-  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1553,15 +1542,12 @@ class _ImageOnlyListTile extends ConsumerWidget {
           children: [
             Expanded(
               child: Center(
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 18),
-                  child: Icon(
-                    nsfwMasked
-                        ? Icons.visibility_off_outlined
-                        : Icons.book_outlined,
-                    size: columns >= 4 ? 22 : 26,
-                    color: scheme.onSurfaceVariant.withValues(alpha: 0.72),
-                  ),
+                child: Icon(
+                  nsfwMasked
+                      ? Icons.visibility_off_outlined
+                      : Icons.book_outlined,
+                  size: columns >= 4 ? 22 : 26,
+                  color: scheme.onSurfaceVariant.withValues(alpha: 0.72),
                 ),
               ),
             ),
@@ -1645,44 +1631,6 @@ class _ImageOnlyListTile extends ConsumerWidget {
                   child: InkWell(
                     borderRadius: radius,
                     onTap: () => context.push('/vn/${entry.id}', extra: entry),
-                    onLongPress: () => _openEditDialog(context),
-                  ),
-                ),
-                Positioned(
-                  top: 6,
-                  right: 6,
-                  child: Semantics(
-                    button: true,
-                    label: '编辑列表项',
-                    child: Material(
-                      color: scheme.surface.withValues(
-                        alpha: glass.isLight ? 0.92 : 0.84,
-                      ),
-                      elevation: 1.5,
-                      shadowColor: Colors.black26,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        side: BorderSide(
-                          color: glass.isLight
-                              ? Colors.black.withValues(alpha: 0.06)
-                              : Colors.white.withValues(alpha: 0.14),
-                          width: 0.6,
-                        ),
-                      ),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(10),
-                        onTap: () => _openEditDialog(context),
-                        child: SizedBox(
-                          width: 28,
-                          height: 28,
-                          child: Icon(
-                            Icons.edit_outlined,
-                            size: 15,
-                            color: scheme.primary,
-                          ),
-                        ),
-                      ),
-                    ),
                   ),
                 ),
               ],
