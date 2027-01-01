@@ -1,19 +1,23 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
-/// Shared ~30fps ticker wrapper powering ambient particle backdrops so GPU
-/// pacing matches `_RainGlassBackdrop` and animations pause cleanly when
+/// Shared paced ticker wrapper powering ambient particle backdrops so GPU
+/// pacing stays efficient and animations pause cleanly when
 /// [disableAnimations] is enabled.
 class _AmbientParticleHost extends StatefulWidget {
   const _AmbientParticleHost({
     required this.disableAnimations,
     required this.builder,
+    this.frameIntervalUs = 33333, // ~30fps default pacing
   });
 
   final bool disableAnimations;
   final Widget Function(double timeSeconds) builder;
+  final int frameIntervalUs;
 
   @override
   State<_AmbientParticleHost> createState() => _AmbientParticleHostState();
@@ -21,7 +25,6 @@ class _AmbientParticleHost extends StatefulWidget {
 
 class _AmbientParticleHostState extends State<_AmbientParticleHost>
     with SingleTickerProviderStateMixin {
-  static const int _frameIntervalUs = 33333; // ~30fps pacing
   static const double _initialOffsetSeconds = 12.5;
 
   late final Ticker _ticker;
@@ -40,7 +43,7 @@ class _AmbientParticleHostState extends State<_AmbientParticleHost>
 
   void _onTick(Duration elapsed) {
     final us = elapsed.inMicroseconds;
-    if (us - _lastStepUs < _frameIntervalUs) return;
+    if (us - _lastStepUs < widget.frameIntervalUs) return;
     _lastStepUs = us;
     // Wrap periodically well above visual repetition scales to keep float
     // precision crisp during long sessions.
@@ -632,10 +635,11 @@ class _SnowPainter extends CustomPainter {
   }
 }
 
-/// Renders lifelike drifting white feathers composed from curved translucent
-/// barb clusters along a tapered arched rachis, wispy downy base filaments,
-/// soft misted vane fill (no hard outline or jagged cutouts), and pendulum
-/// gliding physics.
+/// Renders cinematic drifting white feathers backed by a once-baked
+/// high-resolution painterly multi-variant texture atlas (crisp focal +
+/// photographic bokeh LOD) and a single-batch GPU 3D flexible-mesh renderer
+/// with aerodynamic U-glide lift, spine flex, directional 3D lighting, and
+/// three-layer depth of field.
 class FeatherBackdrop extends StatelessWidget {
   const FeatherBackdrop({
     super.key,
@@ -654,6 +658,8 @@ class FeatherBackdrop extends StatelessWidget {
   Widget build(BuildContext context) {
     return _AmbientParticleHost(
       disableAnimations: disableAnimations,
+      // Smooth ~60fps pacing — single-batch GPU mesh keeps frame cost tiny.
+      frameIntervalUs: 16000,
       builder: (time) => CustomPaint(
         painter: _FeatherPainter(
           time: time,
@@ -666,20 +672,603 @@ class FeatherBackdrop extends StatelessWidget {
   }
 }
 
+class _FeatherCleft {
+  const _FeatherCleft({
+    required this.s,
+    required this.width,
+    required this.depth,
+    required this.isRight,
+  });
+
+  final double s;
+  final double width;
+  final double depth;
+  final bool isRight;
+}
+
+class _FeatherArchetype {
+  const _FeatherArchetype({
+    required this.curveAmp,
+    required this.sBend,
+    required this.leftWidthScale,
+    required this.rightWidthScale,
+    required this.vaneEndS,
+    required this.quillEndS,
+    required this.roundness,
+    required this.downiness,
+    required this.barbAngleBase,
+    required this.clefts,
+    required this.seedOffset,
+  });
+
+  final double curveAmp;
+  final double sBend;
+  final double leftWidthScale;
+  final double rightWidthScale;
+  final double vaneEndS;
+  final double quillEndS;
+  final double roundness;
+  final double downiness;
+  final double barbAngleBase;
+  final List<_FeatherCleft> clefts;
+  final int seedOffset;
+}
+
+/// Lazy single-atlas GPU texture cache storing 4 painterly feather archetypes
+/// in two rows (row 0 = crisp focal plane, row 1 = true Gaussian bokeh LOD).
+class _FeatherAtlasCache {
+  static const int variants = 4;
+  static const double cellW = 256.0;
+  static const double cellH = 384.0;
+  static const int atlasW = 1024; // 4 * 256
+  static const int atlasH = 768; // 2 * 384
+
+  static ui.Image? _cachedImage;
+  static ui.ImageShader? _cachedShader;
+  static bool? _cachedIsDark;
+
+  static const List<_FeatherArchetype> _archetypes = [
+    // 0: Classic graceful dove/angel plume — balanced gentle S-curve, rounded crown.
+    _FeatherArchetype(
+      curveAmp: 11.0,
+      sBend: 6.5,
+      leftWidthScale: 0.72,
+      rightWidthScale: 0.96,
+      vaneEndS: 0.80,
+      quillEndS: 0.95,
+      roundness: 0.52,
+      downiness: 0.95,
+      barbAngleBase: 0.42,
+      clefts: [
+        _FeatherCleft(s: 0.30, width: 0.020, depth: 0.30, isRight: true),
+        _FeatherCleft(s: 0.58, width: 0.024, depth: 0.36, isRight: true),
+        _FeatherCleft(s: 0.46, width: 0.021, depth: 0.24, isRight: false),
+      ],
+      seedOffset: 101,
+    ),
+    // 1: Soft fluffy down plume — plush rounded crown, airy translucent base.
+    _FeatherArchetype(
+      curveAmp: 7.5,
+      sBend: 4.0,
+      leftWidthScale: 0.84,
+      rightWidthScale: 0.94,
+      vaneEndS: 0.76,
+      quillEndS: 0.91,
+      roundness: 0.44,
+      downiness: 1.25,
+      barbAngleBase: 0.46,
+      clefts: [
+        _FeatherCleft(s: 0.36, width: 0.022, depth: 0.24, isRight: true),
+        _FeatherCleft(s: 0.55, width: 0.024, depth: 0.26, isRight: false),
+      ],
+      seedOffset: 211,
+    ),
+    // 2: Slender sweeping wing feather — graceful elongated C-arch.
+    _FeatherArchetype(
+      curveAmp: 17.0,
+      sBend: 2.5,
+      leftWidthScale: 0.56,
+      rightWidthScale: 0.82,
+      vaneEndS: 0.83,
+      quillEndS: 0.97,
+      roundness: 0.62,
+      downiness: 0.72,
+      barbAngleBase: 0.38,
+      clefts: [
+        _FeatherCleft(s: 0.26, width: 0.018, depth: 0.28, isRight: true),
+        _FeatherCleft(s: 0.52, width: 0.022, depth: 0.34, isRight: true),
+        _FeatherCleft(s: 0.68, width: 0.020, depth: 0.22, isRight: false),
+      ],
+      seedOffset: 307,
+    ),
+    // 3: Poetic wind-swept crescent plume — sleek tucked leading edge, airy trailing curve.
+    _FeatherArchetype(
+      curveAmp: 15.5,
+      sBend: 9.5,
+      leftWidthScale: 0.48,
+      rightWidthScale: 1.00,
+      vaneEndS: 0.79,
+      quillEndS: 0.94,
+      roundness: 0.50,
+      downiness: 0.98,
+      barbAngleBase: 0.44,
+      clefts: [
+        _FeatherCleft(s: 0.25, width: 0.018, depth: 0.25, isRight: true),
+        _FeatherCleft(s: 0.47, width: 0.023, depth: 0.35, isRight: true),
+        _FeatherCleft(s: 0.66, width: 0.022, depth: 0.30, isRight: true),
+        _FeatherCleft(s: 0.40, width: 0.020, depth: 0.20, isRight: false),
+      ],
+      seedOffset: 409,
+    ),
+  ];
+
+  static ui.ImageShader shaderFor({required bool isDark}) {
+    if (_cachedShader != null && _cachedIsDark == isDark) {
+      return _cachedShader!;
+    }
+    _cachedImage?.dispose();
+    final image = _bakeAtlas(isDark: isDark);
+    _cachedImage = image;
+    _cachedIsDark = isDark;
+    _cachedShader = ui.ImageShader(
+      image,
+      TileMode.clamp,
+      TileMode.clamp,
+      Matrix4.identity().storage,
+    );
+    return _cachedShader!;
+  }
+
+  static Offset _spine(double s, _FeatherArchetype a) {
+    // Tip crown reaches ~y=42, vane ends ~y=282, calamus ends ~y=334 inside
+    // 256x384 cell (ample margin for Gaussian bokeh blur without clipping).
+    final y = 58.0 + s * 282.0;
+    final x = 128.0 +
+        a.curveAmp * math.sin(s * math.pi) +
+        a.sBend * math.sin(s * math.pi * 2.0) * (1.0 - s * 0.45) -
+        a.curveAmp * 0.36;
+    return Offset(x, y);
+  }
+
+  static double _cleftCut(double s, _FeatherArchetype a, bool isRight) {
+    var factor = 1.0;
+    for (final c in a.clefts) {
+      if (c.isRight != isRight) continue;
+      final d = (s - c.s) / c.width;
+      if (d.abs() < 1.0) {
+        // Slender silky parting with soft curved shoulders (never saw-toothed).
+        final bell = 0.5 * (1.0 + math.cos(d * math.pi));
+        final notch = math.pow(bell, 1.35).toDouble();
+        factor *= 1.0 - c.depth * notch;
+      }
+    }
+    return factor;
+  }
+
+  static double _vaneWidth(double s, _FeatherArchetype a, bool isRight) {
+    if (s <= 0.0 || s >= a.vaneEndS) return 0.0;
+    final u = (s / a.vaneEndS).clamp(0.0, 1.0);
+    // Plush rounded plume crown near u=0 (pow(u, roundness) rounds the tip
+    // smoothly like a real dove feather!) tapering gently toward downy base.
+    final tipRound = math.pow(u, a.roundness).toDouble();
+    final baseTaper = math.pow(1.0 - u, 0.72).toDouble();
+    // Normalize envelope peak to ~1.0.
+    final env = (tipRound * baseTaper) / 0.38;
+    final sideScale = isRight ? a.rightWidthScale : a.leftWidthScale;
+    final cleft = _cleftCut(s, a, isRight);
+    final wave = 1.0 +
+        0.022 * math.sin(u * 19.0 + a.seedOffset) +
+        0.014 * math.cos(u * 35.0 + a.seedOffset * 1.7);
+    return (46.0 * sideScale * env * cleft * wave).clamp(0.0, 62.0);
+  }
+
+  /// Exact shared barb endpoint used by BOTH the sculpted vane silhouette AND
+  /// every silky micro-barb so fibers stay seamlessly aligned inside the plume.
+  static Offset _barbEndpoint(
+    double s,
+    _FeatherArchetype a,
+    bool isRight, {
+    double extend = 1.0,
+  }) {
+    final sp = _spine(s, a);
+    final sign = isRight ? 1.0 : -1.0;
+    final w = _vaneWidth(s, a, isRight) * extend;
+    final u = (s / a.vaneEndS).clamp(0.0, 1.0);
+    // Smooth pillowy dome at crown (u -> 0): sweepLift scales smoothly with
+    // u^0.55 so outer shoulders never rise above the center crown apex.
+    final crownLift = 18.0 * math.pow(1.0 - u, 2.2).toDouble();
+    final sweepLift =
+        w * a.barbAngleBase * (0.42 + 0.50 * (1.0 - u)) * math.pow(u, 0.52);
+    return Offset(sp.dx + sign * w, sp.dy - sweepLift - crownLift);
+  }
+
+  static Path _buildHalfVanePath(_FeatherArchetype a, bool isRight) {
+    const steps = 128;
+    final crownTop = _barbEndpoint(0.0, a, isRight);
+    final p = Path()..moveTo(crownTop.dx, crownTop.dy);
+
+    for (var i = 1; i <= steps; i++) {
+      final s = (i / steps) * a.vaneEndS;
+      final pt = _barbEndpoint(s, a, isRight);
+      p.lineTo(pt.dx, pt.dy);
+    }
+
+    // Return cleanly up the curved spine to the crown.
+    for (var i = steps - 1; i >= 0; i--) {
+      final s = (i / steps) * a.vaneEndS;
+      final sp = _spine(s, a);
+      p.lineTo(sp.dx, sp.dy);
+    }
+    p.close();
+    return p;
+  }
+
+  static Path _buildFullVanePath(_FeatherArchetype a) {
+    const steps = 110;
+    final crownTop = _barbEndpoint(0.0, a, true);
+    final p = Path()..moveTo(crownTop.dx, crownTop.dy);
+    for (var i = 1; i <= steps; i++) {
+      final s = (i / steps) * a.vaneEndS;
+      final pt = _barbEndpoint(s, a, true);
+      p.lineTo(pt.dx, pt.dy);
+    }
+    for (var i = steps; i >= 0; i--) {
+      final s = (i / steps) * a.vaneEndS;
+      final pt = _barbEndpoint(s, a, false);
+      p.lineTo(pt.dx, pt.dy);
+    }
+    p.close();
+    return p;
+  }
+
+  static Path _buildRachisPath(_FeatherArchetype a) {
+    const samples = 44;
+    final left = <Offset>[];
+    final right = <Offset>[];
+    for (var i = 0; i <= samples; i++) {
+      final frac = i / samples;
+      // Rachis fades invisibly into the soft plume before the crown tip.
+      final s = 0.06 + frac * (a.quillEndS - 0.06);
+      final sp = _spine(s, a);
+      // Delicate tapering: hair-fine near tip (0.28px) to slender ivory stem (1.85px).
+      final hw = 0.28 + math.pow(frac, 1.9).toDouble() * 1.60;
+      left.add(Offset(sp.dx - hw, sp.dy));
+      right.add(Offset(sp.dx + hw, sp.dy));
+    }
+    final p = Path()..moveTo(left.first.dx, left.first.dy);
+    for (var i = 1; i < left.length; i++) {
+      p.lineTo(left[i].dx, left[i].dy);
+    }
+    final base = _spine(a.quillEndS, a);
+    p.quadraticBezierTo(base.dx, base.dy + 2.4, right.last.dx, right.last.dy);
+    for (var i = right.length - 2; i >= 0; i--) {
+      p.lineTo(right[i].dx, right[i].dy);
+    }
+    p.close();
+    return p;
+  }
+
+  static void _paintFeatherVariant(
+    Canvas canvas,
+    _FeatherArchetype a,
+    bool isDark,
+  ) {
+    final fullPath = _buildFullVanePath(a);
+    final rightPath = _buildHalfVanePath(a, true);
+    final leftPath = _buildHalfVanePath(a, false);
+    final rachisPath = _buildRachisPath(a);
+
+    // 1. Soft atmospheric subsurface glow tightly hugging the plume.
+    final haloPaint = Paint()
+      ..maskFilter = ui.MaskFilter.blur(
+        ui.BlurStyle.normal,
+        isDark ? 6.0 : 3.2,
+      )
+      ..color = isDark
+          ? const Color(0xFFEAF4FF).withValues(alpha: 0.28)
+          : const Color(0xFF9AB7DC).withValues(alpha: 0.14);
+    canvas.drawPath(fullPath, haloPaint);
+
+    // 2. Sculpted continuous velvety vane body with a gentle 1.3px feather-soft
+    // edge blur so contours feel pillowy and natural, never paper-cut sharp.
+    const softEdge = ui.MaskFilter.blur(ui.BlurStyle.normal, 1.3);
+
+    final rightFill = Paint()
+      ..maskFilter = softEdge
+      ..shader = ui.Gradient.linear(
+        const Offset(122, 165),
+        const Offset(188, 152),
+        isDark
+            ? const [
+                Color(0xF5F2F8FF),
+                Color(0xFCFFFFFF),
+                Color(0xF2FFFFFF),
+                Color(0xA6EAF4FF),
+              ]
+            : const [
+                Color(0xF0DCE8F7),
+                Color(0xFCFFFFFF),
+                Color(0xF8FFFFFF),
+                Color(0xB8F3F8FF),
+              ],
+        const [0.0, 0.28, 0.78, 1.0],
+      );
+    canvas.drawPath(rightPath, rightFill);
+
+    final leftFill = Paint()
+      ..maskFilter = softEdge
+      ..shader = ui.Gradient.linear(
+        const Offset(132, 165),
+        const Offset(72, 152),
+        isDark
+            ? const [
+                Color(0xE8C4D9F4),
+                Color(0xF0E4F0FD),
+                Color(0xF6F8FCFF),
+                Color(0xBAFFFFFF),
+              ]
+            : const [
+                Color(0xECACC4E2),
+                Color(0xF0D2E2F6),
+                Color(0xF6F1F7FE),
+                Color(0xCCFFFFFF),
+              ],
+        const [0.0, 0.34, 0.78, 1.0],
+      );
+    canvas.drawPath(leftPath, leftFill);
+
+    // Luminous crown highlight + soft melt toward lower downy transition.
+    final sheenPaint = Paint()
+      ..shader = ui.Gradient.radial(
+        const Offset(136, 114),
+        116,
+        [
+          Colors.white.withValues(alpha: isDark ? 0.36 : 0.44),
+          Colors.white.withValues(alpha: isDark ? 0.12 : 0.16),
+          const Color(0x00FFFFFF),
+        ],
+        const [0.0, 0.55, 1.0],
+      );
+    canvas.save();
+    canvas.clipPath(fullPath);
+    canvas.drawRect(const Rect.fromLTWH(40, 20, 180, 290), sheenPaint);
+    canvas.restore();
+
+    // 3. Dense, ultra-fine silky micro-barbs (~148 per side) strictly aligned
+    // with _barbEndpoint so every strand flows silkily inside the crown & clefts.
+    final shadowBarbPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    final silkBarbPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+
+    const barbCount = 148;
+    for (var i = 0; i < barbCount; i++) {
+      final frac = i / (barbCount - 1);
+      final s = 0.015 + frac * (a.vaneEndS - 0.025);
+      final root = _spine(s, a);
+      final h1 = _hash01(i + a.seedOffset, 3.1);
+      final h2 = _hash01(i + a.seedOffset, 7.9);
+
+      for (var sideIdx = 0; sideIdx < 2; sideIdx++) {
+        final isRight = sideIdx == 0;
+        final w = _vaneWidth(s, a, isRight);
+        if (w < 2.2) continue;
+
+        // Whisper-delicate natural micro-variation at edge (0.95..1.03, never bristly!).
+        final end = _barbEndpoint(
+          s,
+          a,
+          isRight,
+          extend: 0.95 + h1 * 0.08,
+        );
+        // Smooth organic upward bow matching real curved barbules.
+        final midX = root.dx + (end.dx - root.dx) * 0.52;
+        final midY = root.dy + (end.dy - root.dy) * 0.36;
+
+        final barbPath = Path()
+          ..moveTo(root.dx, root.dy)
+          ..quadraticBezierTo(midX, midY, end.dx, end.dy);
+
+        // Fade micro-barbs gently near the bottom downy transition.
+        final baseFade = (1.0 - ((frac - 0.78) / 0.22).clamp(0.0, 1.0) * 0.45);
+
+        if ((i + sideIdx) % 3 == 0) {
+          shadowBarbPaint
+            ..strokeWidth = 0.68 + h2 * 0.38
+            ..color = (isDark
+                    ? const Color(0xFF9AB9DF)
+                    : const Color(0xFF8AA8CE))
+                .withValues(
+              alpha: (isRight ? 0.09 : 0.15) * (0.65 + 0.35 * h1) * baseFade,
+            );
+          canvas.drawPath(barbPath, shadowBarbPaint);
+        } else {
+          silkBarbPaint
+            ..strokeWidth = 0.68 + h1 * 0.48
+            ..color = Colors.white.withValues(
+              alpha: (isRight ? 0.34 : 0.24) * (0.55 + 0.45 * h2) * baseFade,
+            );
+          canvas.drawPath(barbPath, silkBarbPaint);
+        }
+      }
+    }
+
+    // 4. Pillowy cotton-soft downy transition (upward-billowing gossamer wisps
+    // seamlessly blending the lower vane into the slender calamus).
+    final downCenter = _spine(a.vaneEndS - 0.01, a);
+    final downPuffPaint = Paint()
+      ..maskFilter = const ui.MaskFilter.blur(ui.BlurStyle.normal, 9.0)
+      ..color = (isDark ? const Color(0xFFF4F9FF) : const Color(0xFFFFFFFF))
+          .withValues(alpha: 0.46 * a.downiness.clamp(0.65, 1.15));
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: downCenter,
+        width: 36.0 * a.downiness,
+        height: 46.0,
+      ),
+      downPuffPaint,
+    );
+
+    final downCount = (34 * a.downiness).round();
+    final downStroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..maskFilter = const ui.MaskFilter.blur(ui.BlurStyle.normal, 0.6);
+    for (var i = 0; i < downCount; i++) {
+      final frac = i / math.max(1, downCount - 1);
+      final s = (a.vaneEndS - 0.14) + frac * 0.20;
+      final root = _spine(s, a);
+      final side = (i % 2 == 0) ? 1.0 : -1.0;
+      final r1 = _hash01(i + a.seedOffset * 3, 2.3);
+      final r2 = _hash01(i + a.seedOffset * 3, 5.7);
+      final r3 = _hash01(i + a.seedOffset * 3, 8.9);
+
+      // Soft bell envelope tapering cleanly to zero toward lower quill.
+      final env = math.pow(math.sin(frac * math.pi), 0.85).toDouble();
+      final reach = (10.0 + 22.0 * env + r1 * 8.0) * (0.78 + 0.22 * a.downiness);
+      // Billow gracefully UPWARD & outward like real fluffy swan down (never spider legs!).
+      final sweepUp = -(8.0 + 18.0 * (1.0 - frac) + r2 * 8.0);
+      final tipCurlX = side * reach * (0.92 + 0.14 * r3);
+      final tipCurlY = sweepUp - 6.0 * (0.4 + r1);
+
+      final dp = Path()
+        ..moveTo(root.dx, root.dy)
+        ..cubicTo(
+          root.dx + side * reach * 0.32,
+          root.dy + sweepUp * 0.15,
+          root.dx + side * reach * 0.78,
+          root.dy + sweepUp * 0.82,
+          root.dx + tipCurlX,
+          root.dy + tipCurlY,
+        );
+
+      downStroke
+        ..strokeWidth = 0.75 + r2 * 0.60
+        ..color = (isDark ? Colors.white : const Color(0xFFF6FAFF))
+            .withValues(alpha: (0.16 + 0.22 * r1) * (0.35 + 0.65 * env));
+      canvas.drawPath(dp, downStroke);
+    }
+
+    // 5. Delicate sculpted rachis groove + slender tapered ivory quill + glint.
+    final groovePath = Path();
+    for (var i = 0; i <= 36; i++) {
+      final s = 0.08 + (i / 36) * (a.quillEndS - 0.10);
+      final sp = _spine(s, a);
+      if (i == 0) {
+        groovePath.moveTo(sp.dx - 1.1, sp.dy);
+      } else {
+        groovePath.lineTo(sp.dx - 1.1, sp.dy);
+      }
+    }
+    canvas.drawPath(
+      groovePath,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.0
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = const ui.MaskFilter.blur(ui.BlurStyle.normal, 1.6)
+        ..color = (isDark ? const Color(0xFF7B9EC8) : const Color(0xFF7F9EC4))
+            .withValues(alpha: isDark ? 0.22 : 0.28),
+    );
+
+    canvas.drawPath(
+      rachisPath,
+      Paint()
+        ..style = PaintingStyle.fill
+        ..shader = ui.Gradient.linear(
+          const Offset(128, 60),
+          const Offset(128, 336),
+          isDark
+              ? const [Color(0xD8FFFFFF), Color(0xF6FFFFFF), Color(0xB8CFE1F7)]
+              : const [Color(0xD8FFFFFF), Color(0xF6FFFFFF), Color(0xB8C6D9F0)],
+          const [0.0, 0.58, 1.0],
+        ),
+    );
+
+    final glintPath = Path();
+    for (var i = 0; i <= 32; i++) {
+      final s = 0.10 + (i / 32) * (a.quillEndS - 0.16);
+      final sp = _spine(s, a);
+      if (i == 0) {
+        glintPath.moveTo(sp.dx + 0.38, sp.dy);
+      } else {
+        glintPath.lineTo(sp.dx + 0.38, sp.dy);
+      }
+    }
+    canvas.drawPath(
+      glintPath,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.8
+        ..strokeCap = StrokeCap.round
+        ..color = Colors.white.withValues(alpha: 0.82),
+    );
+  }
+
+  static ui.Image _bakeAtlas({required bool isDark}) {
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(
+      recorder,
+      Rect.fromLTWH(0, 0, atlasW.toDouble(), atlasH.toDouble()),
+    );
+
+    for (var v = 0; v < variants; v++) {
+      final arch = _archetypes[v];
+      final cellX = v * cellW;
+
+      // Row 0: Crisp focal-plane feather.
+      canvas.save();
+      canvas.translate(cellX, 0);
+      canvas.clipRect(const Rect.fromLTWH(0, 0, cellW, cellH));
+      _paintFeatherVariant(canvas, arch, isDark);
+      canvas.restore();
+
+      // Row 1: True photographic Gaussian bokeh LOD (fixed pixel-space blur!).
+      canvas.save();
+      canvas.translate(cellX, cellH);
+      canvas.clipRect(const Rect.fromLTWH(0, 0, cellW, cellH));
+      canvas.saveLayer(
+        const Rect.fromLTWH(0, 0, cellW, cellH),
+        Paint()
+          ..imageFilter = ui.ImageFilter.blur(sigmaX: 4.8, sigmaY: 4.8),
+      );
+      _paintFeatherVariant(canvas, arch, isDark);
+      canvas.restore();
+      canvas.restore();
+    }
+
+    final picture = recorder.endRecording();
+    final image = picture.toImageSync(atlasW, atlasH);
+    picture.dispose();
+    return image;
+  }
+}
+
 class _FeatherSeed {
   const _FeatherSeed({
     required this.x0,
     required this.y0,
     required this.depth,
+    required this.variant,
     required this.fallSpeed,
     required this.driftSpeed,
     required this.swayAmp,
     required this.swayFreq,
     required this.swayPhase,
+    required this.harmonicPhase,
+    required this.gustFreq,
+    required this.gustPhase,
     required this.baseTilt,
     required this.maxTilt,
-    required this.flipPhase,
-    required this.flipSpeed,
+    required this.rollBase,
+    required this.rollAmp,
+    required this.rollSpeed,
+    required this.rollPhase,
+    required this.continuousRoll,
+    required this.pitchPhase,
+    required this.archSign,
     required this.sizeScale,
     required this.mirrorX,
   });
@@ -687,15 +1276,24 @@ class _FeatherSeed {
   final double x0;
   final double y0;
   final double depth;
+  final int variant;
   final double fallSpeed;
   final double driftSpeed;
   final double swayAmp;
   final double swayFreq;
   final double swayPhase;
+  final double harmonicPhase;
+  final double gustFreq;
+  final double gustPhase;
   final double baseTilt;
   final double maxTilt;
-  final double flipPhase;
-  final double flipSpeed;
+  final double rollBase;
+  final double rollAmp;
+  final double rollSpeed;
+  final double rollPhase;
+  final bool continuousRoll;
+  final double pitchPhase;
+  final double archSign;
   final double sizeScale;
   final bool mirrorX;
 }
@@ -713,158 +1311,102 @@ class _FeatherPainter extends CustomPainter {
   final double speed;
   final bool isDark;
 
-  static const int _maxFeathers = 28;
+  static const int _maxFeathers = 30;
 
-  /// Smooth asymmetric under-wash giving the plume airy body without sharp edges.
-  static final Path _softVanePath = _buildSoftVanePath();
+  // Mesh grid per feather: 3 columns across vane x 8 rows along spine
+  // = 24 vertices, 28 triangles per feather, batched into ONE GPU draw call.
+  static const int _cols = 3;
+  static const int _rows = 8;
+  static const int _vertsPerMesh = _cols * _rows;
+  static const int _trisPerMesh = (_cols - 1) * (_rows - 1) * 2;
+  static const int _indicesPerMesh = _trisPerMesh * 3;
 
-  /// Tapered filled curved central shaft (rachis) tapering cleanly to a fine tip.
-  static final Path _rachisPath = _buildTaperedRachis();
+  // Pre-generated seeds sorted strictly back-to-front by depth once so close
+  // hero/bokeh feathers always pass cleanly in front of distant ones.
+  static final List<_FeatherSeed> _feathers = _buildFeatherSeeds();
 
-  /// Dense flowing primary barb filaments sweeping upward in silky arcs with
-  /// subtle natural separations (no triangular cartoon notches).
-  static final Path _primaryBarbs = _buildPrimaryBarbs();
+  static List<_FeatherSeed> _buildFeatherSeeds() {
+    // 2D R2 low-discrepancy plastic-constant sequence guarantees uniform
+    // full-screen coverage without diagonal banding or ugly clumping.
+    const r2X = 0.7548776662466927;
+    const r2Y = 0.5698402909980532;
 
-  /// Delicate wispy downy filaments fanning loosely from the lower quill.
-  static final Path _downyBarbs = _buildDownyBarbs();
+    final list = List.generate(_maxFeathers, (i) {
+      // Stratified 3-layer cinematic depth distribution:
+      // ~34% far atmospheric (0.06..0.30), ~52% focal midground (0.34..0.78),
+      // ~14% foreground camera bokeh (0.82..1.00).
+      final layerRoll = (i + 0.5) / _maxFeathers;
+      final jitter = _hash01(i + 900, 1.2);
+      final double depth;
+      if (layerRoll < 0.34) {
+        depth = 0.06 + jitter * 0.24;
+      } else if (layerRoll < 0.86) {
+        depth = 0.34 + jitter * 0.44;
+      } else {
+        depth = 0.82 + jitter * 0.18;
+      }
 
-  /// Evaluates a point along the feather's gentle S-curved spine (`s=0` tip,
-  /// `s=1` lower quill base).
-  static Offset _spinePoint(double s) {
-    final x = 0.08 * math.pow(1 - s, 2) - 0.04 * s + 0.06 * math.sin(s * math.pi);
-    final y = -1.08 + s * 2.34;
-    return Offset(x, y);
-  }
-
-  static Path _buildSoftVanePath() {
-    // Asymmetric flight-feather silhouette: narrower leading vane (left),
-    // fuller airy trailing vane (right), gracefully tapered at both ends.
-    return Path()
-      ..moveTo(-0.02, 0.88)
-      ..cubicTo(0.18, 0.72, 0.42, 0.34, 0.46, -0.14)
-      ..cubicTo(0.49, -0.56, 0.32, -0.96, 0.08, -1.08)
-      ..cubicTo(-0.08, -0.96, -0.26, -0.64, -0.28, -0.20)
-      ..cubicTo(-0.30, 0.24, -0.22, 0.66, -0.02, 0.88)
-      ..close();
-  }
-
-  static Path _buildTaperedRachis() {
-    final leftPts = <Offset>[];
-    final rightPts = <Offset>[];
-    const samples = 20;
-    for (var i = 0; i <= samples; i++) {
-      final s = i / samples; // 0 = tip, 1 = quill end
-      final pt = _spinePoint(s);
-      // Very fine at tip (0.006), gently swelling to quill base (0.032).
-      final halfW = 0.005 + s * s * 0.026;
-      leftPts.add(Offset(pt.dx - halfW, pt.dy));
-      rightPts.add(Offset(pt.dx + halfW, pt.dy));
-    }
-    final p = Path()..moveTo(leftPts.first.dx, leftPts.first.dy);
-    for (var i = 1; i < leftPts.length; i++) {
-      p.lineTo(leftPts[i].dx, leftPts[i].dy);
-    }
-    for (var i = rightPts.length - 1; i >= 0; i--) {
-      p.lineTo(rightPts[i].dx, rightPts[i].dy);
-    }
-    p.close();
-    return p;
-  }
-
-  static Path _buildPrimaryBarbs() {
-    final p = Path();
-    const count = 26;
-    for (var i = 0; i < count; i++) {
-      final frac = i / (count - 1); // 0 near tip .. 1 near base
-      final s = 0.04 + frac * 0.72;
-      final root = _spinePoint(s);
-
-      // Smooth teardrop width envelope: fuller lower-mid, tapering smoothly to tip.
-      final env = math.pow(math.sin(frac * math.pi), 0.78).toDouble();
-
-      // Trailing (right) vane: broader, softer sweep with two subtle natural splits.
-      final rightGap = (i == 9 || i == 17) ? 0.065 : 0.0;
-      final rLen = (0.09 + 0.40 * env) * (i == 9 || i == 17 ? 0.90 : 1.0);
-      final rLift = 0.22 + (1.0 - frac) * 0.16;
-      p
-        ..moveTo(root.dx, root.dy)
-        ..quadraticBezierTo(
-          root.dx + rLen * 0.56,
-          root.dy - rLift * 0.48 + rightGap,
-          root.dx + rLen,
-          root.dy - rLift + rightGap * 1.4,
-        );
-
-      // Leading (left) vane: slightly sleeker and tighter sweep.
-      final leftGap = (i == 13) ? 0.055 : 0.0;
-      final lLen = (0.07 + 0.28 * env) * (i == 13 ? 0.88 : 1.0);
-      final lLift = 0.24 + (1.0 - frac) * 0.15;
-      p
-        ..moveTo(root.dx, root.dy)
-        ..quadraticBezierTo(
-          root.dx - lLen * 0.55,
-          root.dy - lLift * 0.50 + leftGap,
-          root.dx - lLen,
-          root.dy - lLift + leftGap * 1.2,
-        );
-    }
-    return p;
-  }
-
-  static Path _buildDownyBarbs() {
-    final p = Path();
-    const tufts = [
-      (0.78, 0.22, -0.05, 0.20, -0.10),
-      (0.81, -0.20, -0.04, -0.24, -0.06),
-      (0.84, 0.18, 0.02, 0.28, -0.02),
-      (0.86, -0.16, 0.03, -0.22, 0.05),
-      (0.89, 0.12, 0.06, 0.19, 0.09),
-      (0.91, -0.11, 0.06, -0.15, 0.11),
-    ];
-    for (final (s, cx, cy, ex, ey) in tufts) {
-      final root = _spinePoint(s);
-      p
-        ..moveTo(root.dx, root.dy)
-        ..quadraticBezierTo(root.dx + cx, root.dy + cy, root.dx + ex, root.dy + ey);
-    }
-    return p;
-  }
-
-  static final List<_FeatherSeed> _feathers = List.generate(
-    _maxFeathers,
-    (i) {
-      final depth = _hash01(i + 900, 1.2);
-      final orientationRoll = _hash01(i + 900, 9.4);
       final sideSign = _hash01(i + 900, 9.7) > 0.5 ? 1.0 : -1.0;
-      // ~75% float nearly horizontally (gentle side-to-side rocking like a
-      // real downy feather); ~25% glide at an airy diagonal slant.
-      final baseTilt = orientationRoll < 0.75
-          ? sideSign * (math.pi / 2 + (_hash01(i + 900, 9.9) - 0.5) * 0.34)
-          : sideSign * (0.72 + _hash01(i + 900, 9.9) * 0.42);
+      final poseRoll = _hash01(i + 900, 9.4);
+      // Natural mix: ~68% glide in gentle horizontal/shallow-diagonal arcs,
+      // ~32% drift at poetic steeper angles so feathers never look parallel.
+      final baseTilt = poseRoll < 0.68
+          ? sideSign * (1.22 + (_hash01(i + 900, 9.9) - 0.5) * 0.52)
+          : sideSign * (0.56 + _hash01(i + 900, 9.9) * 0.48);
+
+      final vRoll = _hash01(i + 900, 15.1);
+      final variant = vRoll < 0.32
+          ? 0
+          : vRoll < 0.62
+              ? 1
+              : vRoll < 0.84
+                  ? 2
+                  : 3;
+
+      final isFore = depth > 0.80;
       return _FeatherSeed(
-        x0: _hash01(i + 900, 2.4),
-        y0: _hash01(i + 900, 3.6),
+        x0: (0.17 + (i + 1) * r2X + (jitter - 0.5) * 0.08) % 1.0,
+        y0: (0.11 + (i + 1) * r2Y + (_hash01(i + 900, 3.6) - 0.5) * 0.08) % 1.0,
         depth: depth,
-        fallSpeed: 0.014 + depth * 0.022 + _hash01(i + 900, 4.8) * 0.008,
-        driftSpeed: (_hash01(i + 900, 5.1) - 0.5) * 0.010,
-        swayAmp: 0.056 + depth * 0.068 + _hash01(i + 900, 6.3) * 0.026,
-        swayFreq: 0.55 + _hash01(i + 900, 7.5) * 0.42,
+        variant: variant,
+        fallSpeed: 0.014 + depth * 0.026 + _hash01(i + 900, 4.8) * 0.007,
+        driftSpeed: (_hash01(i + 900, 5.1) - 0.42) * 0.012,
+        swayAmp: 0.054 + depth * 0.072 + _hash01(i + 900, 6.3) * 0.024,
+        swayFreq: 0.50 + _hash01(i + 900, 7.5) * 0.38,
         swayPhase: _hash01(i + 900, 8.7) * math.pi * 2,
+        harmonicPhase: _hash01(i + 900, 16.2) * math.pi * 2,
+        gustFreq: 0.16 + _hash01(i + 900, 17.4) * 0.18,
+        gustPhase: _hash01(i + 900, 18.6) * math.pi * 2,
         baseTilt: baseTilt,
-        maxTilt: 0.34 + _hash01(i + 900, 10.2) * 0.24,
-        flipPhase: _hash01(i + 900, 11.4) * math.pi * 2,
-        flipSpeed: 0.38 + _hash01(i + 900, 12.6) * 0.48,
-        sizeScale: 0.80 + _hash01(i + 900, 13.8) * 0.44,
+        maxTilt: 0.40 + _hash01(i + 900, 10.2) * 0.24,
+        rollBase: (_hash01(i + 900, 19.3) - 0.5) * 0.65,
+        rollAmp: 0.64 + _hash01(i + 900, 20.1) * 0.50,
+        rollSpeed: 0.36 + _hash01(i + 900, 12.6) * 0.42,
+        rollPhase: _hash01(i + 900, 11.4) * math.pi * 2,
+        continuousRoll: _hash01(i + 900, 21.7) > 0.72,
+        pitchPhase: _hash01(i + 900, 22.9) * math.pi * 2,
+        archSign: _hash01(i + 900, 23.4) > 0.5 ? 1.0 : -1.0,
+        sizeScale: (isFore ? 1.08 : 0.84) + _hash01(i + 900, 13.8) * 0.32,
         mirrorX: _hash01(i + 900, 14.3) > 0.5,
       );
-    },
-    growable: false,
-  );
+    });
+    // Sort back-to-front so painter's algorithm renders depth cleanly.
+    list.sort((a, b) => a.depth.compareTo(b.depth));
+    return List<_FeatherSeed>.unmodifiable(list);
+  }
 
-  static const _vaneStops = [0.0, 0.52, 1.0];
-  static const _vaneRect = Rect.fromLTWH(-0.42, -1.12, 0.96, 2.10);
-  static const _farBlur = MaskFilter.blur(BlurStyle.normal, 1.5);
-  static const _softBlur = MaskFilter.blur(BlurStyle.normal, 0.7);
+  static double _smoothstep(double edge0, double edge1, double x) {
+    final t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+  }
+
+  static int _packArgb(double a, double r, double g, double b) {
+    final ai = (a.clamp(0.0, 1.0) * 255.0).round();
+    final ri = (r.clamp(0.0, 1.0) * 255.0).round();
+    final gi = (g.clamp(0.0, 1.0) * 255.0).round();
+    final bi = (b.clamp(0.0, 1.0) * 255.0).round();
+    return ((ai << 24) | (ri << 16) | (gi << 8) | bi).toSigned(32);
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -878,104 +1420,326 @@ class _FeatherPainter extends CustomPainter {
         .clamp(6, _maxFeathers);
 
     final baseUnit = math.min(size.width, size.height).clamp(320.0, 720.0);
-    final breeze = math.sin(t * 0.21) * 0.016;
+    final shader = _FeatherAtlasCache.shaderFor(isDark: isDark);
 
-    final primaryBarbPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.024
-      ..strokeCap = StrokeCap.round;
+    // Select a depth-stratified subset when density < 100% so even at low
+    // density we preserve far, mid, and occasional foreground bokeh feathers.
+    final activeIndices = <int>[];
+    for (var k = 0; k < featherCount; k++) {
+      final idx = ((k * _maxFeathers) / featherCount).floor().clamp(0, _maxFeathers - 1);
+      activeIndices.add(idx);
+    }
 
-    final downyBarbPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.017
-      ..strokeCap = StrokeCap.round;
+    // Count shadow passes needed on light mode (soft floating elevation).
+    var meshCount = activeIndices.length;
+    if (!isDark) {
+      for (final idx in activeIndices) {
+        if (_feathers[idx].depth >= 0.30) meshCount++;
+      }
+    }
 
-    final rachisPaint = Paint()..style = PaintingStyle.fill;
+    final positions = Float32List(meshCount * _vertsPerMesh * 2);
+    final texCoords = Float32List(meshCount * _vertsPerMesh * 2);
+    final colors = Int32List(meshCount * _vertsPerMesh);
+    final indices = Uint16List(meshCount * _indicesPerMesh);
 
-    for (var i = 0; i < featherCount; i++) {
-      final f = _feathers[i];
-      final phaseAngle = t * f.swayFreq + f.swayPhase;
-      final sinP = math.sin(phaseAngle);
+    var meshCursor = 0;
 
-      // Gentle falling-leaf flutter: slightly slower descent at each turning
-      // apex (|sinP| -> 1), rocking horizontally from side to side.
-      final flutterDip = math.cos(phaseAngle * 2.0) * 0.008 * (0.4 + f.depth);
-      final rawY = (f.y0 + t * f.fallSpeed + flutterDip) % 1.24 - 0.12;
-      final sway = sinP * f.swayAmp;
-      // Coupling `-sinP * maxTilt` lifts the trailing side at each apex so the
-      // feather gracefully slides down-left from the right peak and down-right
-      // from the left peak (works identically for +pi/2 and -pi/2 poses).
-      final tilt = f.baseTilt - sinP * f.maxTilt;
-      final rawX = (f.x0 + t * f.driftSpeed + sway + breeze * (0.4 + f.depth)) %
-              1.24 -
-          0.12;
+    // Soft upper-left key light vector (normalized).
+    const lx = -0.38;
+    const ly = -0.64;
+    const lz = 0.67;
 
-      final pos = Offset(rawX * size.width, rawY * size.height);
-      final scale = (baseUnit * (0.022 + f.depth * 0.036)) * f.sizeScale;
-      final flipCos = math.cos(t * f.flipSpeed + f.flipPhase);
-      final flipScaleX = (0.54 + 0.46 * flipCos.abs()) * (f.mirrorX ? -1.0 : 1.0);
+    void emitMesh({
+      required _FeatherSeed f,
+      required Offset center,
+      required double scalePx,
+      required double bank,
+      required double roll,
+      required double pitch,
+      required double vxNorm,
+      required double axNorm,
+      required double flutterSin2,
+      required bool useBokehRow,
+      required double alpha,
+      required bool isShadowPass,
+    }) {
+      final baseVert = meshCursor * _vertsPerMesh;
+      final baseIdx = meshCursor * _indicesPerMesh;
+      meshCursor++;
 
-      final alpha = (isDark
-              ? (0.36 + f.depth * 0.54)
-              : (0.38 + f.depth * 0.50))
-          .clamp(0.24, 0.92);
-      final isFar = f.depth < 0.28;
+      final halfW = scalePx * 0.44;
+      final halfH = scalePx * 0.66;
 
-      canvas.save();
-      canvas.translate(pos.dx, pos.dy);
-      canvas.rotate(tilt);
-      canvas.scale(scale * flipScaleX, scale);
+      final cosR = math.cos(roll);
+      final sinR = math.sin(roll);
+      final cosP = math.cos(pitch);
+      final sinP = math.sin(pitch);
+      final cosB = math.cos(bank);
+      final sinB = math.sin(bank);
 
-      // 1. Airy translucent vane under-wash (soft edges, zero hard outline).
-      final washPaint = Paint()
-        ..maskFilter = isFar ? _farBlur : _softBlur
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: isDark
-              ? [
-                  Colors.white.withValues(alpha: alpha * 0.48),
-                  const Color(0xFFE6F1FF).withValues(alpha: alpha * 0.34),
-                  const Color(0xFFC2D7F0).withValues(alpha: alpha * 0.10),
-                ]
-              : [
-                  Colors.white.withValues(alpha: alpha * 0.54),
-                  const Color(0xFFD5E4F5).withValues(alpha: alpha * 0.40),
-                  const Color(0xFFA7C1DF).withValues(alpha: alpha * 0.16),
-                ],
-          stops: _vaneStops,
-        ).createShader(_vaneRect);
-      canvas.drawPath(_softVanePath, washPaint);
+      // UV rectangle inside the atlas cell (inset 1.5px to prevent bleed).
+      final cellX = f.variant * _FeatherAtlasCache.cellW;
+      final cellY = useBokehRow ? _FeatherAtlasCache.cellH : 0.0;
+      final u0 = cellX + 1.5;
+      final u1 = cellX + _FeatherAtlasCache.cellW - 1.5;
+      final v0 = cellY + 1.5;
+      final v1 = cellY + _FeatherAtlasCache.cellH - 1.5;
 
-      // 2. Flowing silky barb filaments defining the authentic feather edge.
-      final barbTint = isDark ? const Color(0xFFF3F8FF) : const Color(0xFF7D9BBA);
-      primaryBarbPaint
-        ..color = barbTint.withValues(alpha: (isDark ? 0.68 : 0.44) * alpha)
-        ..maskFilter = isFar ? _farBlur : null;
-      canvas.drawPath(_primaryBarbs, primaryBarbPaint);
+      var vi = baseVert;
+      for (var row = 0; row < _rows; row++) {
+        final vFrac = row / (_rows - 1); // 0 = tip, 1 = quill end
+        final vLocal = -1.0 + vFrac * 2.0; // -1..+1
+        final texV = v0 + vFrac * (v1 - v0);
 
-      // On light backgrounds add a whisper of white highlight over the barbs.
-      if (!isDark && !isFar) {
-        downyBarbPaint
-          ..color = Colors.white.withValues(alpha: 0.72 * alpha)
-          ..strokeWidth = 0.015;
-        canvas.drawPath(_primaryBarbs, downyBarbPaint);
+        // Tip is light and flexible; lower quill is stiffer.
+        final tipFlex = math.pow((1.0 - vFrac).clamp(0.0, 1.0), 1.65).toDouble();
+        // Gentle aerodynamic tip whip & smooth spine camber (never self-folding).
+        final bendX = -vxNorm * 0.14 * tipFlex * halfW;
+        final archZ = f.archSign * 0.13 * (1.0 - vLocal * vLocal) * halfH;
+        final flexZ =
+            (0.08 * flutterSin2 + 0.045 * axNorm) * tipFlex * halfH;
+
+        final dzDy = (-0.26 * f.archSign * vLocal) - 0.10 * tipFlex * flutterSin2;
+
+        for (var col = 0; col < _cols; col++) {
+          final uFrac = col / (_cols - 1); // 0..1
+          final uLocal = -1.0 + uFrac * 2.0; // -1, 0, +1
+          // Mirror cleanly in UV space only so triangle winding stays consistent.
+          final texU = f.mirrorX
+              ? (u1 - uFrac * (u1 - u0))
+              : (u0 + uFrac * (u1 - u0));
+
+          // Gentle dihedral V-cup gives natural crescent profile even edge-on.
+          final cupZ = 0.055 * uLocal * uLocal * halfW;
+
+          final px = uLocal * halfW + bendX;
+          final py = vLocal * halfH;
+          final pz = archZ + cupZ + flexZ;
+
+          // 1) Roll around local Y (feather spine).
+          final x1 = px * cosR + pz * sinR;
+          final y1 = py;
+          final z1 = -px * sinR + pz * cosR;
+
+          // 2) Pitch around local X (tip nodding toward/away from camera).
+          final x2 = x1;
+          final y2 = y1 * cosP - z1 * sinP;
+          final z2 = y1 * sinP + z1 * cosP;
+
+          // 3) Bank around Z (screen-plane aerodynamic glide angle).
+          final rx = x2 * cosB - y2 * sinB;
+          final ry = x2 * sinB + y2 * cosB;
+          final rz = z2;
+
+          // Gentle natural perspective projection.
+          final persp = 1.0 / (1.0 - (rz / (scalePx * 4.2)).clamp(-0.28, 0.28));
+
+          final pOff = vi * 2;
+          positions[pOff] = center.dx + rx * persp;
+          positions[pOff + 1] = center.dy + ry * persp;
+          texCoords[pOff] = texU;
+          texCoords[pOff + 1] = texV;
+
+          if (isShadowPass) {
+            // Whisper-soft cool sky-slate drop shadow on light backgrounds.
+            colors[vi] = _packArgb(alpha, 0.36, 0.49, 0.68);
+          } else {
+            // Transform local surface normal into view space for 3D lighting.
+            var nx = -0.18 * uLocal;
+            var ny = -dzDy;
+            var nz = 1.0;
+            final nLen = math.sqrt(nx * nx + ny * ny + nz * nz);
+            nx /= nLen;
+            ny /= nLen;
+            nz /= nLen;
+
+            final nx1 = nx * cosR + nz * sinR;
+            final ny1 = ny;
+            final nz1 = -nx * sinR + nz * cosR;
+
+            final nx2 = nx1;
+            final ny2 = ny1 * cosP - nz1 * sinP;
+            final nz2 = ny1 * sinP + nz1 * cosP;
+
+            final rnx = nx2 * cosB - ny2 * sinB;
+            final rny = nx2 * sinB + ny2 * cosB;
+            final rnz = nz2;
+
+            // Two-sided translucent lighting (feathers transmit light softly).
+            final frontFacing = rnz >= 0 ? 1.0 : -1.0;
+            final ndotl = (rnx * lx + rny * ly + rnz * lz) * frontFacing;
+            final lit = (0.5 + 0.5 * ndotl).clamp(0.0, 1.0);
+            // Grazing edge-on backlit shimmer (subsurface scattering).
+            final rim = math.pow(1.0 - rnz.abs().clamp(0.0, 1.0), 1.7).toDouble();
+            final backSideDim = rnz < 0 ? 0.94 : 1.0;
+
+            final double cr;
+            final double cg;
+            final double cb;
+            if (isDark) {
+              // Luminous moonlit pure white on lit side, soft ice-pearl shadow.
+              final shade = (0.82 + 0.18 * lit + 0.16 * rim) * backSideDim;
+              cr = (shade * (0.94 + 0.06 * lit)).clamp(0.0, 1.0);
+              cg = (shade * (0.97 + 0.03 * lit)).clamp(0.0, 1.0);
+              cb = (shade * 1.04).clamp(0.0, 1.0);
+            } else {
+              // Sunlit pearl white on light mode with subtle periwinkle depth.
+              final shade = (0.84 + 0.16 * lit + 0.10 * rim) * backSideDim;
+              cr = (shade * (0.92 + 0.08 * lit)).clamp(0.0, 1.0);
+              cg = (shade * (0.95 + 0.05 * lit)).clamp(0.0, 1.0);
+              cb = (shade * 1.02).clamp(0.0, 1.0);
+            }
+
+            colors[vi] = _packArgb(alpha, cr, cg, cb);
+          }
+
+          vi++;
+        }
       }
 
-      // 3. Wispy fluffy downy filaments at the lower quill.
-      downyBarbPaint
-        ..strokeWidth = 0.017
-        ..color = (isDark ? Colors.white : const Color(0xFF91ABC8))
-            .withValues(alpha: (isDark ? 0.62 : 0.46) * alpha);
-      canvas.drawPath(_downyBarbs, downyBarbPaint);
-
-      // 4. Tapered curved central rachis/quill.
-      rachisPaint.color = (isDark ? Colors.white : const Color(0xFF839FBE))
-          .withValues(alpha: (isDark ? 0.90 : 0.64) * alpha);
-      canvas.drawPath(_rachisPath, rachisPaint);
-
-      canvas.restore();
+      // Emit triangle indices for the (rows-1) x (cols-1) quads.
+      var ii = baseIdx;
+      for (var row = 0; row < _rows - 1; row++) {
+        for (var col = 0; col < _cols - 1; col++) {
+          final tl = baseVert + row * _cols + col;
+          final tr = tl + 1;
+          final bl = tl + _cols;
+          final br = bl + 1;
+          indices[ii++] = tl;
+          indices[ii++] = bl;
+          indices[ii++] = tr;
+          indices[ii++] = tr;
+          indices[ii++] = bl;
+          indices[ii++] = br;
+        }
+      }
     }
+
+    for (final idx in activeIndices) {
+      final f = _feathers[idx];
+      final u = t * f.swayFreq + f.swayPhase;
+      final sinU = math.sin(u);
+      final cosU = math.cos(u);
+
+      // Breathing wind-gust envelope so consecutive swings vary organically.
+      final ampEnv = 0.72 + 0.28 * math.sin(t * f.gustFreq + f.gustPhase);
+
+      // Multi-harmonic horizontal glide + analytical velocity/acceleration.
+      final sway =
+          (sinU + 0.16 * math.sin(2.0 * u + f.harmonicPhase)) * f.swayAmp * ampEnv;
+      final vxNorm = cosU + 0.32 * math.cos(2.0 * u + f.harmonicPhase);
+      final axNorm = -sinU - 0.64 * math.sin(2.0 * u + f.harmonicPhase);
+
+      // Living layered breeze varying smoothly with altitude & time.
+      final breeze = (0.014 * math.sin(t * 0.19) +
+              0.008 * math.cos(t * 0.41 + f.y0 * 4.2)) *
+          (0.42 + f.depth);
+
+      // Generous aerodynamic U-bowl hover-and-glide: pauses/lifts gently at
+      // turning apexes (cos(2u) = -1) and swoops down through center (+1).
+      final liftAmp = (0.015 + f.depth * 0.019) * ampEnv;
+      final flutterY = math.cos(2.0 * u) * liftAmp;
+
+      final rawY = (f.y0 + t * f.fallSpeed + flutterY) % 1.32 - 0.16;
+      final rawX = (f.x0 + t * f.driftSpeed + sway + breeze) % 1.32 - 0.16;
+
+      // Smooth fade-in at top & fade-out at bottom so feathers never pop.
+      final edgeFade =
+          _smoothstep(-0.14, 0.06, rawY) * (1.0 - _smoothstep(0.90, 1.12, rawY));
+
+      final pos = Offset(rawX * size.width, rawY * size.height);
+
+      // Lush cinematic scale progression: delicate atmospheric far specks (~34-54px),
+      // rich detailed focal midground feathers (~66-112px), and occasional
+      // close-up foreground bokeh feathers (~130-185px).
+      final isFar = f.depth < 0.30;
+      final isFore = f.depth > 0.80;
+      final depthScale = isFore
+          ? (0.19 + (f.depth - 0.80) * 0.46)
+          : (0.056 + f.depth * 0.128);
+      final scalePx = (baseUnit * depthScale) * f.sizeScale;
+
+      // Aerodynamically coupled glide bank angle: lifts trailing edge at each
+      // turning apex so feather slides smoothly down-left / down-right.
+      final bank = f.baseTilt - sinU * f.maxTilt - 0.09 * vxNorm;
+
+      // Smooth continuous 3D roll around rachis (no abrupt .abs() bounce!).
+      final roll = f.continuousRoll
+          ? (f.rollPhase + t * f.rollSpeed * 0.82 + 0.30 * sinU)
+          : (f.rollBase +
+              math.sin(t * f.rollSpeed + f.rollPhase) * f.rollAmp +
+              0.22 * cosU);
+
+      // Subtle 3D pitch nodding toward/away from camera.
+      final pitch = 0.28 * math.sin(u * 0.85 + f.pitchPhase);
+      final flutterSin2 = math.sin(2.0 * u + f.rollPhase);
+
+      final baseAlpha = isFore
+          ? (isDark ? 0.66 : 0.70)
+          : isFar
+              ? (isDark ? (0.30 + f.depth * 0.70) : (0.38 + f.depth * 0.70))
+              : (isDark ? (0.66 + f.depth * 0.28) : (0.76 + f.depth * 0.20));
+      final alpha = (baseAlpha * edgeFade).clamp(0.0, 0.94);
+
+      final useBokeh = isFar || isFore;
+
+      // On light mode, emit a whisper-soft offset floating shadow beneath
+      // midground feathers so white plumes pop cleanly off the canvas.
+      if (!isDark && !isFar) {
+        final shadowOffset = isFore
+            ? Offset(scalePx * 0.035, scalePx * 0.055)
+            : Offset(
+                scalePx * (0.052 + f.depth * 0.040),
+                scalePx * (0.080 + f.depth * 0.058),
+              );
+        emitMesh(
+          f: f,
+          center: pos + shadowOffset,
+          scalePx: scalePx * 1.03,
+          bank: bank,
+          roll: roll,
+          pitch: pitch,
+          vxNorm: vxNorm,
+          axNorm: axNorm,
+          flutterSin2: flutterSin2,
+          useBokehRow: true,
+          alpha: alpha * (isFore ? 0.07 : 0.22),
+          isShadowPass: true,
+        );
+      }
+
+      emitMesh(
+        f: f,
+        center: pos,
+        scalePx: scalePx,
+        bank: bank,
+        roll: roll,
+        pitch: pitch,
+        vxNorm: vxNorm,
+        axNorm: axNorm,
+        flutterSin2: flutterSin2,
+        useBokehRow: useBokeh,
+        alpha: alpha,
+        isShadowPass: false,
+      );
+    }
+
+    final vertices = ui.Vertices.raw(
+      ui.VertexMode.triangles,
+      positions,
+      textureCoordinates: texCoords,
+      colors: colors,
+      indices: indices,
+    );
+
+    final paint = Paint()
+      ..shader = shader
+      ..isAntiAlias = true
+      ..filterQuality = FilterQuality.medium;
+
+    canvas.drawVertices(vertices, BlendMode.modulate, paint);
+    vertices.dispose();
   }
 
   @override
