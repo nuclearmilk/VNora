@@ -13,7 +13,7 @@ class ListEndpoint extends BaseEndpoint<UlistEntry> {
   static const String listFields =
       'id, added, voted, lastmod, vote, started, finished, notes,'
       'labels{id,label},'
-      'vn{title, alttitle, titles{lang,title,main}, released, image{id,url,thumbnail},'
+      'vn{title, alttitle, titles{lang,title,main}, released, image{id,url,thumbnail,sexual,violence},'
       'languages, platforms, devstatus, rating, votecount}';
 
   /// Slimmer snapshot fields for friend list caching (drops unused languages/platforms).

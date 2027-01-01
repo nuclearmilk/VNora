@@ -245,6 +245,8 @@ class ThemeSettings {
     this.horizontalSwipeMode = HorizontalSwipeMode.innerTabs,
     this.autoCollapseTopBar = false,
     this.hideListSearchBar = false,
+    this.listImageOnlyMode = false,
+    this.listImageOnlyColumns = 3,
     this.listTabOrder = const ['all', '1', '2', '3', '4', '5', '7', '6'],
     this.listSortField = 'vote',
     this.listSortReverseMap = const {},
@@ -396,6 +398,12 @@ class ThemeSettings {
   /// Whether the top search & filter bar on [UserListPage] is hidden.
   final bool hideListSearchBar;
 
+  /// Whether [UserListPage] renders entries as a cover-only poster grid.
+  final bool listImageOnlyMode;
+
+  /// Column count (`2`, `3`, or `4`) for [UserListPage] when [listImageOnlyMode] is enabled.
+  final int listImageOnlyColumns;
+
   /// Custom display order keys for tabs on the user list page.
   final List<String> listTabOrder;
 
@@ -495,6 +503,8 @@ class ThemeSettings {
     HorizontalSwipeMode? horizontalSwipeMode,
     bool? autoCollapseTopBar,
     bool? hideListSearchBar,
+    bool? listImageOnlyMode,
+    int? listImageOnlyColumns,
     List<String>? listTabOrder,
     String? listSortField,
     Map<String, bool>? listSortReverseMap,
@@ -563,6 +573,8 @@ class ThemeSettings {
       horizontalSwipeMode: horizontalSwipeMode ?? this.horizontalSwipeMode,
       autoCollapseTopBar: autoCollapseTopBar ?? this.autoCollapseTopBar,
       hideListSearchBar: hideListSearchBar ?? this.hideListSearchBar,
+      listImageOnlyMode: listImageOnlyMode ?? this.listImageOnlyMode,
+      listImageOnlyColumns: listImageOnlyColumns ?? this.listImageOnlyColumns,
       listTabOrder: listTabOrder ?? this.listTabOrder,
       listSortField: listSortField ?? this.listSortField,
       listSortReverseMap: listSortReverseMap ?? this.listSortReverseMap,
@@ -621,6 +633,8 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
   static const _keyHorizontalSwipeMode = 'horizontal_swipe_mode';
   static const _keyAutoCollapseTopBar = 'auto_collapse_top_bar';
   static const _keyHideListSearchBar = 'hide_list_search_bar';
+  static const _keyListImageOnlyMode = 'list_image_only_mode';
+  static const _keyListImageOnlyColumns = 'list_image_only_columns';
   static const _keyListTabOrder = 'list_tab_order';
   static const _keyListSortField = 'list_sort_field';
   static const _keyListSortReverseMap = 'list_sort_reverse_map';
@@ -671,6 +685,8 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     final swipeModeStr = prefs.getString(_keyHorizontalSwipeMode);
     final autoCollapse = prefs.getBool(_keyAutoCollapseTopBar);
     final hideListSearchBar = prefs.getBool(_keyHideListSearchBar);
+    final listImageOnlyMode = prefs.getBool(_keyListImageOnlyMode);
+    final listImageOnlyColumns = prefs.getInt(_keyListImageOnlyColumns);
     final rawListTabOrder = prefs.getStringList(_keyListTabOrder);
     final listSortField = prefs.getString(_keyListSortField);
     final listSortMapStr = prefs.getString(_keyListSortReverseMap);
@@ -764,6 +780,9 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
           : HorizontalSwipeMode.innerTabs,
       autoCollapseTopBar: autoCollapse ?? false,
       hideListSearchBar: hideListSearchBar ?? false,
+      listImageOnlyMode: listImageOnlyMode ?? false,
+      listImageOnlyColumns:
+          _normalizeListImageOnlyColumns(listImageOnlyColumns),
       listTabOrder: _parseListTabOrder(rawListTabOrder),
       listSortField: (listSortField == null || listSortField.isEmpty)
           ? 'vote'
@@ -805,6 +824,11 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
   static int _normalizeVnCardColumns(int? value) {
     if (value == 2 || value == 4) return value!;
     return 1;
+  }
+
+  static int _normalizeListImageOnlyColumns(int? value) {
+    if (value == 2 || value == 3 || value == 4) return value!;
+    return 3;
   }
 
   static List<String> _parseListTabOrder(List<String>? raw) {
@@ -1297,6 +1321,17 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
   Future<void> setHideListSearchBar(bool value) async {
     state = state.copyWith(hideListSearchBar: value);
     await _prefs.setBool(_keyHideListSearchBar, value);
+  }
+
+  Future<void> setListImageOnlyMode(bool value) async {
+    state = state.copyWith(listImageOnlyMode: value);
+    await _prefs.setBool(_keyListImageOnlyMode, value);
+  }
+
+  Future<void> setListImageOnlyColumns(int columns) async {
+    final normalized = _normalizeListImageOnlyColumns(columns);
+    state = state.copyWith(listImageOnlyColumns: normalized);
+    await _prefs.setInt(_keyListImageOnlyColumns, normalized);
   }
 
   Future<void> setListTabOrder(List<String> order) async {

@@ -962,9 +962,18 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
       }
     });
 
-    final columns = ref.watch(
-      themeNotifierProvider.select((s) => s.effectiveVnCardColumns),
+    final layoutPrefs = ref.watch(
+      themeNotifierProvider.select(
+        (s) => (
+          s.effectiveVnCardColumns,
+          s.listImageOnlyMode,
+          s.listImageOnlyColumns,
+        ),
+      ),
     );
+    final columns = layoutPrefs.$1;
+    final imageOnlyMode = layoutPrefs.$2;
+    final imageOnlyColumns = layoutPrefs.$3;
 
     return ValueListenableBuilder<bool>(
       valueListenable: widget.showAdvancedListenable,
@@ -977,7 +986,11 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
       child: Expanded(
         child: SilentPullToRefresh(
           onRefresh: _onRefresh,
-          child: _buildBody(columns),
+          child: _buildBody(
+            columns: columns,
+            imageOnlyMode: imageOnlyMode,
+            imageOnlyColumns: imageOnlyColumns,
+          ),
         ),
       ),
     );
@@ -1139,7 +1152,11 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
     );
   }
 
-  Widget _buildBody(int columns) {
+  Widget _buildBody({
+    required int columns,
+    required bool imageOnlyMode,
+    required int imageOnlyColumns,
+  }) {
     if (_items.isEmpty && _loading) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -1162,20 +1179,28 @@ class _ListTabViewState extends ConsumerState<_ListTabView>
       ]);
     }
     final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final effectiveColumns = imageOnlyMode ? imageOnlyColumns : columns;
     return VnCardGridList(
       controller: _scrollController,
       scrollCacheExtent: const ScrollCacheExtent.pixels(600),
       padding: EdgeInsets.only(
-        top: 4,
+        top: imageOnlyMode ? 6 : 4,
         bottom: bottomInset + (widget.standalone ? 24 : 104),
       ),
       itemCount: _items.length,
-      columns: columns,
+      columns: effectiveColumns,
       hasMore: _hasMore,
       errorText: _error != null ? '加载更多失败，请重试' : null,
       onRetryMore: _loadMore,
       itemBuilder: (context, i) {
         final entry = _items[i];
+        if (imageOnlyMode) {
+          return _ImageOnlyListTile(
+            entry: entry,
+            columns: effectiveColumns,
+            onEdited: () => _refreshSingleEntry(entry.id),
+          );
+        }
         return _ListEntryTile(
           entry: entry,
           compactGrid: columns > 1,
@@ -1464,6 +1489,207 @@ class _ListEntryTile extends ConsumerWidget {
               builder: (_, constraints) => buildBody(constraints.maxWidth),
             )
           : buildBody(null),
+    );
+  }
+}
+
+/// Pure-cover poster card rendered in [UserListPage] when
+/// [ThemeSettings.listImageOnlyMode] is enabled. Displays full-bleed cover
+/// artwork with a floating top-right edit button, and falls back to an
+/// informative icon + title card when the cover is NSFW-hidden or unavailable.
+class _ImageOnlyListTile extends ConsumerWidget {
+  const _ImageOnlyListTile({
+    required this.entry,
+    required this.columns,
+    required this.onEdited,
+  });
+
+  final UlistEntry entry;
+  final int columns;
+  final Future<void> Function() onEdited;
+
+  Future<void> _openEditDialog(BuildContext context) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (_) => ListEditDialog(vnId: entry.id),
+    );
+    if (saved == true) await onEdited();
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final vn = entry.vn;
+    final prefs = ref.watch(
+      themeNotifierProvider.select((s) => (s.titleDisplay, s.blurNsfw)),
+    );
+    final titleMode = prefs.$1;
+    final blurNsfw = prefs.$2;
+
+    final title = vn == null
+        ? entry.id
+        : TitleResolver.resolve(vn, titleMode);
+    final img = vn?.image;
+    final imageUrl = img?.thumbnail ?? img?.url;
+    final isNsfwHidden = blurNsfw &&
+        ((img?.sexual != null && img!.sexual! > 0) ||
+            (img?.violence != null && img!.violence! > 0));
+
+    final glass = AppGlassTheme.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final radius = BorderRadius.circular(14);
+    final cacheW = switch (columns) {
+      <= 2 => 520,
+      3 => 360,
+      _ => 280,
+    };
+
+    Widget buildFallback({required bool nsfwMasked}) {
+      return ColoredBox(
+        color: scheme.surfaceContainerHighest.withValues(
+          alpha: glass.isLight ? 0.90 : 0.78,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 18),
+                  child: Icon(
+                    nsfwMasked
+                        ? Icons.visibility_off_outlined
+                        : Icons.book_outlined,
+                    size: columns >= 4 ? 22 : 26,
+                    color: scheme.onSurfaceVariant.withValues(alpha: 0.72),
+                  ),
+                ),
+              ),
+            ),
+            Container(
+              padding: EdgeInsets.fromLTRB(
+                columns >= 4 ? 6 : 8,
+                6,
+                columns >= 4 ? 6 : 8,
+                8,
+              ),
+              color: scheme.surface.withValues(
+                alpha: glass.isLight ? 0.94 : 0.88,
+              ),
+              child: Text(
+                title,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: columns >= 4 ? 10.5 : 12,
+                  fontWeight: FontWeight.w600,
+                  height: 1.25,
+                  color: scheme.onSurface,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final Widget coverContent;
+    if (isNsfwHidden) {
+      coverContent = buildFallback(nsfwMasked: true);
+    } else if (imageUrl == null || imageUrl.isEmpty) {
+      coverContent = buildFallback(nsfwMasked: false);
+    } else {
+      coverContent = CachedNetworkImage(
+        imageUrl: imageUrl,
+        fit: BoxFit.cover,
+        memCacheWidth: cacheW,
+        filterQuality: FilterQuality.medium,
+        fadeInDuration: const Duration(milliseconds: 120),
+        placeholder: (_, __) => ColoredBox(
+          color: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
+        ),
+        errorWidget: (_, __, ___) => buildFallback(nsfwMasked: false),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+      child: AspectRatio(
+        aspectRatio: 0.72,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            border: glass.hideCardBorder
+                ? null
+                : Border.all(
+                    color: glass.isLight
+                        ? Colors.black.withValues(alpha: 0.06)
+                        : Colors.white.withValues(alpha: 0.12),
+                    width: 0.8,
+                  ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: glass.isLight ? 0.08 : 0.24),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: radius,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                coverContent,
+                Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    borderRadius: radius,
+                    onTap: () => context.push('/vn/${entry.id}', extra: entry),
+                    onLongPress: () => _openEditDialog(context),
+                  ),
+                ),
+                Positioned(
+                  top: 6,
+                  right: 6,
+                  child: Semantics(
+                    button: true,
+                    label: '编辑列表项',
+                    child: Material(
+                      color: scheme.surface.withValues(
+                        alpha: glass.isLight ? 0.92 : 0.84,
+                      ),
+                      elevation: 1.5,
+                      shadowColor: Colors.black26,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        side: BorderSide(
+                          color: glass.isLight
+                              ? Colors.black.withValues(alpha: 0.06)
+                              : Colors.white.withValues(alpha: 0.14),
+                          width: 0.6,
+                        ),
+                      ),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () => _openEditDialog(context),
+                        child: SizedBox(
+                          width: 28,
+                          height: 28,
+                          child: Icon(
+                            Icons.edit_outlined,
+                            size: 15,
+                            color: scheme.primary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
