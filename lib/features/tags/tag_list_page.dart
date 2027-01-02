@@ -6,6 +6,7 @@ import '../../core/api/vndb_client.dart';
 import '../../core/i18n/vndb_zh.dart';
 import '../../core/models/tag.dart';
 import '../../core/providers/endpoints_provider.dart';
+import '../../core/theme/app_theme.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/silent_pull_to_refresh.dart';
@@ -26,6 +27,7 @@ class _TagListPageState extends ConsumerState<TagListPage> {
   String _term = '';
   String? _category;
   String _sort = 'name';
+  bool _countDescending = true;
   int _page = 1;
   int _epoch = 0;
   CancelToken? _cancelToken;
@@ -93,6 +95,7 @@ class _TagListPageState extends ConsumerState<TagListPage> {
           ? await endpoint.list(
               page: targetPage,
               sort: _sort,
+              reverse: _sort == 'vn_count' ? _countDescending : false,
               category: _category,
               cancelToken: token,
             )
@@ -118,9 +121,28 @@ class _TagListPageState extends ConsumerState<TagListPage> {
     }
   }
 
+  void _selectSort(String value) {
+    if (_sort == value) {
+      if (value == 'vn_count') {
+        _countDescending = !_countDescending;
+        _fetch(reset: true);
+      }
+      return;
+    }
+    _sort = value;
+    _fetch(reset: true);
+  }
+
+  void _toggleCountDirection() {
+    _countDescending = !_countDescending;
+    _fetch(reset: true);
+  }
+
   @override
   Widget build(BuildContext context) {
     final showFooter = _hasMore || _error != null;
+    final glass = AppGlassTheme.of(context);
+    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(title: const Text('标签')),
       body: Column(
@@ -176,12 +198,47 @@ class _TagListPageState extends ConsumerState<TagListPage> {
                         label: s.label,
                         selected: _sort == s.value,
                         showCheckmark: true,
-                        onTap: () {
-                          _sort = s.value;
-                          _fetch(reset: true);
-                        },
+                        onTap: () => _selectSort(s.value),
                       ),
                       const SizedBox(width: 6),
+                    ],
+                    if (_sort == 'vn_count') ...[
+                      const Spacer(),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(999),
+                        onTap: _toggleCountDirection,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: glass.pillBg,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                _countDescending
+                                    ? Icons.arrow_downward_rounded
+                                    : Icons.arrow_upward_rounded,
+                                size: 14,
+                                color: scheme.primary,
+                              ),
+                              const SizedBox(width: 3),
+                              Text(
+                                _countDescending ? '从高到低' : '从低到高',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: scheme.primary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     ],
                   ],
                 ),

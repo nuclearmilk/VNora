@@ -227,6 +227,26 @@ class FollowService extends StateNotifier<FollowState> {
     await _persistFollowed();
   }
 
+  Future<void> markRead(String notificationId) async {
+    var changed = false;
+    final next = [
+      for (final n in state.notifications)
+        if (n.id == notificationId && !n.read)
+          (() {
+            changed = true;
+            return n.copyWith(read: true);
+          })()
+        else
+          n,
+    ];
+    if (!changed) return;
+    state = FollowState(
+      followed: state.followed,
+      notifications: next,
+    );
+    await _persistNotifications();
+  }
+
   Future<void> markAllRead() async {
     if (state.notifications.every((n) => n.read)) return;
     state = FollowState(

@@ -838,10 +838,10 @@ void main() {
         expect(find.text('41,200'), findsOneWidget);
         expect(find.text('3,560'), findsOneWidget);
 
-        // Simplified stats card: keeps title + total VNs + explore badge,
-        // no longer duplicates sub-stats.
+        // Simplified stats card: keeps title + total VNs without the scalloped
+        // 探索 badge, and no longer duplicates sub-stats.
         expect(find.text('VNDB 数据库统计'), findsOneWidget);
-        expect(find.text('探索'), findsOneWidget);
+        expect(find.text('探索'), findsNothing);
         expect(find.textContaining('版本 '), findsNothing);
         expect(find.textContaining('Staff '), findsNothing);
 
@@ -865,7 +865,7 @@ void main() {
           expect(iconWidget.color, primary);
         }
 
-        // Tap all 10 explore routes + stats explore badge (/random).
+        // Tap all 10 explore routes.
         final expectedRouteTaps = <(String, String)>[
           ('视觉小说', '/vns'),
           ('角色图鉴', '/characters'),
@@ -877,7 +877,6 @@ void main() {
           ('名言语录', '/quotes'),
           ('用户查询', '/users'),
           ('随机 VN', '/random'),
-          ('探索', '/random'),
         ];
 
         for (final (label, expectedRoute) in expectedRouteTaps) {
