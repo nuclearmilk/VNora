@@ -90,7 +90,7 @@ class AppLinks {
   static const String subscribestar = 'https://subscribestar.adult/vndb';
   static const String github = 'https://github.com/nuclearmilk/VNora';
 
-  static const String recentChanges = 'https://vndb.org/t/ge';
+  static const String recentChanges = 'https://vndb.org/hist';
   static const String discussionBoard = 'https://vndb.org/t';
   static const String faq = 'https://vndb.org/faq';
   static const String apiDocs = 'https://api.vndb.org/kana';

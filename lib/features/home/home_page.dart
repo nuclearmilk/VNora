@@ -1066,11 +1066,7 @@ class _RecentChangesSection extends ConsumerWidget {
           title: '最近更改',
           icon: Icons.history_rounded,
           actionLabel: '更多',
-          onAction: () => openWebView(
-            context,
-            AppLinks.recentChanges,
-            title: '最近更改',
-          ),
+          onAction: () => context.push('/vns?sort=id'),
         ),
         SizedBox(
           height: 176,

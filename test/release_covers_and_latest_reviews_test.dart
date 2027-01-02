@@ -6,10 +6,12 @@ import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:vnora/core/api/endpoints/release_endpoint.dart';
+import 'package:vnora/core/api/endpoints/vn_endpoint.dart';
 import 'package:vnora/core/api/vndb_client.dart';
 import 'package:vnora/core/models/image_ref.dart';
 import 'package:vnora/core/models/query_result.dart';
 import 'package:vnora/core/models/release.dart';
+import 'package:vnora/core/models/vn.dart';
 import 'package:vnora/core/providers/endpoints_provider.dart';
 import 'package:vnora/core/providers/prefs_provider.dart';
 import 'package:vnora/core/providers/theme_provider.dart';
@@ -18,6 +20,7 @@ import 'package:vnora/core/services/vndb_web_data_service.dart';
 import 'package:vnora/core/theme/app_theme.dart';
 import 'package:vnora/features/releases/release_list_page.dart';
 import 'package:vnora/features/reviews/latest_reviews_page.dart';
+import 'package:vnora/features/vn_browse/vn_browse_page.dart';
 import 'package:vnora/widgets/release_card.dart';
 
 const _sampleSiteReviewsHtml = '''
@@ -312,4 +315,67 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  group('VnBrowsePage initial sort (Recent Changes More)', () {
+    testWidgets('queries sort=id descending when initialSort is id',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final vnEndpoint = _RecordingVnEndpoint();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            sharedPreferencesProvider.overrideWithValue(prefs),
+            vnEndpointProvider.overrideWithValue(vnEndpoint),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(seedColor: const Color(0xFF3B82F6)),
+            home: const VnBrowsePage(initialSort: 'id'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(vnEndpoint.calls, hasLength(1));
+      expect(vnEndpoint.calls.first.sort, 'id');
+      expect(vnEndpoint.calls.first.reverse, isTrue);
+      expect(find.text('Pentastory: Snow Burn'), findsOneWidget);
+      expect(find.text('添加日期 (ID)'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+}
+
+class _RecordingVnEndpoint extends VnEndpoint {
+  _RecordingVnEndpoint() : super(VndbClient());
+
+  final List<({String? sort, bool reverse, int page})> calls = [];
+
+  @override
+  Future<QueryResult<Vn>> query({
+    Object? filters,
+    String fields = '',
+    String? sort,
+    bool reverse = false,
+    int results = 20,
+    int page = 1,
+    String? user,
+    bool count = false,
+    bool compactFilters = false,
+    bool normalizedFilters = false,
+    CancelToken? cancelToken,
+  }) async {
+    calls.add((sort: sort, reverse: reverse, page: page));
+    return QueryResult<Vn>(
+      results: const [
+        Vn(
+          id: 'v99999',
+          title: 'Pentastory: Snow Burn',
+          released: '2027-01-01',
+        ),
+      ],
+      more: false,
+    );
+  }
 }

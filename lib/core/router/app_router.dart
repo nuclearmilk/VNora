@@ -187,7 +187,17 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/vns',
-        builder: (context, state) => const VnBrowsePage(),
+        builder: (context, state) {
+          final sort = state.uri.queryParameters['sort'];
+          final reverseParam = state.uri.queryParameters['reverse'];
+          final reverse = reverseParam == null
+              ? null
+              : (reverseParam == 'true' || reverseParam == '1');
+          return VnBrowsePage(
+            initialSort: sort,
+            initialReverse: reverse,
+          );
+        },
       ),
       GoRoute(
         path: '/vn/:id',
