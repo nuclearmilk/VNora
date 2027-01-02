@@ -565,11 +565,12 @@ class _HomePageState extends ConsumerState<HomePage> {
   @override
   void initState() {
     super.initState();
-    // Defer followed-producer checks so they don't compete with initial
-    // above-the-fold rendering or startup API calls.
+    // Defer followed-producer & friend activity checks so they don't compete
+    // with initial above-the-fold rendering or startup API calls.
     _followCheckTimer = Timer(const Duration(seconds: 3), () {
       if (mounted) {
         ref.read(followServiceProvider.notifier).checkForNewWorks();
+        ref.read(friendServiceProvider.notifier).syncAll(force: false);
       }
     });
   }
@@ -587,8 +588,12 @@ class _HomePageState extends ConsumerState<HomePage> {
     );
     final isAuthenticated = authSlice.$1;
     final username = authSlice.$2;
-    final unreadCount =
+    final producerUnreadCount =
         ref.watch(followServiceProvider.select((s) => s.unreadCount));
+    final friendUnreadCount = ref.watch(
+      friendServiceProvider.select((s) => s.unreadNotificationCount),
+    );
+    final unreadCount = producerUnreadCount + friendUnreadCount;
     final layoutSlice = ref.watch(
       themeNotifierProvider
           .select((s) => (s.homeModuleOrder, s.hiddenHomeModules)),
@@ -1022,50 +1027,23 @@ class _StatsCard extends ConsumerWidget {
         child: GlassCard(
           margin: const EdgeInsets.symmetric(horizontal: 12),
           padding: const EdgeInsets.all(16),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'VNDB 数据库统计',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: scheme.primary,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      '${formatStatCount(stats.vn)} 部作品',
-                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                            fontWeight: FontWeight.w800,
-                          ),
-                    ),
-                  ],
+              Text(
+                'VNDB 数据库统计',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: scheme.primary,
                 ),
               ),
-              const SizedBox(width: 12),
-              ScallopedBadge(
-                size: 62,
-                onTap: () => context.push('/random'),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.auto_awesome,
-                        size: 18, color: scheme.onPrimary),
-                    const SizedBox(height: 2),
-                    Text(
-                      '探索',
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
-                        color: scheme.onPrimary,
-                      ),
+              const SizedBox(height: 6),
+              Text(
+                '${formatStatCount(stats.vn)} 部作品',
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
                     ),
-                  ],
-                ),
               ),
             ],
           ),

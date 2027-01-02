@@ -150,6 +150,7 @@ class TagEndpoint extends BaseEndpoint<Tag> {
     int page = 1,
     int results = 50,
     String sort = 'name',
+    bool reverse = false,
     String? category,
     CancelToken? cancelToken,
   }) {
@@ -158,6 +159,7 @@ class TagEndpoint extends BaseEndpoint<Tag> {
       filters: filters,
       fields: listFields,
       sort: sort,
+      reverse: reverse,
       results: results,
       page: page,
       cancelToken: cancelToken,

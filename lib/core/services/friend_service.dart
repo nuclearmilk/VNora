@@ -186,11 +186,105 @@ class FriendRosterSummary {
   final double? averageVote;
 }
 
+/// A notification about a new or updated public list activity from a followed friend.
+class FriendActivityNotification {
+  const FriendActivityNotification({
+    required this.id,
+    required this.friendId,
+    required this.friendName,
+    required this.vnId,
+    required this.vnTitle,
+    required this.kind,
+    this.vote,
+    this.notes,
+    this.activityAt = 0,
+    this.createdAt = 0,
+    this.read = false,
+  });
+
+  final String id;
+  final String friendId;
+  final String friendName;
+  final String vnId;
+  final String vnTitle;
+  final FriendActivityKind kind;
+
+  /// Vote on VNDB's 10-100 scale, if present.
+  final int? vote;
+
+  /// Short note excerpt, if present.
+  final String? notes;
+
+  /// Activity timestamp in Unix milliseconds (from VNDB entry lastmod/voted/added).
+  final int activityAt;
+
+  /// Detection timestamp in Unix milliseconds.
+  final int createdAt;
+  final bool read;
+
+  FriendActivityNotification copyWith({
+    String? friendName,
+    bool? read,
+  }) {
+    return FriendActivityNotification(
+      id: id,
+      friendId: friendId,
+      friendName: friendName ?? this.friendName,
+      vnId: vnId,
+      vnTitle: vnTitle,
+      kind: kind,
+      vote: vote,
+      notes: notes,
+      activityAt: activityAt,
+      createdAt: createdAt,
+      read: read ?? this.read,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'friendId': friendId,
+        'friendName': friendName,
+        'vnId': vnId,
+        'vnTitle': vnTitle,
+        'kind': kind.name,
+        if (vote != null) 'vote': vote,
+        if (notes != null && notes!.trim().isNotEmpty) 'notes': notes!.trim(),
+        'activityAt': activityAt,
+        'createdAt': createdAt,
+        'read': read,
+      };
+
+  static FriendActivityKind _parseKind(String? raw) {
+    for (final k in FriendActivityKind.values) {
+      if (k.name == raw) return k;
+    }
+    return FriendActivityKind.updated;
+  }
+
+  factory FriendActivityNotification.fromJson(Map<String, dynamic> json) {
+    return FriendActivityNotification(
+      id: json['id'] as String? ?? '',
+      friendId: json['friendId'] as String? ?? '',
+      friendName: json['friendName'] as String? ?? '',
+      vnId: json['vnId'] as String? ?? '',
+      vnTitle: json['vnTitle'] as String? ?? '',
+      kind: _parseKind(json['kind'] as String?),
+      vote: (json['vote'] as num?)?.toInt(),
+      notes: json['notes'] as String?,
+      activityAt: (json['activityAt'] as num?)?.toInt() ?? 0,
+      createdAt: (json['createdAt'] as num?)?.toInt() ?? 0,
+      read: json['read'] as bool? ?? false,
+    );
+  }
+}
+
 /// Immutable state for the lightweight friends subsystem.
 class FriendsState {
   FriendsState({
     this.friends = const [],
     this.cachedEntries = const {},
+    this.notifications = const [],
     this.syncingFriendIds = const {},
     this.isSyncingAll = false,
     this.lastSyncedAt = 0,
@@ -202,10 +296,15 @@ class FriendsState {
 
   final List<FollowedFriend> friends;
   final Map<String, List<UlistEntry>> cachedEntries;
+  final List<FriendActivityNotification> notifications;
   final Set<String> syncingFriendIds;
   final bool isSyncingAll;
   final int lastSyncedAt;
   final bool cacheLoaded;
+
+  bool get hasUnreadNotifications => notifications.any((n) => !n.read);
+  int get unreadNotificationCount =>
+      notifications.where((n) => !n.read).length;
 
   Map<String, List<FriendVnRecord>>? _vnIndex;
   Map<String, FriendRosterSummary>? _rosterSummaries;
@@ -368,6 +467,7 @@ class FriendsState {
   FriendsState copyWith({
     List<FollowedFriend>? friends,
     Map<String, List<UlistEntry>>? cachedEntries,
+    List<FriendActivityNotification>? notifications,
     Set<String>? syncingFriendIds,
     bool? isSyncingAll,
     int? lastSyncedAt,
@@ -378,6 +478,7 @@ class FriendsState {
     return FriendsState(
       friends: friends ?? this.friends,
       cachedEntries: cachedEntries ?? this.cachedEntries,
+      notifications: notifications ?? this.notifications,
       syncingFriendIds: syncingFriendIds ?? this.syncingFriendIds,
       isSyncingAll: isSyncingAll ?? this.isSyncingAll,
       lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
@@ -424,6 +525,8 @@ class FriendService extends StateNotifier<FriendsState> {
   /// so following power users stays fast and within 200 req / 5 min.
   static const int maxCachedPagesPerFriend = 5;
   static const int pageSize = 100;
+  static const int _maxNotifications = 150;
+  static const int _maxNotificationsPerFriendPerSync = 10;
 
   final Map<String, Future<bool>> _inFlightPerFriend = {};
   Future<int>? _inFlightSyncAll;
@@ -440,6 +543,8 @@ class FriendService extends StateNotifier<FriendsState> {
 
   static FriendsState _loadInitialRoster(SharedPreferences prefs) {
     final raw = SwrFileStore.readSync(AppConstants.followedFriendsKey, prefs);
+    final notifRaw =
+        SwrFileStore.readSync(AppConstants.friendNotificationsKey, prefs);
     final lastSyncedAt = prefs.getInt(AppConstants.friendsLastSyncKey) ?? 0;
     var friends = <FollowedFriend>[];
     if (raw != null && raw.isNotEmpty) {
@@ -452,8 +557,24 @@ class FriendService extends StateNotifier<FriendsState> {
             .toList();
       } catch (_) {}
     }
+    var notifications = <FriendActivityNotification>[];
+    if (notifRaw != null && notifRaw.isNotEmpty) {
+      try {
+        final list = jsonDecode(notifRaw) as List;
+        notifications = list
+            .whereType<Map>()
+            .map(
+              (e) => FriendActivityNotification.fromJson(
+                Map<String, dynamic>.from(e),
+              ),
+            )
+            .where((n) => n.id.isNotEmpty && n.vnId.isNotEmpty)
+            .toList();
+      } catch (_) {}
+    }
     return FriendsState(
       friends: friends,
+      notifications: notifications,
       lastSyncedAt: lastSyncedAt,
     );
   }
@@ -595,6 +716,171 @@ class FriendService extends StateNotifier<FriendsState> {
     } catch (_) {}
   }
 
+  Future<void> _persistNotifications() async {
+    try {
+      await SwrFileStore.writeAsync(
+        AppConstants.friendNotificationsKey,
+        jsonEncode(state.notifications.map((n) => n.toJson()).toList()),
+        _prefs,
+      );
+    } catch (_) {}
+  }
+
+  static int _stableHash(String input) {
+    var hash = 0x811c9dc5;
+    for (final unit in input.codeUnits) {
+      hash ^= unit;
+      hash = (hash * 0x01000193) & 0x7fffffff;
+    }
+    return hash;
+  }
+
+  static bool _sameLabelIds(List<UlistLabel> a, List<UlistLabel> b) {
+    if (a.length != b.length) return false;
+    final setA = {for (final l in a) l.id};
+    for (final l in b) {
+      if (!setA.contains(l.id)) return false;
+    }
+    return true;
+  }
+
+  static bool _hasMeaningfulActivityChange(UlistEntry prev, UlistEntry next) {
+    if (effectiveEntryTimestamp(next) > effectiveEntryTimestamp(prev)) {
+      return true;
+    }
+    if (next.vote != prev.vote) return true;
+    if ((next.notes ?? '').trim() != (prev.notes ?? '').trim()) return true;
+    if (!_sameLabelIds(prev.labels, next.labels)) return true;
+    if (next.started != prev.started || next.finished != prev.finished) {
+      return true;
+    }
+    return false;
+  }
+
+  static List<FriendActivityNotification> _detectActivityNotifications({
+    required FollowedFriend friend,
+    required List<UlistEntry> previous,
+    required List<UlistEntry> current,
+    required int detectedAtMs,
+  }) {
+    final prevById = <String, UlistEntry>{
+      for (final e in previous) e.id: e,
+    };
+    var prevMaxTs = 0;
+    for (final e in previous) {
+      final ts = effectiveEntryTimestamp(e);
+      if (ts > prevMaxTs) prevMaxTs = ts;
+    }
+    final atCap = previous.length >= maxCachedPagesPerFriend * pageSize;
+
+    final detected = <FriendActivityNotification>[];
+    for (final entry in current) {
+      if (entry.id.isEmpty) continue;
+      final prev = prevById[entry.id];
+      final ts = effectiveEntryTimestamp(entry);
+      if (prev == null) {
+        if (atCap && ts <= prevMaxTs) continue;
+      } else {
+        if (!_hasMeaningfulActivityChange(prev, entry)) continue;
+      }
+
+      final kind = inferActivityKind(entry);
+      final cleanNotes = entry.notes?.trim();
+      final notesSig =
+          (cleanNotes != null && cleanNotes.isNotEmpty) ? _stableHash(cleanNotes) : 0;
+      final vnTitle =
+          (entry.vn != null && entry.vn!.title.trim().isNotEmpty)
+              ? entry.vn!.title
+              : entry.id;
+      final activityAtMs = ts > 0 ? ts * 1000 : detectedAtMs;
+      final notifId =
+          'fnotif_${friend.id}_${entry.id}_${ts}_${kind.name}_${entry.vote ?? 0}_$notesSig';
+      detected.add(
+        FriendActivityNotification(
+          id: notifId,
+          friendId: friend.id,
+          friendName: friend.displayName,
+          vnId: entry.id,
+          vnTitle: vnTitle,
+          kind: kind,
+          vote: entry.vote,
+          notes: (cleanNotes != null && cleanNotes.isNotEmpty) ? cleanNotes : null,
+          activityAt: activityAtMs,
+          createdAt: detectedAtMs,
+        ),
+      );
+    }
+
+    if (detected.length > 1) {
+      detected.sort((a, b) => b.activityAt.compareTo(a.activityAt));
+    }
+    if (detected.length > _maxNotificationsPerFriendPerSync) {
+      return detected.sublist(0, _maxNotificationsPerFriendPerSync);
+    }
+    return detected;
+  }
+
+  static List<FriendActivityNotification> _mergeNotifications(
+    List<FriendActivityNotification> existing,
+    List<FriendActivityNotification> incoming,
+  ) {
+    if (incoming.isEmpty) return existing;
+    final existingIds = {for (final n in existing) n.id};
+    final toAdd =
+        incoming.where((n) => !existingIds.contains(n.id)).toList();
+    if (toAdd.isEmpty) return existing;
+    var merged = [...toAdd, ...existing]
+      ..sort((a, b) {
+        final createdCmp = b.createdAt.compareTo(a.createdAt);
+        if (createdCmp != 0) return createdCmp;
+        return b.activityAt.compareTo(a.activityAt);
+      });
+    if (merged.length > _maxNotifications) {
+      merged = merged.sublist(0, _maxNotifications);
+    }
+    return merged;
+  }
+
+  Future<void> markNotificationRead(String notificationId) async {
+    var changed = false;
+    final next = [
+      for (final n in state.notifications)
+        if (n.id == notificationId && !n.read)
+          (() {
+            changed = true;
+            return n.copyWith(read: true);
+          })()
+        else
+          n,
+    ];
+    if (!changed) return;
+    state = state.copyWith(notifications: next);
+    await _persistNotifications();
+  }
+
+  Future<void> markAllNotificationsRead() async {
+    if (state.notifications.every((n) => n.read)) return;
+    state = state.copyWith(
+      notifications:
+          state.notifications.map((n) => n.copyWith(read: true)).toList(),
+    );
+    await _persistNotifications();
+  }
+
+  Future<void> dismissNotification(String notificationId) async {
+    final next =
+        state.notifications.where((n) => n.id != notificationId).toList();
+    if (next.length == state.notifications.length) return;
+    state = state.copyWith(notifications: next);
+    await _persistNotifications();
+  }
+
+  Future<void> clearAllNotifications() async {
+    if (state.notifications.isEmpty) return;
+    state = state.copyWith(notifications: const []);
+    await _persistNotifications();
+  }
+
   Future<void> _atomicWriteFile(File file, String content) async {
     await file.parent.create(recursive: true);
     final tmp = File('${file.path}.tmp');
@@ -712,12 +998,19 @@ class FriendService extends StateNotifier<FriendsState> {
     final nextFriends = state.friends.where((f) => f.id != uid).toList();
     final nextCache = Map<String, List<UlistEntry>>.from(state.cachedEntries)
       ..remove(uid);
+    final nextNotifs =
+        state.notifications.where((n) => n.friendId != uid).toList();
+    final notifsChanged = nextNotifs.length != state.notifications.length;
     state = state.copyWith(
       friends: nextFriends,
       cachedEntries: nextCache,
+      notifications: nextNotifs,
     );
     await _persistRoster();
     await _persistSingleFriendShard(uid, null);
+    if (notifsChanged) {
+      await _persistNotifications();
+    }
   }
 
   /// Updates or clears the local nickname for a followed friend.
@@ -748,15 +1041,18 @@ class FriendService extends StateNotifier<FriendsState> {
 
     final now = DateTime.now().millisecondsSinceEpoch;
     final current = state.friends[idx];
+    final previousEntries = state.cachedEntries[uid];
+    final hadPriorBaseline =
+        current.lastSyncedAt > 0 && previousEntries != null;
     final nextLabels = labels ?? current.labels;
-    final nextEntries = entries ?? state.cachedEntries[uid];
+    final nextEntries = entries ?? previousEntries;
     final nextCount = nextEntries?.length ?? current.totalPublicCount;
     final isPrivateOrEmpty = (nextEntries != null &&
         nextEntries.isEmpty &&
         nextLabels.every((l) => l.count == 0));
 
     final updatedFriends = List<FollowedFriend>.from(state.friends);
-    updatedFriends[idx] = current.copyWith(
+    final updatedFriend = current.copyWith(
       username: (user != null && user.username.isNotEmpty)
           ? user.username
           : current.username,
@@ -767,19 +1063,39 @@ class FriendService extends StateNotifier<FriendsState> {
       isPrivateOrEmpty: isPrivateOrEmpty,
       lastSyncedAt: entries != null ? now : current.lastSyncedAt,
     );
+    updatedFriends[idx] = updatedFriend;
 
     final nextCache = Map<String, List<UlistEntry>>.from(state.cachedEntries);
+    var nextNotifs = state.notifications;
+    var notifsChanged = false;
     if (entries != null) {
       nextCache[uid] = entries;
+      if (hadPriorBaseline) {
+        final detected = _detectActivityNotifications(
+          friend: updatedFriend,
+          previous: previousEntries,
+          current: entries,
+          detectedAtMs: now,
+        );
+        final merged = _mergeNotifications(state.notifications, detected);
+        if (!identical(merged, state.notifications)) {
+          nextNotifs = merged;
+          notifsChanged = true;
+        }
+      }
     }
 
     state = state.copyWith(
       friends: updatedFriends,
       cachedEntries: nextCache,
+      notifications: nextNotifs,
     );
     await _persistRoster();
     if (entries != null) {
       await _persistSingleFriendShard(uid, entries);
+    }
+    if (notifsChanged) {
+      await _persistNotifications();
     }
   }
 
@@ -818,6 +1134,9 @@ class FriendService extends StateNotifier<FriendsState> {
     required bool persistShardNow,
     required bool rethrowThrottle,
   }) async {
+    if (!state.cacheLoaded) {
+      await ensureCacheLoaded();
+    }
     final friend = state.findFriend(uid);
     if (friend == null) return false;
 
@@ -837,6 +1156,8 @@ class FriendService extends StateNotifier<FriendsState> {
 
     try {
       final existingCached = state.cachedEntries[uid];
+      final hadPriorBaseline =
+          friend.lastSyncedAt > 0 && existingCached != null;
       final canIncremental = !force &&
           existingCached != null &&
           existingCached.isNotEmpty &&
@@ -894,7 +1215,7 @@ class FriendService extends StateNotifier<FriendsState> {
       final isPrivateOrEmpty =
           fetchedEntries.isEmpty && labels.every((l) => l.count == 0);
       final updatedFriends = List<FollowedFriend>.from(state.friends);
-      updatedFriends[idx] = updatedFriends[idx].copyWith(
+      final updatedFriend = updatedFriends[idx].copyWith(
         username: (userRecord != null && userRecord.username.isNotEmpty)
             ? userRecord.username
             : updatedFriends[idx].username,
@@ -906,19 +1227,40 @@ class FriendService extends StateNotifier<FriendsState> {
         isPrivateOrEmpty: isPrivateOrEmpty,
         lastSyncedAt: syncedAt,
       );
+      updatedFriends[idx] = updatedFriend;
 
       final nextCache = Map<String, List<UlistEntry>>.from(state.cachedEntries)
         ..[uid] = fetchedEntries;
 
+      var nextNotifs = state.notifications;
+      var notifsChanged = false;
+      if (hadPriorBaseline) {
+        final detected = _detectActivityNotifications(
+          friend: updatedFriend,
+          previous: existingCached,
+          current: fetchedEntries,
+          detectedAtMs: syncedAt,
+        );
+        final merged = _mergeNotifications(state.notifications, detected);
+        if (!identical(merged, state.notifications)) {
+          nextNotifs = merged;
+          notifsChanged = true;
+        }
+      }
+
       state = state.copyWith(
         friends: updatedFriends,
         cachedEntries: nextCache,
+        notifications: nextNotifs,
       );
       if (persistRosterNow) {
         await _persistRoster();
       }
       if (persistShardNow) {
         await _persistSingleFriendShard(uid, fetchedEntries);
+      }
+      if (notifsChanged) {
+        await _persistNotifications();
       }
       return true;
     } on VndbApiException catch (e) {
@@ -948,6 +1290,9 @@ class FriendService extends StateNotifier<FriendsState> {
   }
 
   Future<int> _doSyncAll({required bool force}) async {
+    if (!state.cacheLoaded) {
+      await ensureCacheLoaded();
+    }
     final roster = List<FollowedFriend>.from(state.friends);
     if (roster.isEmpty) return 0;
 

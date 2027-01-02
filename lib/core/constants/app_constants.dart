@@ -67,6 +67,9 @@ class AppConstants {
   /// SharedPreferences key for the last friends sync timestamp.
   static const String friendsLastSyncKey = 'vndb_friends_last_sync_at_v1';
 
+  /// SharedPreferences / file store key for friend activity notifications (JSON).
+  static const String friendNotificationsKey = 'vndb_friend_notifications_v1';
+
   /// SharedPreferences key for the browsing history (JSON array of VN ids).
   static const String browsingHistoryKey = 'vndb_browsing_history';
 
