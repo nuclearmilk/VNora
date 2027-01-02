@@ -24,6 +24,7 @@ import '../../features/producers/producer_list_page.dart';
 import '../../features/quotes/quotes_page.dart';
 import '../../features/releases/release_detail_page.dart';
 import '../../features/releases/release_list_page.dart';
+import '../../features/reviews/latest_reviews_page.dart';
 import '../../features/search/image_search_page.dart';
 import '../../features/search/search_page.dart';
 import '../../features/settings/settings_page.dart';
@@ -241,7 +242,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/releases',
-        builder: (context, state) => const ReleaseListPage(),
+        builder: (context, state) => ReleaseListPage(
+          initialUpcoming: state.uri.queryParameters['filter'] == 'upcoming',
+        ),
+      ),
+      GoRoute(
+        path: '/reviews',
+        builder: (context, state) => const LatestReviewsPage(),
       ),
       GoRoute(
         path: '/producers',

@@ -7,12 +7,16 @@ import '../../core/api/vndb_client.dart';
 import '../../core/models/release.dart';
 import '../../core/providers/endpoints_provider.dart';
 import '../../widgets/async_value_widget.dart';
+import '../../widgets/glass_surface.dart';
 import '../../widgets/release_card.dart';
 import '../../widgets/silent_pull_to_refresh.dart';
 
-/// A searchable, paginated list of all releases.
+/// A searchable, paginated list of releases using the same horizontal
+/// cover-left + info-right list card format as VN lists.
 class ReleaseListPage extends ConsumerStatefulWidget {
-  const ReleaseListPage({super.key});
+  const ReleaseListPage({super.key, this.initialUpcoming = false});
+
+  final bool initialUpcoming;
 
   @override
   ConsumerState<ReleaseListPage> createState() => _ReleaseListPageState();
@@ -22,6 +26,7 @@ class _ReleaseListPageState extends ConsumerState<ReleaseListPage> {
   final _controller = TextEditingController();
   final _scrollController = ScrollController();
   String _term = '';
+  late bool _upcoming = widget.initialUpcoming;
   int _page = 1;
   int _epoch = 0;
   CancelToken? _cancelToken;
@@ -72,9 +77,12 @@ class _ReleaseListPageState extends ConsumerState<ReleaseListPage> {
       _error = null;
     });
     try {
-      final result = await ref
-          .read(releaseEndpointProvider)
-          .search(_term, page: targetPage, cancelToken: token);
+      final result = await ref.read(releaseEndpointProvider).search(
+            _term,
+            page: targetPage,
+            upcoming: _upcoming,
+            cancelToken: token,
+          );
       if (!mounted || epoch != _epoch) return;
       setState(() {
         _items.addAll(result.results);
@@ -99,29 +107,62 @@ class _ReleaseListPageState extends ConsumerState<ReleaseListPage> {
   @override
   Widget build(BuildContext context) {
     final showFooter = _hasMore || _error != null;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
     return Scaffold(
-      appBar: AppBar(title: const Text('Releases')),
+      appBar: AppBar(title: const Text('发行版本')),
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.all(12),
-            child: TextField(
-              controller: _controller,
-              decoration: InputDecoration(
-                hintText: '搜索发售…',
-                prefixIcon: const Icon(Icons.search),
-                suffixIcon: IconButton(
-                  icon: const Icon(Icons.search),
-                  onPressed: () {
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+            child: Column(
+              children: [
+                TextField(
+                  controller: _controller,
+                  decoration: InputDecoration(
+                    hintText: '搜索发行版本…',
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: IconButton(
+                      icon: const Icon(Icons.search),
+                      onPressed: () {
+                        _term = _controller.text.trim();
+                        _fetch(reset: true);
+                      },
+                    ),
+                  ),
+                  onSubmitted: (_) {
                     _term = _controller.text.trim();
                     _fetch(reset: true);
                   },
                 ),
-              ),
-              onSubmitted: (_) {
-                _term = _controller.text.trim();
-                _fetch(reset: true);
-              },
+                if (_term.isEmpty) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      GlassChip(
+                        label: '刚刚发售',
+                        selected: !_upcoming,
+                        showCheckmark: true,
+                        onTap: () {
+                          if (!_upcoming) return;
+                          _upcoming = false;
+                          _fetch(reset: true);
+                        },
+                      ),
+                      const SizedBox(width: 8),
+                      GlassChip(
+                        label: '即将发售',
+                        selected: _upcoming,
+                        showCheckmark: true,
+                        onTap: () {
+                          if (_upcoming) return;
+                          _upcoming = true;
+                          _fetch(reset: true);
+                        },
+                      ),
+                    ],
+                  ),
+                ],
+              ],
             ),
           ),
           Expanded(
@@ -131,12 +172,12 @@ class _ReleaseListPageState extends ConsumerState<ReleaseListPage> {
                     onRetry: () => _fetch(reset: true),
                   )
                 : _fetched && _items.isEmpty && !_loading
-                    ? const Center(child: Text('未找到发售'))
+                    ? const Center(child: Text('未找到发行版本'))
                     : SilentPullToRefresh(
                         onRefresh: () => _fetch(reset: true),
                         child: ListView.builder(
                           controller: _scrollController,
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          padding: EdgeInsets.only(bottom: bottomInset + 24),
                           itemCount: _items.length + (showFooter ? 1 : 0),
                           itemBuilder: (context, i) {
                             if (i >= _items.length) {
@@ -162,12 +203,9 @@ class _ReleaseListPageState extends ConsumerState<ReleaseListPage> {
                               );
                             }
                             final r = _items[i];
-                            return Padding(
-                              padding: const EdgeInsets.only(bottom: 10),
-                              child: ReleaseCard(
-                                release: r,
-                                onTap: () => context.push('/release/${r.id}'),
-                              ),
+                            return ReleaseListCard(
+                              release: r,
+                              onTap: () => context.push('/release/${r.id}'),
                             );
                           },
                         ),

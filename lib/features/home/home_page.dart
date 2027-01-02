@@ -1399,7 +1399,7 @@ class _ReleasesSection extends ConsumerWidget {
             title: '即将发售',
             icon: Icons.upcoming_rounded,
             actionLabel: '更多',
-            onAction: () => context.push('/releases'),
+            onAction: () => context.push('/releases?filter=upcoming'),
           ),
           SizedBox(
             height: 184,
@@ -1481,7 +1481,12 @@ class _SiteLinksSection extends StatelessWidget {
       _LinkEntry('Dumps', Icons.storage_outlined, AppLinks.dumps),
       _LinkEntry('数据库讨论', Icons.dns_outlined, AppLinks.dbDiscussions),
       _LinkEntry('VN 讨论', Icons.book_online_outlined, AppLinks.vnDiscussions),
-      _LinkEntry('最新评测', Icons.rate_review_outlined, AppLinks.reviews),
+      _LinkEntry(
+        '最新评测',
+        Icons.rate_review_outlined,
+        AppLinks.reviews,
+        nativeRoute: '/reviews',
+      ),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1495,7 +1500,9 @@ class _SiteLinksSection extends StatelessWidget {
                   leading: Icon(e.icon, size: 20),
                   title: Text(e.label, style: const TextStyle(fontSize: 14)),
                   trailing: const Icon(Icons.chevron_right_rounded, size: 20),
-                  onTap: () => openWebView(context, e.url, title: e.label),
+                  onTap: () => e.nativeRoute != null
+                      ? context.push(e.nativeRoute!)
+                      : openWebView(context, e.url, title: e.label),
                 ),
               )
               .toList(),
@@ -1506,10 +1513,11 @@ class _SiteLinksSection extends StatelessWidget {
 }
 
 class _LinkEntry {
-  const _LinkEntry(this.label, this.icon, this.url);
+  const _LinkEntry(this.label, this.icon, this.url, {this.nativeRoute});
   final String label;
   final IconData icon;
   final String url;
+  final String? nativeRoute;
 }
 
 class _UserMenuSection extends ConsumerWidget {
