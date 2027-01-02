@@ -1279,12 +1279,50 @@ class _DescriptionSectionState extends ConsumerState<_DescriptionSection> {
   String? _sourceLabel;
   bool _translating = false;
   bool _showTranslated = false;
+  bool _autoAttempted = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleAutoTranslateIfEnabled();
+  }
+
+  @override
+  void didUpdateWidget(_DescriptionSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.vnId != widget.vnId ||
+        oldWidget.description != widget.description) {
+      _cancelToken?.cancel();
+      _cancelToken = null;
+      _translated = null;
+      _humanTranslated = false;
+      _sourceLabel = null;
+      _translating = false;
+      _showTranslated = false;
+      _autoAttempted = false;
+      _error = null;
+      _scheduleAutoTranslateIfEnabled();
+    }
+  }
 
   @override
   void dispose() {
     _cancelToken?.cancel();
     super.dispose();
+  }
+
+  void _scheduleAutoTranslateIfEnabled() {
+    final desc = widget.description;
+    if (_autoAttempted || desc == null || desc.trim().isEmpty) return;
+    if (!ref.read(autoTranslateEnabledProvider)) return;
+    _autoAttempted = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (!ref.read(autoTranslateEnabledProvider)) return;
+      if (_translated != null || _translating) return;
+      _translate();
+    });
   }
 
   Future<void> _translate() async {
@@ -1333,6 +1371,22 @@ class _DescriptionSectionState extends ConsumerState<_DescriptionSection> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<bool>(
+      autoTranslateEnabledProvider,
+      (prev, next) {
+        if (next && prev != true) {
+          if (_translated != null) {
+            if (!_showTranslated) {
+              setState(() => _showTranslated = true);
+            }
+          } else if (!_translating && !_autoAttempted) {
+            _autoAttempted = true;
+            _translate();
+          }
+        }
+      },
+    );
+
     final desc = widget.description ?? '暂无简介';
     final hasDescription = widget.description != null &&
         widget.description!.isNotEmpty;
@@ -1361,6 +1415,7 @@ class _DescriptionSectionState extends ConsumerState<_DescriptionSection> {
                   translating: _translating,
                   showingTranslated: _showTranslated && _translated != null,
                   onTap: () {
+                    _autoAttempted = true;
                     if (_showTranslated && _translated != null) {
                       setState(() => _showTranslated = false);
                     } else if (_translated != null) {

@@ -13,6 +13,7 @@ import '../../core/providers/theme_provider.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/section_header.dart';
+import '../../widgets/translatable_description_section.dart';
 import '../../widgets/vn_card.dart';
 import '../../widgets/vn_card_grid.dart';
 
@@ -156,12 +157,21 @@ class _TagBodyState extends ConsumerState<_TagBody> {
                   ],
                 ),
                 const SizedBox(height: 12),
-                const SectionHeader(
-                  title: '描述',
-                  icon: Icons.description,
-                  padding: EdgeInsets.zero,
-                ),
-                Text(widget.tag.description ?? '暂无描述'),
+                if (widget.tag.description != null &&
+                    widget.tag.description!.trim().isNotEmpty)
+                  TranslatableDescriptionSection(
+                    title: '描述',
+                    icon: Icons.description,
+                    text: widget.tag.description!,
+                  )
+                else ...[
+                  const SectionHeader(
+                    title: '描述',
+                    icon: Icons.description,
+                    padding: EdgeInsets.zero,
+                  ),
+                  const Text('暂无描述'),
+                ],
                 const SectionHeader(title: '相关 VN', icon: Icons.book),
               ],
             ),

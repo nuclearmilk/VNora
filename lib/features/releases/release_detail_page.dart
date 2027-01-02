@@ -9,6 +9,7 @@ import '../../core/providers/endpoints_provider.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/section_header.dart';
+import '../../widgets/translatable_description_section.dart';
 
 final _releaseProvider =
     FutureProvider.autoDispose.family<Release, String>((ref, id) {
@@ -87,10 +88,13 @@ class _ReleaseBody extends StatelessWidget {
         if (release.media.isNotEmpty)
           _KV('介质',
               release.media.map((m) => m.qty > 0 ? '${m.qty}× ${m.medium}' : m.medium).join(', ')),
-        if (release.notes != null) ...[
+        if (release.notes != null && release.notes!.trim().isNotEmpty) ...[
           const SizedBox(height: 12),
-          const SectionHeader(title: '备注', icon: Icons.notes, padding: EdgeInsets.zero),
-          Text(release.notes!),
+          TranslatableDescriptionSection(
+            title: '备注',
+            icon: Icons.notes,
+            text: release.notes!,
+          ),
         ],
         if (release.languages.isNotEmpty) ...[
           const SizedBox(height: 12),

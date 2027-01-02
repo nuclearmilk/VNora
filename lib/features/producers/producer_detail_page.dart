@@ -13,9 +13,9 @@ import '../../core/services/follow_service.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/section_header.dart';
+import '../../widgets/translatable_description_section.dart';
 import '../../widgets/vn_card.dart';
 import '../../widgets/vn_card_grid.dart';
-import '../../widgets/vndb_rich_text.dart';
 
 final _producerProvider =
     FutureProvider.autoDispose.family<Producer, String>((ref, id) {
@@ -205,19 +205,13 @@ class _ProducerBodyState extends ConsumerState<_ProducerBody> {
                   scrollPhysics: const NeverScrollableScrollPhysics(),
                 ),
               ],
-              if (producer.description != null) ...[
+              if (producer.description != null &&
+                  producer.description!.trim().isNotEmpty) ...[
                 const SizedBox(height: 12),
-                const SectionHeader(
+                TranslatableDescriptionSection(
                   title: '简介',
                   icon: Icons.description,
-                  padding: EdgeInsets.zero,
-                ),
-                VndbRichText(
                   text: producer.description!,
-                  style: Theme.of(context)
-                      .textTheme
-                      .bodyMedium
-                      ?.copyWith(height: 1.55),
                 ),
               ],
               const SizedBox(height: 12),

@@ -12,6 +12,7 @@ import '../../core/providers/endpoints_provider.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/section_header.dart';
+import '../../widgets/translatable_description_section.dart';
 
 final _staffProvider =
     FutureProvider.autoDispose.family<Staff, String>((ref, id) {
@@ -191,17 +192,13 @@ class _StaffBody extends ConsumerWidget {
                     ),
                 ],
                 if (staff.description != null &&
-                    staff.description!.isNotEmpty) ...[
+                    staff.description!.trim().isNotEmpty) ...[
                   const SizedBox(height: 16),
-                  const SectionHeader(
+                  TranslatableDescriptionSection(
                     title: '简介',
                     icon: Icons.description_outlined,
-                    padding: EdgeInsets.zero,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    staff.description!,
-                    style: Theme.of(context).textTheme.bodyMedium,
+                    text: staff.description!,
+                    headerSpacing: 6,
                   ),
                 ],
                 if (vnCount > 0) ...[

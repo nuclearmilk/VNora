@@ -1386,6 +1386,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   theme.translationEngine,
                 ),
               ),
+              SwitchListTile(
+                secondary: const Icon(Icons.auto_awesome_outlined),
+                title: const Text('默认翻译'),
+                subtitle: const Text(
+                  '开启后自动翻译作品/角色/制作方/人员简介、标签描述及用户评论（可随时切回原文）',
+                  style: TextStyle(fontSize: 11),
+                ),
+                value: theme.autoTranslate,
+                onChanged: (v) => ref
+                    .read(themeNotifierProvider.notifier)
+                    .setAutoTranslate(v),
+              ),
             ],
           ),
           _SectionTitle(l10n.tr('webViewLogin'), icon: Icons.public_outlined),
