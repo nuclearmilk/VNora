@@ -18,6 +18,7 @@ import 'package:vnora/core/providers/theme_provider.dart';
 import 'package:vnora/core/services/translation_service.dart';
 import 'package:vnora/core/services/vndb_web_data_service.dart';
 import 'package:vnora/core/theme/app_theme.dart';
+import 'package:vnora/core/theme/title_resolver.dart';
 import 'package:vnora/features/releases/release_list_page.dart';
 import 'package:vnora/features/reviews/latest_reviews_page.dart';
 import 'package:vnora/features/vn_browse/vn_browse_page.dart';
@@ -342,6 +343,142 @@ void main() {
       expect(vnEndpoint.calls.first.reverse, isTrue);
       expect(find.text('Pentastory: Snow Burn'), findsOneWidget);
       expect(find.text('添加日期 (ID)'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('TitleResolver release & original title display', () {
+    test(
+        'resolveRelease & secondaryRelease respect romanized/japanese/chinese and fall back to linked VN titles',
+        () {
+      final jpRelease = Release.fromJson({
+        'id': 'r173213',
+        'title': 'Mekakare Demo',
+        'alttitle': '目隠彼-メカカレ- 体験版',
+        'languages': [
+          {'lang': 'ja', 'main': true, 'title': '目隠彼-メカカレ- 体験版'},
+        ],
+      });
+      expect(
+        TitleResolver.resolveRelease(jpRelease, TitleDisplayMode.japanese),
+        '目隠彼-メカカレ- 体験版',
+      );
+      expect(
+        TitleResolver.secondaryRelease(jpRelease, TitleDisplayMode.japanese),
+        'Mekakare Demo',
+      );
+      expect(
+        TitleResolver.resolveRelease(jpRelease, TitleDisplayMode.chinese),
+        '目隠彼-メカカレ- 体験版',
+      );
+      expect(
+        TitleResolver.resolveRelease(jpRelease, TitleDisplayMode.romanized),
+        'Mekakare Demo',
+      );
+
+      // Localized English release with null alttitle -> resolves linked VN's original/Chinese title.
+      final enPatchRelease = Release.fromJson({
+        'id': 'r175260',
+        'title': 'Higurashi no Naku Koro ni Sui',
+        'alttitle': null,
+        'languages': [
+          {'lang': 'en', 'main': true, 'title': 'Higurashi no Naku Koro ni Sui'},
+        ],
+        'vns': [
+          {
+            'id': 'v67',
+            'title': 'Higurashi no Naku Koro ni',
+            'alttitle': 'ひぐらしのなく頃に',
+            'titles': [
+              {'lang': 'ja', 'main': true, 'title': 'ひぐらしのなく頃に'},
+              {'lang': 'zh-Hans', 'main': false, 'title': '寒蝉鸣泣之时 出题篇'},
+            ],
+          },
+        ],
+      });
+      expect(
+        TitleResolver.resolveRelease(enPatchRelease, TitleDisplayMode.japanese),
+        'ひぐらしのなく頃に',
+      );
+      expect(
+        TitleResolver.secondaryRelease(
+          enPatchRelease,
+          TitleDisplayMode.japanese,
+        ),
+        'Higurashi no Naku Koro ni Sui',
+      );
+      expect(
+        TitleResolver.resolveRelease(enPatchRelease, TitleDisplayMode.chinese),
+        '寒蝉鸣泣之时 出题篇',
+      );
+
+      // English-original release -> no duplicate subtitle.
+      final enOrigRelease = Release.fromJson({
+        'id': 'r174577',
+        'title': 'Love Love Netanyahu',
+        'alttitle': null,
+        'vns': [
+          {
+            'id': 'v72156',
+            'title': 'Love Love Netanyahu',
+            'alttitle': null,
+            'titles': [
+              {'lang': 'en', 'main': true, 'title': 'Love Love Netanyahu'},
+            ],
+          },
+        ],
+      });
+      expect(
+        TitleResolver.resolveRelease(enOrigRelease, TitleDisplayMode.japanese),
+        'Love Love Netanyahu',
+      );
+      expect(
+        TitleResolver.secondaryRelease(
+          enOrigRelease,
+          TitleDisplayMode.japanese,
+        ),
+        isNull,
+      );
+    });
+
+    testWidgets(
+        'ReleaseListCard and ReleaseCard render original title when titleDisplay is japanese',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'theme_title_display': 'japanese',
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final release = Release.fromJson({
+        'id': 'r173213',
+        'title': 'Mekakare Demo',
+        'alttitle': '目隠彼-メカカレ- 体験版',
+        'released': '2027-01-03',
+        'platforms': ['win'],
+        'official': true,
+      });
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+          child: MaterialApp(
+            theme: AppTheme.light(seedColor: const Color(0xFF3B82F6)),
+            home: Scaffold(
+              body: Column(
+                children: [
+                  SizedBox(width: 162, child: ReleaseCard(release: release)),
+                  ReleaseListCard(release: release),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Both ReleaseCard and ReleaseListCard display the original title.
+      expect(find.text('目隠彼-メカカレ- 体験版'), findsNWidgets(2));
+      // ReleaseListCard keeps the romanized title as subtitle.
+      expect(find.text('Mekakare Demo'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

@@ -1,5 +1,6 @@
 import 'ext_link.dart';
 import 'image_ref.dart';
+import 'vn.dart';
 
 /// A release entry.
 class Release {
@@ -183,18 +184,26 @@ class ReleaseVn {
     this.rtype = '',
     this.id = '',
     this.title = '',
+    this.alttitle,
+    this.titles = const [],
     this.image,
   });
 
   final String rtype;
   final String id;
   final String title;
+  final String? alttitle;
+  final List<VnTitle> titles;
   final ImageRef? image;
 
   factory ReleaseVn.fromJson(Map<String, dynamic> json) => ReleaseVn(
         rtype: json['rtype'] as String? ?? '',
         id: json['id'] as String? ?? '',
         title: json['title'] as String? ?? '',
+        alttitle: json['alttitle'] as String?,
+        titles: (json['titles'] as List? ?? [])
+            .map((e) => VnTitle.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList(),
         image: json['image'] is Map<String, dynamic>
             ? ImageRef.fromJson(json['image'] as Map<String, dynamic>)
             : (json['image'] is Map

@@ -11,10 +11,11 @@ class CharacterEndpoint extends BaseEndpoint<Character> {
 
   static const String listFields =
       'name, original, image{id,url,sexual,violence},'
-      'vns{role,id,title}';
+      'vns{role,id,title,alttitle,titles{lang,title,main}}';
 
   /// Minimal fields for staff detail voiced-characters section.
-  static const String seiyuuListFields = 'name, original, vns{id,title}';
+  static const String seiyuuListFields =
+      'name, original, vns{id,title,alttitle,titles{lang,title,main}}';
 
   /// Minimal fields for trait detail character listing (only name/original rendered).
   static const String traitListFields = 'name, original';
@@ -26,7 +27,7 @@ class CharacterEndpoint extends BaseEndpoint<Character> {
   static const String detailFields =
       'name, original, aliases, description, image{id,url,dims,sexual,violence},'
       'blood_type, height, weight, bust, waist, hips, cup, age, birthday, sex, gender,'
-      'vns{spoiler,role,id,title,release{id,title}},'
+      'vns{spoiler,role,id,title,alttitle,titles{lang,title,main},release{id,title}},'
       'traits{id,name,spoiler,lie,group_id,group_name,sexual}';
 
   @override

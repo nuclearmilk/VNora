@@ -6,18 +6,22 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api/endpoints/character_endpoint.dart';
+import '../../core/api/endpoints/release_endpoint.dart';
 import '../../core/api/endpoints/vn_endpoint.dart';
 import '../../core/api/vndb_filter_helpers.dart';
 import '../../core/i18n/vndb_zh.dart';
 import '../../core/l10n/app_localizations.dart';
+import '../../core/models/release.dart';
 import '../../core/models/tag.dart';
 import '../../core/models/trait.dart';
 import '../../core/models/vn.dart';
 import '../../core/providers/endpoints_provider.dart';
 import '../../core/providers/theme_provider.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/title_resolver.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
+import '../../widgets/release_card.dart';
 import '../../widgets/vn_card.dart';
 import '../../widgets/vn_card_grid.dart';
 
@@ -546,8 +550,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       case SearchTarget.release:
         return ref.read(releaseEndpointProvider).query(
               filters: filters,
-              fields:
-                  'title, alttitle, released, platforms, official, freeware',
+              fields: ReleaseEndpoint.listFields,
               sort: 'searchrank',
               results: 20,
               page: page,
@@ -1355,7 +1358,15 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           title: item.name ?? '',
           subtitle: [
             if (item.original != null) item.original,
-            if (item.vns != null && item.vns.isNotEmpty) item.vns.first.title,
+            if (item.vns != null && item.vns.isNotEmpty)
+              TitleResolver.resolveTitles(
+                title: item.vns.first.title as String? ?? '',
+                alttitle: item.vns.first.alttitle as String?,
+                titles: (item.vns.first.titles as List<VnTitle>?) ?? const [],
+                mode: ref.watch(
+                  themeNotifierProvider.select((s) => s.titleDisplay),
+                ),
+              ),
           ].join(' · '),
           onTap: () => context.push('/character/${item.id}'),
         );
@@ -1385,16 +1396,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           onTap: () => context.push('/staff/${item.id}'),
         );
       case SearchTarget.release:
-        return _GenericResultTile(
-          leading: const CircleAvatar(child: Icon(Icons.album)),
-          title: item.title ?? '',
-          subtitle: [
-            if (item.released != null) item.released,
-            if (item.platforms != null && item.platforms.isNotEmpty)
-              item.platforms.join(', '),
-            if (item.official == true) 'Official' else 'Unofficial',
-          ].join(' · '),
-          onTap: () => context.push('/release/${item.id}'),
+        final release = item as Release;
+        return ReleaseListCard(
+          release: release,
+          onTap: () => context.push('/release/${release.id}'),
         );
       case SearchTarget.tag:
         final tag = item as Tag;

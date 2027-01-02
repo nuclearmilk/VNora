@@ -1,4 +1,5 @@
 import 'image_ref.dart';
+import 'vn.dart';
 
 /// A character entry.
 class Character {
@@ -100,6 +101,8 @@ class CharacterVn {
     this.role = '',
     this.id = '',
     this.title = '',
+    this.alttitle,
+    this.titles = const [],
     this.release,
     this.voiceActors = const [],
   });
@@ -108,6 +111,8 @@ class CharacterVn {
   final String role;
   final String id;
   final String title;
+  final String? alttitle;
+  final List<VnTitle> titles;
   final CharacterVnRelease? release;
   final List<CharacterVoiceActor> voiceActors;
 
@@ -116,6 +121,10 @@ class CharacterVn {
         role: json['role'] as String? ?? '',
         id: json['id'] as String? ?? '',
         title: json['title'] as String? ?? '',
+        alttitle: json['alttitle'] as String?,
+        titles: (json['titles'] as List? ?? [])
+            .map((e) => VnTitle.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList(),
         release: json['release'] == null
             ? null
             : CharacterVnRelease.fromJson(

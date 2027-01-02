@@ -10,23 +10,23 @@ class ReleaseEndpoint extends BaseEndpoint<Release> {
   ReleaseEndpoint(super.client);
 
   static const String listFields =
-      'title, alttitle, released, platforms, languages{lang}, official, freeware, patch, '
+      'title, alttitle, released, platforms, languages{lang,title,main}, official, freeware, patch, '
       'images{id,url,thumbnail,type,sexual,violence}, '
-      'vns{id,title,rtype,image{id,url,thumbnail,sexual,violence}}';
+      'vns{id,title,alttitle,titles{lang,title,main},rtype,image{id,url,thumbnail,sexual,violence}}';
 
   /// Lightweight fields used by home release carousels.
   static const String homeFields =
-      'title, released, platforms, official, '
+      'title, alttitle, released, platforms, languages{lang,title,main}, official, '
       'images{id,url,thumbnail,type,sexual,violence}, '
-      'vns{id,title,rtype,image{id,url,thumbnail,sexual,violence}}';
+      'vns{id,title,alttitle,titles{lang,title,main},rtype,image{id,url,thumbnail,sexual,violence}}';
 
   /// Lightweight fields used by the VN detail page releases tab & publisher row.
   static const String vnListFields =
-      'title, released, platforms, official, languages{lang}, producers{id,name,publisher}';
+      'title, alttitle, released, platforms, official, languages{lang,title,main}, producers{id,name,publisher}';
 
   static const String detailFields =
       'title, alttitle, languages{lang,title,latin,mtl,main}, platforms,'
-      'media{medium,qty}, vns{rtype,id,title,image{id,url,thumbnail,sexual,violence}}, '
+      'media{medium,qty}, vns{rtype,id,title,alttitle,titles{lang,title,main},image{id,url,thumbnail,sexual,violence}}, '
       'producers{id,name,original,developer,publisher,type},'
       'images{id,url,thumbnail,dims,type,sexual,violence}, released, minage, patch, freeware,'
       'uncensored, official, has_ero, resolution, engine, voiced, notes, gtin, catalog,'

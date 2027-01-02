@@ -5,18 +5,28 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/models/release.dart';
 import '../core/providers/theme_provider.dart';
 import '../core/theme/app_theme.dart';
+import '../core/theme/title_resolver.dart';
 import 'glass_surface.dart';
 import 'vndb_icons.dart';
 
 /// A compact vertical frosted-glass card for a release entry in home carousels.
-class ReleaseCard extends StatelessWidget {
+class ReleaseCard extends ConsumerWidget {
   const ReleaseCard({super.key, required this.release, this.onTap});
 
   final Release release;
   final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    TitleDisplayMode titleMode = TitleDisplayMode.romanized;
+    try {
+      titleMode = ref.watch(
+        themeNotifierProvider.select((s) => s.titleDisplay),
+      );
+    } catch (_) {
+      // Fallback safely in isolated widget tests without SharedPreferences override.
+    }
+    final displayTitle = TitleResolver.resolveRelease(release, titleMode);
     final img = release.coverUrl;
     final glass = AppGlassTheme.of(context);
     final scheme = Theme.of(context).colorScheme;
@@ -62,7 +72,7 @@ class ReleaseCard extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  release.title,
+                  displayTitle,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
@@ -120,17 +130,20 @@ class ReleaseListCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    TitleDisplayMode titleMode = TitleDisplayMode.romanized;
     bool hideLangPlat = true;
     double coverScale = 1.0;
     try {
       final prefs = ref.watch(
         themeNotifierProvider.select(
           (s) => (
+            titleDisplay: s.titleDisplay,
             hideListLangPlat: s.hideListLangPlat,
             effectiveCoverScale: s.effectiveCoverScale,
           ),
         ),
       );
+      titleMode = prefs.titleDisplay;
       hideLangPlat = prefs.hideListLangPlat;
       coverScale = prefs.effectiveCoverScale;
     } catch (_) {
@@ -144,7 +157,8 @@ class ReleaseListCard extends ConsumerWidget {
       for (final l in release.languages)
         if (l.lang.isNotEmpty) l.lang,
     ];
-    final secondaryTitle = _resolveSecondaryTitle(release);
+    final primaryTitle = TitleResolver.resolveRelease(release, titleMode);
+    final secondaryTitle = TitleResolver.secondaryRelease(release, titleMode);
 
     return GlassCard(
       margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -169,7 +183,7 @@ class ReleaseListCard extends ConsumerWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        release.title,
+                        primaryTitle,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.titleSmall?.copyWith(
@@ -258,16 +272,6 @@ class ReleaseListCard extends ConsumerWidget {
         ],
       ),
     );
-  }
-
-  String? _resolveSecondaryTitle(Release r) {
-    final alt = r.alttitle?.trim();
-    if (alt != null && alt.isNotEmpty && alt != r.title) return alt;
-    if (r.vns.isNotEmpty) {
-      final vnTitle = r.vns.first.title.trim();
-      if (vnTitle.isNotEmpty && vnTitle != r.title) return vnTitle;
-    }
-    return null;
   }
 }
 

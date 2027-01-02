@@ -20,6 +20,7 @@ import '../../core/router/app_router.dart';
 import '../../core/services/follow_service.dart';
 import '../../core/services/friend_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/title_resolver.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/release_card.dart';
@@ -1269,13 +1270,17 @@ class _BirthdayCard extends StatelessWidget {
   }
 }
 
-class _VnCompactCard extends StatelessWidget {
+class _VnCompactCard extends ConsumerWidget {
   const _VnCompactCard({required this.vn, this.onTap});
   final Vn vn;
   final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final titleMode = ref.watch(
+      themeNotifierProvider.select((s) => s.titleDisplay),
+    );
+    final displayTitle = TitleResolver.resolve(vn, titleMode);
     final img = vn.image?.thumbnail ?? vn.image?.url;
     final fallbackBg =
         Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.5);
@@ -1342,7 +1347,7 @@ class _VnCompactCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  vn.title,
+                  displayTitle,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(

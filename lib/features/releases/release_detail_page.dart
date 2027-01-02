@@ -6,6 +6,8 @@ import 'package:go_router/go_router.dart';
 import '../../core/models/release.dart';
 import '../../core/providers/cache_utils.dart';
 import '../../core/providers/endpoints_provider.dart';
+import '../../core/providers/theme_provider.dart';
+import '../../core/theme/title_resolver.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/nsf_image.dart';
@@ -42,12 +44,17 @@ class ReleaseDetailPage extends ConsumerWidget {
   }
 }
 
-class _ReleaseBody extends StatelessWidget {
+class _ReleaseBody extends ConsumerWidget {
   const _ReleaseBody({required this.release});
   final Release release;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final titleMode = ref.watch(
+      themeNotifierProvider.select((s) => s.titleDisplay),
+    );
+    final primaryTitle = TitleResolver.resolveRelease(release, titleMode);
+    final secondaryTitle = TitleResolver.secondaryRelease(release, titleMode);
     final cover = release.primaryImage;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final fallbackBg = Theme.of(context).colorScheme.surfaceContainerHighest;
@@ -90,18 +97,16 @@ class _ReleaseBody extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      release.title,
+                      primaryTitle,
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
                             fontWeight: FontWeight.w800,
                             height: 1.25,
                           ),
                     ),
-                    if (release.alttitle != null &&
-                        release.alttitle!.trim().isNotEmpty &&
-                        release.alttitle != release.title) ...[
+                    if (secondaryTitle != null) ...[
                       const SizedBox(height: 4),
                       Text(
-                        release.alttitle!,
+                        secondaryTitle,
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],
@@ -254,7 +259,14 @@ class _ReleaseBody extends StatelessWidget {
                   ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
-                    title: Text(v.title),
+                    title: Text(
+                      TitleResolver.resolveTitles(
+                        title: v.title,
+                        alttitle: v.alttitle,
+                        titles: v.titles,
+                        mode: titleMode,
+                      ),
+                    ),
                     subtitle: Text(v.rtype),
                     trailing: const Icon(Icons.chevron_right_rounded, size: 18),
                     onTap: () => context.push('/vn/${v.id}'),

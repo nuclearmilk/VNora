@@ -27,8 +27,8 @@ class AppConstants {
   /// SWR cache keys for home & user labels.
   static const String cacheHomeStatsKey = 'cache_home_stats_v1';
   static const String cacheHomeRecentKey = 'cache_home_recent_v1';
-  static const String cacheHomeUpcomingKey = 'cache_home_upcoming_v2';
-  static const String cacheHomeJustReleasedKey = 'cache_home_just_released_v2';
+  static const String cacheHomeUpcomingKey = 'cache_home_upcoming_v3';
+  static const String cacheHomeJustReleasedKey = 'cache_home_just_released_v3';
   static const String cacheTodayBirthdaysKey = 'cache_today_birthdays_v1';
   static const String cacheTodayBirthdaysDateKey = 'cache_today_birthdays_date_v1';
   static const String cacheRecommendationsPrefix = 'cache_home_recs_v1_';

@@ -5,6 +5,8 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/models/quote.dart';
 import '../../core/providers/endpoints_provider.dart';
+import '../../core/providers/theme_provider.dart';
+import '../../core/theme/title_resolver.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
 
@@ -42,12 +44,15 @@ final _randomQuoteProvider = FutureProvider.autoDispose<Quote>((ref) {
   return ref.watch(quoteEndpointProvider).random(cancelToken: token);
 });
 
-class _QuoteCard extends StatelessWidget {
+class _QuoteCard extends ConsumerWidget {
   const _QuoteCard({required this.quote});
   final Quote quote;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final titleMode = ref.watch(
+      themeNotifierProvider.select((s) => s.titleDisplay),
+    );
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(20),
@@ -87,7 +92,12 @@ class _QuoteCard extends StatelessWidget {
                       ),
                     if (quote.vn != null)
                       GlassChip(
-                        label: quote.vn!.title,
+                        label: TitleResolver.resolveTitles(
+                          title: quote.vn!.title,
+                          alttitle: quote.vn!.alttitle,
+                          titles: quote.vn!.titles,
+                          mode: titleMode,
+                        ),
                         onTap: () => context.push('/vn/${quote.vn!.id}'),
                       ),
                   ],

@@ -9,6 +9,8 @@ import '../../core/models/staff.dart';
 import '../../core/providers/cache_utils.dart';
 import '../../core/providers/detail_providers.dart';
 import '../../core/providers/endpoints_provider.dart';
+import '../../core/providers/theme_provider.dart';
+import '../../core/theme/title_resolver.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/section_header.dart';
@@ -312,7 +314,21 @@ class _StaffBody extends ConsumerWidget {
                           ? character.original!
                           : character.name,
                     ),
-                    subtitle: Text(character.vns.map((v) => v.title).join('、')),
+                    subtitle: Text(
+                      character.vns
+                          .map(
+                            (v) => TitleResolver.resolveTitles(
+                              title: v.title,
+                              alttitle: v.alttitle,
+                              titles: v.titles,
+                              mode: ref.watch(
+                                themeNotifierProvider
+                                    .select((s) => s.titleDisplay),
+                              ),
+                            ),
+                          )
+                          .join('、'),
+                    ),
                     trailing: const Icon(Icons.chevron_right, size: 18),
                     onTap: () => context.push('/character/${character.id}'),
                   );

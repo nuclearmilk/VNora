@@ -9,6 +9,7 @@ import '../../core/router/app_router.dart';
 import '../../core/services/translation_service.dart';
 import '../../core/services/vndb_web_data_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/title_resolver.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/silent_pull_to_refresh.dart';
@@ -268,11 +269,21 @@ class _LatestReviewsPageState extends ConsumerState<LatestReviewsPage> {
   }
 
   Widget _buildReviewRow(BuildContext context, SiteReviewEntry entry) {
+    final titleMode = ref.watch(
+      themeNotifierProvider.select((s) => s.titleDisplay),
+    );
+    final primaryTitle = TitleResolver.resolveSimple(
+      entry.vnTitle,
+      entry.vnOriginalTitle,
+      titleMode,
+    );
+    final secondaryTitle = TitleResolver.secondarySimple(
+      entry.vnTitle,
+      entry.vnOriginalTitle,
+      titleMode,
+    );
     final glass = AppGlassTheme.of(context);
     final scheme = Theme.of(context).colorScheme;
-    final hasAlt = entry.vnOriginalTitle != null &&
-        entry.vnOriginalTitle!.trim().isNotEmpty &&
-        entry.vnOriginalTitle != entry.vnTitle;
 
     return GlassCard(
       margin: const EdgeInsets.only(bottom: 10),
@@ -342,7 +353,7 @@ class _LatestReviewsPageState extends ConsumerState<LatestReviewsPage> {
           ),
           const SizedBox(height: 8),
           Text(
-            entry.vnTitle,
+            primaryTitle,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: Theme.of(context).textTheme.titleSmall?.copyWith(
@@ -350,10 +361,10 @@ class _LatestReviewsPageState extends ConsumerState<LatestReviewsPage> {
                   height: 1.3,
                 ),
           ),
-          if (hasAlt) ...[
+          if (secondaryTitle != null) ...[
             const SizedBox(height: 2),
             Text(
-              entry.vnOriginalTitle!,
+              secondaryTitle,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.bodySmall,
@@ -528,6 +539,14 @@ class _SiteFullReviewSheetState extends ConsumerState<_SiteFullReviewSheet> {
       });
     }
 
+    final titleMode = ref.watch(
+      themeNotifierProvider.select((s) => s.titleDisplay),
+    );
+    final displayVnTitle = TitleResolver.resolveSimple(
+      widget.entry.vnTitle,
+      widget.entry.vnOriginalTitle,
+      titleMode,
+    );
     final scheme = Theme.of(context).colorScheme;
     final glass = AppGlassTheme.of(context);
 
@@ -562,7 +581,7 @@ class _SiteFullReviewSheetState extends ConsumerState<_SiteFullReviewSheet> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            widget.entry.vnTitle,
+                            displayVnTitle,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(

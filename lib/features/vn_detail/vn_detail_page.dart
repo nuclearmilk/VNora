@@ -916,8 +916,17 @@ class _OverviewTabState extends ConsumerState<_OverviewTab>
               for (final r in vn.relations)
                 ListTile(
                   dense: true,
-                  title: Text(r.title,
-                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                  title: Text(
+                    TitleResolver.resolveTitles(
+                      title: r.title,
+                      alttitle: r.alttitle,
+                      titles: r.titles,
+                      mode: ref.watch(
+                        themeNotifierProvider.select((s) => s.titleDisplay),
+                      ),
+                    ),
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
                   subtitle: Text(r.relation +
                       (r.released != null ? ' · ${r.released}' : '')),
                   trailing: const Icon(Icons.chevron_right_rounded, size: 18),
@@ -1749,16 +1758,18 @@ class _CharacterTile extends StatelessWidget {
   }
 }
 
-class _ReleaseGroupsListView extends StatefulWidget {
+class _ReleaseGroupsListView extends ConsumerStatefulWidget {
   const _ReleaseGroupsListView({required this.vnId, required this.releases});
   final String vnId;
   final List<Release> releases;
 
   @override
-  State<_ReleaseGroupsListView> createState() => _ReleaseGroupsListViewState();
+  ConsumerState<_ReleaseGroupsListView> createState() =>
+      _ReleaseGroupsListViewState();
 }
 
-class _ReleaseGroupsListViewState extends State<_ReleaseGroupsListView> {
+class _ReleaseGroupsListViewState
+    extends ConsumerState<_ReleaseGroupsListView> {
   late List<({String lang, List<Release> items})> _groups;
 
   @override
@@ -1796,6 +1807,9 @@ class _ReleaseGroupsListViewState extends State<_ReleaseGroupsListView> {
 
   @override
   Widget build(BuildContext context) {
+    final titleMode = ref.watch(
+      themeNotifierProvider.select((s) => s.titleDisplay),
+    );
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
       itemCount: _groups.length,
@@ -1817,7 +1831,7 @@ class _ReleaseGroupsListViewState extends State<_ReleaseGroupsListView> {
                     contentPadding:
                         const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
                     title: Text(
-                      r.title,
+                      TitleResolver.resolveRelease(r, titleMode),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
