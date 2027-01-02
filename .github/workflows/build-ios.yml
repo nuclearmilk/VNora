@@ -2,8 +2,15 @@ name: Build IPA
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '可选：构建完成后上传到指定 GitHub Release（例如 v2.6.0）'
+        required: false
+        type: string
   push:
     branches: [main, master]
+    tags:
+      - 'v*'
     paths:
       - 'lib/**'
       - 'pubspec.yaml'
@@ -12,6 +19,9 @@ on:
       - '.github/workflows/build-ios.yml'
   pull_request:
     branches: [main, master]
+
+permissions:
+  contents: write
 
 concurrency:
   group: build-ios-${{ github.ref }}
@@ -182,7 +192,13 @@ jobs:
       - name: Package IPA
         # IPA 规范要求 zip 内顶层为 Payload/Runner.app。
         # 必须压缩 Payload 目录（而非 Payload/Runner.app），否则结构错误无法安装。
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
+          set -euo pipefail
+          APP_VERSION=$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)
+          echo "APP_VERSION=${APP_VERSION}" >> "$GITHUB_ENV"
+
           rm -rf Payload
           mkdir -p Payload
           cp -R build/ios/iphoneos/Runner.app Payload/
@@ -193,10 +209,17 @@ jobs:
               -exec codesign --force --sign - --preserve-metadata=identifier,entitlements {} \;
           fi
 
+          # Release / Tag 构建使用规范版本号命名，普通分支构建附带时间戳便于区分
+          if [[ "${GITHUB_REF}" == refs/tags/* ]] || [ -n "${INPUT_RELEASE_TAG}" ]; then
+            IPA_NAME="VNora-v${APP_VERSION}-ios-unsigned.ipa"
+          else
+            IPA_NAME="VNora-v${APP_VERSION}-ios-unsigned-$(date +%Y%m%d_%H%M%S).ipa"
+          fi
+          echo "IPA_NAME=${IPA_NAME}" >> "$GITHUB_ENV"
+
           # 从仓库根目录压缩 Payload 目录，保证 zip 内含 Payload/ 顶层
-          IPA_NAME="VNora_ios_$(date +%Y%m%d_%H%M%S).ipa"
           zip -qry "${IPA_NAME}" Payload
-          echo "=== IPA 打包完成 ==="
+          echo "=== IPA 打包完成: ${IPA_NAME} ==="
           ls -lh "${IPA_NAME}"
           # 校验 zip 内顶层结构
           unzip -l "${IPA_NAME}" | head -5
@@ -205,7 +228,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: VNora-ipa
-          path: VNora_ios_*.ipa
+          path: VNora-*.ipa
           if-no-files-found: error
           retention-days: 30
 
@@ -215,3 +238,33 @@ jobs:
           name: VNora-app
           path: build/ios/iphoneos/Runner.app
           retention-days: 7
+
+      - name: Upload IPA to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_TAG: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          echo "=== 目标 Release Tag: ${TARGET_TAG} ==="
+          # 若同时触发了 build_apk.yml，最多等待 10 分钟让其先用 CHANGELOG 创建 Release，避免并发竞争。
+          FOUND=0
+          for i in $(seq 1 40); do
+            if gh release view "${TARGET_TAG}" >/dev/null 2>&1; then
+              FOUND=1
+              break
+            fi
+            echo "等待 Release ${TARGET_TAG} 创建中 (${i}/40)..."
+            sleep 15
+          done
+
+          if [ "$FOUND" -eq 0 ]; then
+            echo "Release ${TARGET_TAG} 仍不存在，按 CHANGELOG.md 创建 Release 并附带 IPA"
+            awk '/^---$/{exit} {print}' CHANGELOG.md > release-notes.md
+            gh release create "${TARGET_TAG}" "${IPA_NAME}" \
+              --title "VNora ${TARGET_TAG}" \
+              --notes-file release-notes.md
+          else
+            echo "=== 上传 ${IPA_NAME} 到 Release ${TARGET_TAG} ==="
+            gh release upload "${TARGET_TAG}" "${IPA_NAME}" --clobber
+          fi
