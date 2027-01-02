@@ -260,6 +260,7 @@ class ThemeSettings {
     this.tabletMode = false,
     this.vnCardColumns = 1,
     this.translationEngine = TranslationEngine.auto,
+    this.autoTranslate = false,
   });
 
   final Color seedColor;
@@ -451,6 +452,10 @@ class ThemeSettings {
   /// unavailable.
   final TranslationEngine translationEngine;
 
+  /// When true, automatically translates descriptions, bios, and user reviews
+  /// upon opening instead of requiring a manual tap on the translate button.
+  final bool autoTranslate;
+
   /// Effective descending direction for [field] (defaults to `true`).
   bool isListSortReverse(String field) => listSortReverseMap[field] ?? true;
 
@@ -518,6 +523,7 @@ class ThemeSettings {
     bool? tabletMode,
     int? vnCardColumns,
     TranslationEngine? translationEngine,
+    bool? autoTranslate,
   }) {
     final Set<BackgroundEffect> resolvedEffects;
     if (activeBackgroundEffects != null) {
@@ -590,6 +596,7 @@ class ThemeSettings {
       tabletMode: tabletMode ?? this.tabletMode,
       vnCardColumns: vnCardColumns ?? this.vnCardColumns,
       translationEngine: translationEngine ?? this.translationEngine,
+      autoTranslate: autoTranslate ?? this.autoTranslate,
     );
   }
 }
@@ -649,6 +656,7 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
   static const _keyTabletMode = 'tablet_mode';
   static const _keyVnCardColumns = 'vn_card_columns';
   static const _keyTranslationEngine = 'translation_engine';
+  static const _keyAutoTranslate = 'auto_translate';
 
   static ThemeSettings _readInitial(SharedPreferences prefs) {
     final seed = prefs.getInt(_keySeed);
@@ -701,6 +709,7 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     final tabletMode = prefs.getBool(_keyTabletMode);
     final vnCardColumns = prefs.getInt(_keyVnCardColumns);
     final translationEngineStr = prefs.getString(_keyTranslationEngine);
+    final autoTranslate = prefs.getBool(_keyAutoTranslate);
 
     final Set<BackgroundEffect> resolvedEffects;
     if (rawActiveEffects != null) {
@@ -798,6 +807,7 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
       tabletMode: tabletMode ?? false,
       vnCardColumns: _normalizeVnCardColumns(vnCardColumns),
       translationEngine: TranslationEngine.fromKey(translationEngineStr),
+      autoTranslate: autoTranslate ?? false,
     );
   }
 
@@ -1430,6 +1440,11 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
     await _prefs.setString(_keyTranslationEngine, engine.key);
   }
 
+  Future<void> setAutoTranslate(bool value) async {
+    state = state.copyWith(autoTranslate: value);
+    await _prefs.setBool(_keyAutoTranslate, value);
+  }
+
   String _ext(String path) {
     final slash = math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
     final dot = path.lastIndexOf('.');
@@ -1443,4 +1458,16 @@ class ThemeNotifier extends StateNotifier<ThemeSettings> {
 final themeNotifierProvider =
     StateNotifierProvider<ThemeNotifier, ThemeSettings>((ref) {
   return ThemeNotifier(ref.watch(sharedPreferencesProvider));
+});
+
+/// Whether default automatic translation is enabled.
+///
+/// Safely falls back to `false` when [sharedPreferencesProvider] is not
+/// overridden (for example in isolated widget tests).
+final autoTranslateEnabledProvider = Provider<bool>((ref) {
+  try {
+    return ref.watch(themeNotifierProvider.select((s) => s.autoTranslate));
+  } catch (_) {
+    return false;
+  }
 });

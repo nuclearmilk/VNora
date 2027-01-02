@@ -1,8 +1,11 @@
+import 'dart:collection';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/providers/theme_provider.dart';
 import '../../core/router/app_router.dart';
 import '../../core/services/translation_service.dart';
 import '../../core/services/vndb_web_data_service.dart';
@@ -24,12 +27,18 @@ class VnReviewsTab extends ConsumerStatefulWidget {
 
 class _VnReviewsTabState extends ConsumerState<VnReviewsTab>
     with AutomaticKeepAliveClientMixin {
+  static const int _maxAutoTranslateConcurrency = 2;
+
   ReviewLengthFilter _filter = ReviewLengthFilter.all;
   final Set<String> _revealedSpoilers = {};
   final Map<String, MachineTranslationResult> _translatedExcerpts = {};
   final Set<String> _showingTranslatedIds = {};
   final Set<String> _translatingIds = {};
   final Set<String> _failedIds = {};
+  final Set<String> _autoTriggeredKeys = {};
+  final Queue<({VnReviewItem review, String key})> _autoQueue = Queue();
+  int _activeAutoTranslations = 0;
+  bool _drainScheduled = false;
   final CancelToken _cancelToken = CancelToken();
 
   @override
@@ -37,26 +46,56 @@ class _VnReviewsTabState extends ConsumerState<VnReviewsTab>
 
   @override
   void dispose() {
+    _autoQueue.clear();
     _cancelToken.cancel('disposed');
     super.dispose();
   }
 
-  Future<void> _toggleTranslate(VnReviewItem review) async {
-    final key = review.reviewId.isNotEmpty
-        ? review.reviewId
-        : '${review.userId}_${review.date}';
-    if (_showingTranslatedIds.contains(key)) {
-      setState(() => _showingTranslatedIds.remove(key));
+  String _reviewKey(VnReviewItem review) => review.reviewId.isNotEmpty
+      ? review.reviewId
+      : '${review.userId}_${review.date}';
+
+  void _enqueueAutoTranslate(VnReviewItem review, String key) {
+    if (_autoTriggeredKeys.contains(key)) return;
+    _autoTriggeredKeys.add(key);
+    _autoQueue.add((review: review, key: key));
+    if (_drainScheduled) return;
+    _drainScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _drainScheduled = false;
+      _drainAutoQueue();
+    });
+  }
+
+  void _drainAutoQueue() {
+    if (!mounted || _cancelToken.isCancelled) {
+      _autoQueue.clear();
       return;
     }
-    if (_translatedExcerpts.containsKey(key)) {
-      setState(() {
-        _failedIds.remove(key);
-        _showingTranslatedIds.add(key);
+    if (!ref.read(autoTranslateEnabledProvider)) {
+      _autoQueue.clear();
+      return;
+    }
+    while (_activeAutoTranslations < _maxAutoTranslateConcurrency &&
+        _autoQueue.isNotEmpty) {
+      final task = _autoQueue.removeFirst();
+      if (_translatedExcerpts.containsKey(task.key) ||
+          _translatingIds.contains(task.key) ||
+          task.review.excerpt.trim().isEmpty) {
+        continue;
+      }
+      _activeAutoTranslations++;
+      _translateReview(task.review, task.key).whenComplete(() {
+        _activeAutoTranslations--;
+        if (mounted && !_cancelToken.isCancelled) {
+          _drainAutoQueue();
+        }
       });
-      return;
     }
-    if (_translatingIds.contains(key)) return;
+  }
+
+  Future<void> _translateReview(VnReviewItem review, String key) async {
+    if (_translatingIds.contains(key) || review.excerpt.trim().isEmpty) return;
     setState(() {
       _failedIds.remove(key);
       _translatingIds.add(key);
@@ -69,7 +108,7 @@ class _VnReviewsTabState extends ConsumerState<VnReviewsTab>
                 targetLang: 'zh',
                 cancelToken: _cancelToken,
               );
-      if (!mounted) return;
+      if (!mounted || _cancelToken.isCancelled) return;
       if (!translated.succeeded) {
         setState(() {
           _translatingIds.remove(key);
@@ -83,12 +122,29 @@ class _VnReviewsTabState extends ConsumerState<VnReviewsTab>
         _translatingIds.remove(key);
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || _cancelToken.isCancelled) return;
       setState(() {
         _translatingIds.remove(key);
         _failedIds.add(key);
       });
     }
+  }
+
+  Future<void> _toggleTranslate(VnReviewItem review) async {
+    final key = _reviewKey(review);
+    _autoTriggeredKeys.add(key);
+    if (_showingTranslatedIds.contains(key)) {
+      setState(() => _showingTranslatedIds.remove(key));
+      return;
+    }
+    if (_translatedExcerpts.containsKey(key)) {
+      setState(() {
+        _failedIds.remove(key);
+        _showingTranslatedIds.add(key);
+      });
+      return;
+    }
+    await _translateReview(review, key);
   }
 
   void _openFullReview(VnReviewItem item) {
@@ -108,6 +164,7 @@ class _VnReviewsTabState extends ConsumerState<VnReviewsTab>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    final autoTranslate = ref.watch(autoTranslateEnabledProvider);
     final query = (vnId: widget.vnId, filter: _filter);
     final reviewsAsync = ref.watch(vnReviewsProvider(query));
     final scheme = Theme.of(context).colorScheme;
@@ -202,6 +259,7 @@ class _VnReviewsTabState extends ConsumerState<VnReviewsTab>
                   itemBuilder: (context, i) => _buildReviewCard(
                     context,
                     page.reviews[i],
+                    autoTranslate: autoTranslate,
                   ),
                 ),
               );
@@ -218,14 +276,24 @@ class _VnReviewsTabState extends ConsumerState<VnReviewsTab>
     return '${f.label} ($count)';
   }
 
-  Widget _buildReviewCard(BuildContext context, VnReviewItem review) {
+  Widget _buildReviewCard(
+    BuildContext context,
+    VnReviewItem review, {
+    required bool autoTranslate,
+  }) {
     final scheme = Theme.of(context).colorScheme;
     final glass = AppGlassTheme.of(context);
-    final key = review.reviewId.isNotEmpty
-        ? review.reviewId
-        : '${review.userId}_${review.date}';
+    final key = _reviewKey(review);
     final isHiddenSpoiler =
         review.hasSpoilers && !_revealedSpoilers.contains(key);
+    if (autoTranslate &&
+        !isHiddenSpoiler &&
+        review.excerpt.trim().isNotEmpty &&
+        !_autoTriggeredKeys.contains(key) &&
+        !_translatedExcerpts.containsKey(key) &&
+        !_translatingIds.contains(key)) {
+      _enqueueAutoTranslate(review, key);
+    }
     final translated =
         _showingTranslatedIds.contains(key) ? _translatedExcerpts[key] : null;
     final isTranslating = _translatingIds.contains(key);
@@ -516,6 +584,7 @@ class _FullReviewSheetState extends ConsumerState<_FullReviewSheet> {
   MachineTranslationResult? _translated;
   bool _showTranslated = false;
   bool _translating = false;
+  bool _autoAttempted = false;
   String? _error;
   CancelToken? _cancelToken;
 
@@ -525,19 +594,9 @@ class _FullReviewSheetState extends ConsumerState<_FullReviewSheet> {
     super.dispose();
   }
 
-  Future<void> _toggleTranslate(String body) async {
-    if (_showTranslated) {
-      setState(() => _showTranslated = false);
-      return;
-    }
-    if (_translated != null) {
-      setState(() {
-        _error = null;
-        _showTranslated = true;
-      });
-      return;
-    }
-    if (_translating) return;
+  Future<void> _translate(String body) async {
+    if (body.trim().isEmpty || _translating) return;
+    _cancelToken?.cancel('replaced');
     final token = CancelToken();
     _cancelToken = token;
     setState(() {
@@ -551,7 +610,7 @@ class _FullReviewSheetState extends ConsumerState<_FullReviewSheet> {
         targetLang: 'zh',
         cancelToken: token,
       );
-      if (!mounted) return;
+      if (!mounted || token.isCancelled) return;
       if (!result.succeeded) {
         setState(() {
           _error = '翻译失败，请检查网络或稍后重试';
@@ -565,7 +624,7 @@ class _FullReviewSheetState extends ConsumerState<_FullReviewSheet> {
         _translating = false;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || token.isCancelled) return;
       setState(() {
         _error = '翻译失败，请检查网络或稍后重试';
         _translating = false;
@@ -573,9 +632,41 @@ class _FullReviewSheetState extends ConsumerState<_FullReviewSheet> {
     }
   }
 
+  Future<void> _toggleTranslate(String body) async {
+    _autoAttempted = true;
+    if (_showTranslated) {
+      setState(() => _showTranslated = false);
+      return;
+    }
+    if (_translated != null) {
+      setState(() {
+        _error = null;
+        _showTranslated = true;
+      });
+      return;
+    }
+    await _translate(body);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final autoTranslate = ref.watch(autoTranslateEnabledProvider);
     final fullAsync = ref.watch(vnFullReviewProvider(widget.item.reviewId));
+    final fullBody = fullAsync.valueOrNull?.body;
+    if (autoTranslate &&
+        !_autoAttempted &&
+        !_translating &&
+        _translated == null &&
+        fullBody != null &&
+        fullBody.trim().isNotEmpty) {
+      _autoAttempted = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (!ref.read(autoTranslateEnabledProvider)) return;
+        if (_translated != null || _translating) return;
+        _translate(fullBody);
+      });
+    }
     final scheme = Theme.of(context).colorScheme;
     final glass = AppGlassTheme.of(context);
 

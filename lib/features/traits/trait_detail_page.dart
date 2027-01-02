@@ -11,6 +11,7 @@ import '../../core/providers/endpoints_provider.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/section_header.dart';
+import '../../widgets/translatable_description_section.dart';
 
 final _traitProvider =
     FutureProvider.autoDispose.family<Trait, String>((ref, id) {
@@ -94,12 +95,21 @@ class _TraitBody extends ConsumerWidget {
                   ],
                 ),
                 const SizedBox(height: 12),
-                const SectionHeader(
-                  title: '描述',
-                  icon: Icons.description,
-                  padding: EdgeInsets.zero,
-                ),
-                Text(trait.description ?? '暂无描述'),
+                if (trait.description != null &&
+                    trait.description!.trim().isNotEmpty)
+                  TranslatableDescriptionSection(
+                    title: '描述',
+                    icon: Icons.description,
+                    text: trait.description!,
+                  )
+                else ...[
+                  const SectionHeader(
+                    title: '描述',
+                    icon: Icons.description,
+                    padding: EdgeInsets.zero,
+                  ),
+                  const Text('暂无描述'),
+                ],
                 const SectionHeader(title: '相关角色', icon: Icons.face),
               ],
             ),

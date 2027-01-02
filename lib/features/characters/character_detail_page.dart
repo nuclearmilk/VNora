@@ -5,18 +5,16 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/api/vndb_client.dart';
 import '../../core/i18n/vndb_zh.dart';
 import '../../core/models/character.dart';
 import '../../core/providers/cache_utils.dart';
 import '../../core/providers/detail_providers.dart';
 import '../../core/providers/endpoints_provider.dart';
-import '../../core/services/translation_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/section_header.dart';
-import '../../widgets/vndb_rich_text.dart';
+import '../../widgets/translatable_description_section.dart';
 
 /// Official VNDB trait group display order on character pages.
 const List<String> kVndbTraitGroupOrder = <String>[
@@ -290,7 +288,11 @@ class _CharacterBody extends ConsumerWidget {
         if (character.description != null &&
             character.description!.trim().isNotEmpty) ...[
           const SizedBox(height: 12),
-          _CharacterDescriptionSection(description: character.description!),
+          TranslatableDescriptionSection(
+            title: '简介',
+            icon: Icons.description,
+            text: character.description!,
+          ),
         ],
         if (character.vns.isNotEmpty) ...[
           const SizedBox(height: 12),
@@ -457,153 +459,6 @@ class _TraitGroupRow extends StatelessWidget {
             ],
           ),
         ),
-      ],
-    );
-  }
-}
-
-/// Character introduction section with machine translation toggle matching
-/// the VN description translation UX.
-class _CharacterDescriptionSection extends ConsumerStatefulWidget {
-  const _CharacterDescriptionSection({required this.description});
-
-  final String description;
-
-  @override
-  ConsumerState<_CharacterDescriptionSection> createState() =>
-      _CharacterDescriptionSectionState();
-}
-
-class _CharacterDescriptionSectionState
-    extends ConsumerState<_CharacterDescriptionSection> {
-  CancelToken? _cancelToken;
-  String? _translated;
-  String? _sourceLabel;
-  bool _translating = false;
-  bool _showTranslated = false;
-  String? _error;
-
-  @override
-  void didUpdateWidget(_CharacterDescriptionSection oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.description != widget.description) {
-      _cancelToken?.cancel();
-      _cancelToken = null;
-      _translated = null;
-      _sourceLabel = null;
-      _translating = false;
-      _showTranslated = false;
-      _error = null;
-    }
-  }
-
-  @override
-  void dispose() {
-    _cancelToken?.cancel();
-    super.dispose();
-  }
-
-  Future<void> _translate() async {
-    final desc = widget.description;
-    if (desc.trim().isEmpty) return;
-    _cancelToken?.cancel();
-    final cancelToken = CancelToken();
-    _cancelToken = cancelToken;
-    setState(() {
-      _translating = true;
-      _error = null;
-    });
-    try {
-      final result =
-          await ref.read(translationServiceProvider).translateWithMeta(
-                desc,
-                sourceLang: 'en',
-                targetLang: 'zh',
-                cancelToken: cancelToken,
-              );
-      if (!mounted || cancelToken.isCancelled) return;
-      if (!result.succeeded) {
-        setState(() {
-          _error = '所有翻译引擎均不可用，请检查网络或稍后重试';
-          _translating = false;
-        });
-        return;
-      }
-      setState(() {
-        _translated = result.text;
-        _sourceLabel = result.sourceLabel;
-        _translating = false;
-        _showTranslated = true;
-      });
-    } catch (e) {
-      if (!mounted || cancelToken.isCancelled) return;
-      setState(() {
-        _error = friendlyErrorMessage(e);
-        _translating = false;
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final glass = AppGlassTheme.of(context);
-    final scheme = Theme.of(context).colorScheme;
-    final bodyStyle =
-        Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.55);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SectionHeader(
-          title: '简介',
-          icon: Icons.description,
-          padding: EdgeInsets.zero,
-          trailing: TranslatePillButton(
-            translating: _translating,
-            showingTranslated: _showTranslated && _translated != null,
-            onTap: () {
-              if (_showTranslated && _translated != null) {
-                setState(() => _showTranslated = false);
-              } else if (_translated != null) {
-                setState(() => _showTranslated = true);
-              } else {
-                _translate();
-              }
-            },
-          ),
-        ),
-        const SizedBox(height: 8),
-        if (_showTranslated && _translated != null) ...[
-          VndbRichText(
-            text: _translated!,
-            style: bodyStyle,
-          ),
-          if (_sourceLabel != null) ...[
-            const SizedBox(height: 8),
-            Divider(height: 1, color: glass.hairlineDivider),
-            const SizedBox(height: 6),
-            Text(
-              '— 由 $_sourceLabel',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    fontStyle: FontStyle.italic,
-                  ),
-            ),
-          ],
-        ] else
-          VndbRichText(
-            text: widget.description,
-            style: bodyStyle,
-          ),
-        if (_error != null) ...[
-          const SizedBox(height: 6),
-          Text(
-            '翻译失败: $_error',
-            style: TextStyle(
-              color: scheme.error,
-              fontSize: 12,
-            ),
-          ),
-        ],
       ],
     );
   }
