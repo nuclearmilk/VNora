@@ -252,6 +252,8 @@ class VnFullReview {
   const VnFullReview({
     required this.reviewId,
     required this.body,
+    this.vnId,
+    this.vnTitle,
     this.userId,
     this.username,
     this.date,
@@ -263,6 +265,8 @@ class VnFullReview {
 
   final String reviewId;
   final String body;
+  final String? vnId;
+  final String? vnTitle;
   final String? userId;
   final String? username;
   final String? date;
@@ -270,6 +274,68 @@ class VnFullReview {
   final String? voteText;
   final int? helpfulness;
   final bool hasSpoilers;
+}
+
+/// Sort fields supported by VNDB's `/w` site-wide latest reviews table.
+enum LatestReviewSortField {
+  date('最新发布', 'id'),
+  lastComment('最近回复', 'lastpost');
+
+  const LatestReviewSortField(this.label, this.queryParam);
+
+  final String label;
+  final String queryParam;
+}
+
+/// One row from VNDB's `/w?t=review` site-wide latest reviews table.
+class SiteReviewEntry {
+  const SiteReviewEntry({
+    required this.reviewId,
+    required this.date,
+    required this.userId,
+    required this.username,
+    required this.lengthLabel,
+    required this.vnTitle,
+    this.vnOriginalTitle,
+    this.voteText,
+    this.commentCount = 0,
+    this.lastCommentUser,
+    this.lastCommentTime,
+  });
+
+  final String reviewId;
+  final String date;
+  final String userId;
+  final String username;
+  final String lengthLabel;
+  final String vnTitle;
+  final String? vnOriginalTitle;
+  final String? voteText;
+  final int commentCount;
+  final String? lastCommentUser;
+  final String? lastCommentTime;
+
+  String get localizedLength => switch (lengthLabel.toLowerCase()) {
+        'short' => '短评',
+        'medium' => '中评',
+        'long' => '长评',
+        _ => lengthLabel,
+      };
+}
+
+/// Paginated site-wide reviews parsed from `/w`.
+class SiteReviewsPageData {
+  const SiteReviewsPageData({
+    this.entries = const [],
+    this.currentPage = 1,
+    this.totalPages = 1,
+    this.hasNext = false,
+  });
+
+  final List<SiteReviewEntry> entries;
+  final int currentPage;
+  final int totalPages;
+  final bool hasNext;
 }
 
 /// Sort fields supported by VNDB's `/<vid>/votes?s=...&o=...`.
@@ -818,6 +884,28 @@ VnReviewsPageData parseVnReviewsHtml(String html) {
   );
 }
 
+final _fullReviewSubjectRe = RegExp(
+  r'<td>\s*Subject\s*</td>\s*<td>[\s\S]*?<a\s+href="/(v\d+)"[^>]*>([\s\S]*?)</a>',
+  caseSensitive: false,
+);
+final _siteReviewsArticleRe = RegExp(
+  r'<article[^>]*class="[^"]*reviewlist[^"]*"[^>]*>([\s\S]*?)</article>',
+  caseSensitive: false,
+);
+final _siteReviewRowRe = RegExp(
+  r'<tr>\s*<td\s+class="tc1">([\s\S]*?)</td>\s*<td\s+class="tc2">([\s\S]*?)</td>\s*<td\s+class="tc3">([\s\S]*?)</td>\s*<td\s+class="tc4">([\s\S]*?)</td>\s*<td\s+class="tc5">([\s\S]*?)</td>\s*<td\s+class="tc7">([\s\S]*?)</td>\s*<td\s+class="tc8">([\s\S]*?)</td>\s*</tr>',
+  caseSensitive: false,
+);
+final _siteReviewLinkRe = RegExp(
+  r'<a\s+href="/(w\d+)"([^>]*)>([\s\S]*?)</a>',
+  caseSensitive: false,
+);
+final _htmlTitleAttrRe = RegExp(r'title="([^"]*)"', caseSensitive: false);
+final _lastCommentTimeRe = RegExp(
+  r'<a\s+href="/w\d+\.\d+#last"[^>]*>([\s\S]*?)</a>',
+  caseSensitive: false,
+);
+
 /// Parses a standalone full review page (`https://vndb.org/w<id>`).
 VnFullReview? parseFullReviewHtml(String html, String reviewId) {
   final tableMatch = _fullReviewTableRe.firstMatch(html);
@@ -827,6 +915,7 @@ VnFullReview? parseFullReviewHtml(String html, String reviewId) {
   final hasSpoilers = table.contains('class="reviewspoil"') ||
       html.contains('id="reviewspoil"');
 
+  final subjectMatch = _fullReviewSubjectRe.firstMatch(table);
   final userMatch = _fullReviewUserRe.firstMatch(table);
   final updatedMatch = _fullReviewUpdatedRe.firstMatch(table);
   final voteMatch = _fullReviewVoteRe.firstMatch(table);
@@ -838,6 +927,9 @@ VnFullReview? parseFullReviewHtml(String html, String reviewId) {
   return VnFullReview(
     reviewId: reviewId,
     body: body,
+    vnId: subjectMatch?.group(1)?.toLowerCase(),
+    vnTitle:
+        subjectMatch != null ? decodeHtmlText(subjectMatch.group(2)!) : null,
     userId: userMatch?.group(1)?.toLowerCase(),
     username: userMatch != null ? decodeHtmlText(userMatch.group(2)!) : null,
     date: userMatch?.group(3),
@@ -845,6 +937,89 @@ VnFullReview? parseFullReviewHtml(String html, String reviewId) {
     voteText: voteMatch?.group(1),
     helpfulness: int.tryParse(helpfulMatch?.group(1) ?? ''),
     hasSpoilers: hasSpoilers,
+  );
+}
+
+/// Parses VNDB's site-wide latest reviews table (`/w?t=review`).
+SiteReviewsPageData parseSiteReviewsHtml(
+  String html, {
+  int requestedPage = 1,
+}) {
+  var totalPages = requestedPage;
+  var hasNext = false;
+  final tabsMatch = _browseTabsRe.firstMatch(html);
+  if (tabsMatch != null) {
+    final tabsHtml = tabsMatch.group(1)!;
+    hasNext = tabsHtml.contains('rel="next"');
+    for (final m in _pageParamRe.allMatches(tabsHtml)) {
+      final p = int.tryParse(m.group(1) ?? '') ?? 1;
+      if (p > totalPages) totalPages = p;
+    }
+  }
+
+  final entries = <SiteReviewEntry>[];
+  final articleMatch = _siteReviewsArticleRe.firstMatch(html);
+  if (articleMatch != null) {
+    final tableHtml = articleMatch.group(1)!;
+    for (final m in _siteReviewRowRe.allMatches(tableHtml)) {
+      final date = decodeHtmlText(m.group(1)!);
+      final userCell = m.group(2)!;
+      final userMatch = _userAnchorRe.firstMatch(userCell);
+      final userId = userMatch?.group(1)?.toLowerCase() ?? '';
+      final username = userMatch != null
+          ? decodeHtmlText(userMatch.group(2)!)
+          : decodeHtmlText(userCell);
+
+      final rawVote = decodeHtmlText(m.group(3)!);
+      final voteText =
+          (rawVote.isEmpty || rawVote == '-') ? null : rawVote;
+      final lengthLabel = decodeHtmlText(m.group(4)!);
+
+      final reviewCell = m.group(5)!;
+      final linkMatch = _siteReviewLinkRe.firstMatch(reviewCell);
+      if (linkMatch == null) continue;
+      final reviewId = linkMatch.group(1)!.toLowerCase();
+      final attrs = linkMatch.group(2) ?? '';
+      final vnTitle = decodeHtmlText(linkMatch.group(3)!);
+      final titleAttrMatch = _htmlTitleAttrRe.firstMatch(attrs);
+      final vnOriginalTitle = titleAttrMatch != null
+          ? decodeHtmlText(titleAttrMatch.group(1)!)
+          : null;
+
+      final commentCount = int.tryParse(decodeHtmlText(m.group(6)!)) ?? 0;
+      final lastCell = m.group(7)!;
+      final lastUserMatch = _userAnchorRe.firstMatch(lastCell);
+      final lastTimeMatch = _lastCommentTimeRe.firstMatch(lastCell);
+      final lastCommentUser = lastUserMatch != null
+          ? decodeHtmlText(lastUserMatch.group(2)!)
+          : null;
+      final lastCommentTime = lastTimeMatch != null
+          ? decodeHtmlText(lastTimeMatch.group(1)!)
+          : null;
+
+      entries.add(
+        SiteReviewEntry(
+          reviewId: reviewId,
+          date: date,
+          userId: userId,
+          username: username,
+          lengthLabel: lengthLabel,
+          vnTitle: vnTitle,
+          vnOriginalTitle: vnOriginalTitle,
+          voteText: voteText,
+          commentCount: commentCount,
+          lastCommentUser: lastCommentUser,
+          lastCommentTime: lastCommentTime,
+        ),
+      );
+    }
+  }
+
+  return SiteReviewsPageData(
+    entries: entries,
+    currentPage: requestedPage,
+    totalPages: totalPages,
+    hasNext: hasNext,
   );
 }
 
@@ -871,6 +1046,9 @@ VnLengthVotesPageData _parseLengthVotesWithPage(String raw, int page) =>
 
 VnAllVotesPageData _parseAllVotesWithPage(String raw, int page) =>
     parseVnAllVotesHtml(raw, requestedPage: page);
+
+SiteReviewsPageData _parseSiteReviewsWithPage(String raw, int page) =>
+    parseSiteReviewsHtml(raw, requestedPage: page);
 
 /// Fetches public HTML-only VNDB datasets (VN vote histogram & recent votes,
 /// public length votes table, and user reviews) with resilient retries.
@@ -1012,6 +1190,26 @@ class VndbWebDataService {
       cancelToken: cancelToken,
     );
     return _parseHtmlOffload(html, parseVnReviewsHtml);
+  }
+
+  /// Fetches the paginated site-wide latest reviews (`/w?t=review`).
+  Future<SiteReviewsPageData> fetchLatestReviews({
+    int page = 1,
+    LatestReviewSortField sort = LatestReviewSortField.date,
+    bool descending = true,
+    CancelToken? cancelToken,
+  }) async {
+    final html = await _getHtml(
+      '/w',
+      queryParameters: {
+        'p': page,
+        's': sort.queryParam,
+        'o': descending ? 'd' : 'a',
+        'u': 0,
+      },
+      cancelToken: cancelToken,
+    );
+    return _parseHtmlOffload2(html, page, _parseSiteReviewsWithPage);
   }
 
   /// Fetches the complete text of a single review (e.g. `w6667`).

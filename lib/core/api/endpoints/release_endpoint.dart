@@ -10,20 +10,25 @@ class ReleaseEndpoint extends BaseEndpoint<Release> {
   ReleaseEndpoint(super.client);
 
   static const String listFields =
-      'title, released, platforms, languages{lang}, official, images{id,url,thumbnail}';
+      'title, alttitle, released, platforms, languages{lang,title,main}, official, freeware, patch, '
+      'images{id,url,thumbnail,type,sexual,violence}, '
+      'vns{id,title,alttitle,titles{lang,title,main},rtype,image{id,url,thumbnail,sexual,violence}}';
 
   /// Lightweight fields used by home release carousels.
   static const String homeFields =
-      'title, released, platforms, official, images{id,url,thumbnail}';
+      'title, alttitle, released, platforms, languages{lang,title,main}, official, '
+      'images{id,url,thumbnail,type,sexual,violence}, '
+      'vns{id,title,alttitle,titles{lang,title,main},rtype,image{id,url,thumbnail,sexual,violence}}';
 
   /// Lightweight fields used by the VN detail page releases tab & publisher row.
   static const String vnListFields =
-      'title, released, platforms, official, languages{lang}, producers{id,name,publisher}';
+      'title, alttitle, released, platforms, official, languages{lang,title,main}, producers{id,name,publisher}';
 
   static const String detailFields =
       'title, alttitle, languages{lang,title,latin,mtl,main}, platforms,'
-      'media{medium,qty}, vns{rtype,id,title}, producers{id,name,original,developer,publisher,type},'
-      'images{id,url,thumbnail,dims,type}, released, minage, patch, freeware,'
+      'media{medium,qty}, vns{rtype,id,title,alttitle,titles{lang,title,main},image{id,url,thumbnail,sexual,violence}}, '
+      'producers{id,name,original,developer,publisher,type},'
+      'images{id,url,thumbnail,dims,type,sexual,violence}, released, minage, patch, freeware,'
       'uncensored, official, has_ero, resolution, engine, voiced, notes, gtin, catalog,'
       'extlinks{url,label}';
 
@@ -129,10 +134,16 @@ class ReleaseEndpoint extends BaseEndpoint<Release> {
     String term, {
     int page = 1,
     int results = 20,
+    bool upcoming = false,
     CancelToken? cancelToken,
   }) {
     if (term.isEmpty) {
-      return list(page: page, results: results, cancelToken: cancelToken);
+      return list(
+        page: page,
+        results: results,
+        upcoming: upcoming,
+        cancelToken: cancelToken,
+      );
     }
     return query(
       filters: ['search', '=', term],
@@ -147,13 +158,16 @@ class ReleaseEndpoint extends BaseEndpoint<Release> {
   Future<QueryResult<Release>> list({
     int page = 1,
     int results = 20,
+    bool upcoming = false,
     CancelToken? cancelToken,
   }) {
     return query(
-      filters: ['released', '<', 'today'],
+      filters: upcoming
+          ? const ['released', '>', 'today']
+          : const ['released', '<=', 'today'],
       fields: listFields,
       sort: 'released',
-      reverse: true,
+      reverse: !upcoming,
       results: results,
       page: page,
       cancelToken: cancelToken,

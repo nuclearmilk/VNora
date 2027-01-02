@@ -8,6 +8,8 @@ import '../../core/api/endpoints/character_endpoint.dart';
 import '../../core/api/vndb_client.dart';
 import '../../core/models/character.dart';
 import '../../core/providers/endpoints_provider.dart';
+import '../../core/providers/theme_provider.dart';
+import '../../core/theme/title_resolver.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/silent_pull_to_refresh.dart';
 
@@ -621,7 +623,15 @@ class _CharacterListPageState extends ConsumerState<CharacterListPage> {
               subtitle: Text(
                 [
                   if (c.original != null) c.original,
-                  if (c.vns.isNotEmpty) c.vns.first.title,
+                  if (c.vns.isNotEmpty)
+                    TitleResolver.resolveTitles(
+                      title: c.vns.first.title,
+                      alttitle: c.vns.first.alttitle,
+                      titles: c.vns.first.titles,
+                      mode: ref.watch(
+                        themeNotifierProvider.select((s) => s.titleDisplay),
+                      ),
+                    ),
                 ].join(' · '),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,

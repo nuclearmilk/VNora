@@ -1,3 +1,5 @@
+import 'vn.dart';
+
 /// A quote entry.
 class Quote {
   const Quote({
@@ -29,14 +31,25 @@ class Quote {
 }
 
 class QuoteVn {
-  const QuoteVn({this.id = '', this.title = ''});
+  const QuoteVn({
+    this.id = '',
+    this.title = '',
+    this.alttitle,
+    this.titles = const [],
+  });
 
   final String id;
   final String title;
+  final String? alttitle;
+  final List<VnTitle> titles;
 
   factory QuoteVn.fromJson(Map<String, dynamic> json) => QuoteVn(
         id: json['id'] as String? ?? '',
         title: json['title'] as String? ?? '',
+        alttitle: json['alttitle'] as String?,
+        titles: (json['titles'] as List? ?? [])
+            .map((e) => VnTitle.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList(),
       );
 }
 

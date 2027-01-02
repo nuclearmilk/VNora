@@ -201,6 +201,7 @@ class VnRelation {
     this.relationOfficial = false,
     this.title = '',
     this.alttitle,
+    this.titles = const [],
     this.released,
   });
 
@@ -209,6 +210,7 @@ class VnRelation {
   final bool relationOfficial;
   final String title;
   final String? alttitle;
+  final List<VnTitle> titles;
   final String? released;
 
   factory VnRelation.fromJson(Map<String, dynamic> json) => VnRelation(
@@ -217,6 +219,9 @@ class VnRelation {
         relationOfficial: json['relation_official'] as bool? ?? false,
         title: json['title'] as String? ?? '',
         alttitle: json['alttitle'] as String?,
+        titles: (json['titles'] as List? ?? [])
+            .map((e) => VnTitle.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList(),
         released: json['released'] as String?,
       );
 }

@@ -28,7 +28,7 @@ class VnEndpoint extends BaseEndpoint<Vn> {
       'released, languages, platforms, image{id,url,thumbnail,sexual,violence},'
       'length, length_minutes, length_votes, description, rating, votecount,'
       'screenshots{id,url,thumbnail,sexual,violence},'
-      'relations{id,relation,title,released},'
+      'relations{id,relation,title,alttitle,titles{lang,title,main},released},'
       'tags{id,name,rating,spoiler,lie,category},'
       'developers{id,name},'
       'staff{id,name,role,note},'

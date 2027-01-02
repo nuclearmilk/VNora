@@ -1,5 +1,6 @@
 import 'ext_link.dart';
 import 'image_ref.dart';
+import 'vn.dart';
 
 /// A release entry.
 class Release {
@@ -95,6 +96,36 @@ class Release {
     );
   }
 
+  /// Best available cover [ImageRef] for this release: prefers the release's
+  /// own front cover (`pkgfront`), then any release packaging image, and
+  /// finally falls back to the first linked VN's cover image.
+  ImageRef? get primaryImage {
+    for (final img in images) {
+      if (img.type == 'pkgfront' &&
+          img.image != null &&
+          img.image!.displayUrl.isNotEmpty) {
+        return img.image;
+      }
+    }
+    for (final img in images) {
+      if (img.image != null && img.image!.displayUrl.isNotEmpty) {
+        return img.image;
+      }
+    }
+    for (final vn in vns) {
+      if (vn.image != null && vn.image!.displayUrl.isNotEmpty) {
+        return vn.image;
+      }
+    }
+    return null;
+  }
+
+  /// Thumbnail-first cover URL for list/carousel cards, or `null` if none.
+  String? get coverUrl {
+    final url = primaryImage?.displayUrl;
+    return (url != null && url.isNotEmpty) ? url : null;
+  }
+
   String get voicedLabel {
     switch (voiced) {
       case 1:
@@ -149,16 +180,35 @@ class ReleaseMedia {
 }
 
 class ReleaseVn {
-  const ReleaseVn({this.rtype = '', this.id = '', this.title = ''});
+  const ReleaseVn({
+    this.rtype = '',
+    this.id = '',
+    this.title = '',
+    this.alttitle,
+    this.titles = const [],
+    this.image,
+  });
 
   final String rtype;
   final String id;
   final String title;
+  final String? alttitle;
+  final List<VnTitle> titles;
+  final ImageRef? image;
 
   factory ReleaseVn.fromJson(Map<String, dynamic> json) => ReleaseVn(
         rtype: json['rtype'] as String? ?? '',
         id: json['id'] as String? ?? '',
         title: json['title'] as String? ?? '',
+        alttitle: json['alttitle'] as String?,
+        titles: (json['titles'] as List? ?? [])
+            .map((e) => VnTitle.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList(),
+        image: json['image'] is Map<String, dynamic>
+            ? ImageRef.fromJson(json['image'] as Map<String, dynamic>)
+            : (json['image'] is Map
+                ? ImageRef.fromJson(Map<String, dynamic>.from(json['image'] as Map))
+                : null),
       );
 }
 
@@ -197,15 +247,14 @@ class ReleaseImage {
   final String? type;
   final bool photo;
 
-  factory ReleaseImage.fromJson(Map<String, dynamic> json) => ReleaseImage(
-        image: json['url'] == null
-            ? null
-            : ImageRef.fromJson(
-                json.containsKey('image')
-                    ? json['image'] as Map<String, dynamic>
-                    : json,
-              ),
-        type: json['type'] as String?,
-        photo: json['photo'] as bool? ?? false,
-      );
+  factory ReleaseImage.fromJson(Map<String, dynamic> json) {
+    final Map<String, dynamic>? imgMap = json['image'] is Map
+        ? Map<String, dynamic>.from(json['image'] as Map)
+        : ((json['url'] != null || json['thumbnail'] != null) ? json : null);
+    return ReleaseImage(
+      image: imgMap == null ? null : ImageRef.fromJson(imgMap),
+      type: json['type'] as String?,
+      photo: json['photo'] as bool? ?? false,
+    );
+  }
 }

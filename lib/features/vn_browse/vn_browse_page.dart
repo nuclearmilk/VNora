@@ -34,7 +34,20 @@ class _VnBrowseSortOption {
 /// Browse all Visual Novels on VNDB (corresponding to `vndb.org/v`),
 /// with selectable sort field and ascending/descending order.
 class VnBrowsePage extends ConsumerStatefulWidget {
-  const VnBrowsePage({super.key});
+  const VnBrowsePage({
+    super.key,
+    this.initialSort,
+    this.initialReverse,
+  });
+
+  /// Optional initial sort field (e.g. `'id'`, `'votecount'`, `'rating'`,
+  /// `'released'`, `'title'`). Defaults to `'votecount'` when omitted or
+  /// unrecognized.
+  final String? initialSort;
+
+  /// Optional initial sort direction. Defaults to the selected sort option's
+  /// `defaultReverse` when omitted.
+  final bool? initialReverse;
 
   @override
   ConsumerState<VnBrowsePage> createState() => _VnBrowsePageState();
@@ -80,9 +93,12 @@ class _VnBrowsePageState extends ConsumerState<VnBrowsePage> {
   ];
 
   final _scrollController = ScrollController();
+  final Map<String, GlobalKey> _sortChipKeys = {
+    for (final opt in _sortOptions) opt.value: GlobalKey(),
+  };
   final List<Vn> _items = [];
-  String _sort = 'votecount';
-  bool _reverse = true;
+  late String _sort;
+  late bool _reverse;
   int _page = 1;
   int _epoch = 0;
   CancelToken? _cancelToken;
@@ -98,7 +114,25 @@ class _VnBrowsePageState extends ConsumerState<VnBrowsePage> {
   @override
   void initState() {
     super.initState();
+    final matched = _sortOptions.firstWhere(
+      (o) => o.value == widget.initialSort,
+      orElse: () => _sortOptions.first,
+    );
+    _sort = matched.value;
+    _reverse = widget.initialReverse ?? matched.defaultReverse;
     _scrollController.addListener(_onScroll);
+    if (_sort != _sortOptions.first.value) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final chipContext = _sortChipKeys[_sort]?.currentContext;
+        if (chipContext != null && mounted) {
+          Scrollable.ensureVisible(
+            chipContext,
+            alignment: 0.5,
+            duration: Duration.zero,
+          );
+        }
+      });
+    }
     _fetch(reset: true);
   }
 
@@ -221,6 +255,7 @@ class _VnBrowsePageState extends ConsumerState<VnBrowsePage> {
                       children: [
                         for (final opt in _sortOptions) ...[
                           GlassChip(
+                            key: _sortChipKeys[opt.value],
                             label: opt.label,
                             selected: _sort == opt.value,
                             showCheckmark: false,

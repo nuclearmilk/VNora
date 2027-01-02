@@ -10,7 +10,9 @@ import '../../core/models/character.dart';
 import '../../core/providers/cache_utils.dart';
 import '../../core/providers/detail_providers.dart';
 import '../../core/providers/endpoints_provider.dart';
+import '../../core/providers/theme_provider.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/title_resolver.dart';
 import '../../widgets/async_value_widget.dart';
 import '../../widgets/glass_surface.dart';
 import '../../widgets/section_header.dart';
@@ -302,7 +304,16 @@ class _CharacterBody extends ConsumerWidget {
             ListTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
-              title: Text(v.title),
+              title: Text(
+                TitleResolver.resolveTitles(
+                  title: v.title,
+                  alttitle: v.alttitle,
+                  titles: v.titles,
+                  mode: ref.watch(
+                    themeNotifierProvider.select((s) => s.titleDisplay),
+                  ),
+                ),
+              ),
               subtitle: Text(VndbZh.characterRole(v.role)),
               onTap: () => context.push('/vn/${v.id}'),
             ),
