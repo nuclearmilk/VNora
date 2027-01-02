@@ -13,10 +13,14 @@ on:
   pull_request:
     branches: [main, master]
 
+concurrency:
+  group: build-ios-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-ipa:
     name: Build iOS IPA (Unsigned)
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - name: Checkout code
@@ -121,11 +125,42 @@ jobs:
           fi
           cd ..
 
+      - name: Cache CocoaPods
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cocoapods/repos
+            ~/Library/Caches/CocoaPods
+          key: cocoapods-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pubspec.lock') }}
+          restore-keys: |
+            cocoapods-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Install CocoaPods
+        working-directory: ios
         run: |
-          cd ios
-          pod install --repo-update
-          cd ..
+          MAX_ATTEMPTS=3
+          for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
+            echo "=== CocoaPods install attempt ${attempt}/${MAX_ATTEMPTS} ==="
+            if [ "$attempt" -eq 1 ] && [ -d "$HOME/.cocoapods/repos/trunk" ]; then
+              if pod install; then
+                echo "=== CocoaPods install succeeded (cached specs) ==="
+                exit 0
+              fi
+              echo "Cached specs install failed, retrying with --repo-update..."
+            fi
+            if pod install --repo-update; then
+              echo "=== CocoaPods install succeeded ==="
+              exit 0
+            fi
+            if [ "$attempt" -lt "$MAX_ATTEMPTS" ]; then
+              echo "CocoaPods install failed (attempt ${attempt}), resetting trunk repo and retrying..."
+              pod repo remove trunk 2>/dev/null || true
+              rm -rf "$HOME/.cocoapods/repos/trunk"
+              sleep $((attempt * 10))
+            fi
+          done
+          echo "CocoaPods install failed after ${MAX_ATTEMPTS} attempts"
+          exit 1
 
       - name: Build iOS (no codesign)
         # 极少数情况下 flutter build 因签名事后校验返回非零，但 Runner.app 已生成。
